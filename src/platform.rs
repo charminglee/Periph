@@ -27,6 +27,8 @@ use windows_sys::{
 };
 use winreg::{RegKey, enums::*};
 
+mod start_menu;
+
 #[cfg(feature = "desktop")]
 pub mod window;
 
@@ -248,15 +250,42 @@ pub fn set_autostart(on: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn foreground_pid() -> Option<u32> {
-    unsafe {
-        let hwnd = GetForegroundWindow();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Foreground {
+    Process(u32),
+    StartMenu,
+}
+
+impl Foreground {
+    pub(crate) fn detect() -> Option<Self> {
         let mut pid = 0;
-        (!hwnd.is_null() && GetWindowThreadProcessId(hwnd, &mut pid) != 0).then_some(pid)
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if !hwnd.is_null() {
+                GetWindowThreadProcessId(hwnd, &mut pid);
+            }
+        }
+        Self::from_window(pid, start_menu::visible())
+    }
+
+    pub(crate) fn from_window(pid: u32, menu_visible: bool) -> Option<Self> {
+        // 游戏可能仍持有前台窗口，开始菜单显示时优先匹配菜单。
+        if menu_visible {
+            Some(Self::StartMenu)
+        } else {
+            (pid != 0).then_some(Self::Process(pid))
+        }
+    }
+
+    pub(crate) fn path(self) -> Option<String> {
+        match self {
+            Self::StartMenu => Some(start_menu::path()),
+            Self::Process(pid) => process_path(pid),
+        }
     }
 }
 
-pub(crate) fn process_path(pid: u32) -> Option<String> {
+fn process_path(pid: u32) -> Option<String> {
     use windows_sys::Win32::System::Threading::*;
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);

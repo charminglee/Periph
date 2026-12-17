@@ -1,4 +1,5 @@
 use super::*;
+use Foreground::{Process, StartMenu};
 use device_core::{Dpi, Stages, profiles::Profile};
 
 #[test]
@@ -17,17 +18,17 @@ fn foreground_changes_and_retries_use_the_fast_interval() {
     let mut switch = Switching::default();
     let start = Instant::now();
     let at = |ms| start + Duration::from_millis(ms);
-    assert!(switch.begin_query(1, start));
-    assert!(!switch.begin_query(1, at(50)));
-    assert!(switch.begin_query(2, at(50)));
+    assert!(switch.begin_query(Process(1), start));
+    assert!(!switch.begin_query(Process(1), at(50)));
+    assert!(switch.begin_query(Process(2), at(50)));
     switch.pending = true;
-    assert!(!switch.begin_query(2, at(99)));
-    assert!(switch.begin_query(2, at(100)));
+    assert!(!switch.begin_query(Process(2), at(99)));
+    assert!(switch.begin_query(Process(2), at(100)));
     switch.pending = false;
-    assert!(!switch.begin_query(2, at(599)));
-    assert!(switch.begin_query(2, at(600)));
+    assert!(!switch.begin_query(Process(2), at(599)));
+    assert!(switch.begin_query(Process(2), at(600)));
     switch.reset_program();
-    assert!(switch.begin_query(2, at(610)));
+    assert!(switch.begin_query(Process(2), at(610)));
 }
 
 #[test]
@@ -61,6 +62,64 @@ fn foreground_must_be_stable_and_switches_only_once() {
 }
 
 #[test]
+fn start_menu_overrides_the_same_game_window_only_while_visible() {
+    let menu = StartMenu.path().unwrap();
+    assert!(
+        menu.ends_with(
+            r"\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"
+        )
+    );
+    let mut lib = Library {
+        automatic_slot: Some(1),
+        manual: Some(2),
+        profiles: vec![
+            Profile {
+                id: 1,
+                name: "默认".into(),
+                programs: vec![menu.clone()],
+                preset: Preset::default(),
+            },
+            Profile {
+                id: 2,
+                name: "游戏".into(),
+                programs: vec!["game.exe".into()],
+                preset: Preset::default(),
+            },
+        ],
+        ..Default::default()
+    };
+    let mut switch = Switching::default();
+    let now = Instant::now();
+    for (i, (visible, want)) in [
+        (false, None),
+        (false, Some(2)),
+        (true, None),
+        (true, Some(1)),
+        (false, None),
+        (false, Some(2)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let target = Foreground::from_window(7, visible).unwrap();
+        assert!(switch.begin_query(target, now + Duration::from_millis(50 * i as u64)));
+        let path = match target {
+            StartMenu => menu.clone(),
+            Process(7) => r"C:\Games\game.exe".into(),
+            _ => unreachable!(),
+        };
+        assert_eq!(switch.update(path, &lib), want);
+    }
+
+    assert_eq!(Foreground::from_window(0, true), Some(StartMenu));
+    assert_eq!(Foreground::from_window(0, false), None);
+    lib.profiles[0].programs.clear();
+    assert_eq!(switch.update(menu.clone(), &lib), None);
+    assert_eq!(switch.update(menu.clone(), &lib), None);
+    assert!(!switch.confirm_program(StartMenu, Some(Process(7)), Some(&menu)));
+}
+
+#[test]
 fn stale_activation_is_cancelled_and_requires_fresh_samples() {
     let lib = Library {
         automatic_slot: Some(1),
@@ -73,21 +132,22 @@ fn stale_activation_is_cancelled_and_requires_fresh_samples() {
         ..Default::default()
     };
     let game = r"C:\Games\game.exe";
-    for (pid, path) in [
-        (Some(42), Some(game)),
+    for (target, path) in [
+        (Some(Process(42)), Some(game)),
+        (Some(StartMenu), Some(game)),
         (None, Some(game)),
-        (Some(7), None),
-        (Some(7), Some(r"D:\Other\game.exe")),
+        (Some(Process(7)), None),
+        (Some(Process(7)), Some(r"D:\Other\game.exe")),
     ] {
         let mut switch = Switching::default();
         let now = Instant::now();
-        assert!(switch.begin_query(7, now));
+        assert!(switch.begin_query(Process(7), now));
         assert_eq!(switch.update(game.into(), &lib), None);
-        assert!(switch.begin_query(7, now + Duration::from_millis(50)));
+        assert!(switch.begin_query(Process(7), now + Duration::from_millis(50)));
         assert_eq!(switch.update(game.into(), &lib), Some(2));
-        assert!(switch.confirm_program(7, Some(7), Some(game)));
-        assert!(!switch.confirm_program(7, pid, path));
-        assert!(switch.begin_query(7, now + Duration::from_millis(60)));
+        assert!(switch.confirm_program(Process(7), Some(Process(7)), Some(game)));
+        assert!(!switch.confirm_program(Process(7), target, path));
+        assert!(switch.begin_query(Process(7), now + Duration::from_millis(60)));
         assert_eq!(switch.update(game.into(), &lib), None);
         assert_eq!(switch.update(game.into(), &lib), Some(2));
     }

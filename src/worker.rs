@@ -275,6 +275,7 @@ pub fn start(
         let mut next_motion = next_scan;
         let mut next_policy = next_scan;
         let mut next_frame = next_scan;
+        let mut next_program = next_scan;
         let mut failures = 0;
         loop {
             let now = Instant::now();
@@ -377,7 +378,10 @@ pub fn start(
                 next_frame = now + Duration::from_millis(50);
             }
             if background && !exit {
-                device.check_program();
+                if now >= next_program {
+                    next_program = now + Duration::from_millis(50);
+                    device.check_program();
+                }
                 if let Err(e) = device.check_profile_key() {
                     device.state.error = Some(format!("滚轮模式键切换失败 {e:#}"));
                 }

@@ -13,17 +13,18 @@ use device_core::{
 use vendor_razer::{HeldButton, Mouse, check_released};
 
 use super::{Device, platform};
+use crate::platform::Foreground;
 
 enum Activation {
     Manual,
-    Automatic(u32),
+    Automatic(Foreground),
     Store(u8),
 }
 
 #[derive(Default)]
 pub(super) struct Switching {
     foreground: String,
-    last_query: Option<(u32, Instant)>,
+    last_query: Option<(Foreground, Instant)>,
     pending: bool,
     key_down: bool,
     check_profile_binding: bool,
@@ -36,15 +37,15 @@ impl Switching {
         self.pending = false;
     }
 
-    fn begin_query(&mut self, pid: u32, now: Instant) -> bool {
+    fn begin_query(&mut self, target: Foreground, now: Instant) -> bool {
         if let Some((previous, at)) = self.last_query {
             // 前台稳定时仍定期核对路径，避免进程 ID 被复用后漏切。
-            let interval = if self.pending || previous != pid { 50 } else { 500 };
+            let interval = if self.pending || previous != target { 50 } else { 500 };
             if now.duration_since(at) < Duration::from_millis(interval) {
                 return false;
             }
         }
-        self.last_query = Some((pid, now));
+        self.last_query = Some((target, now));
         true
     }
 
@@ -52,8 +53,8 @@ impl Switching {
         std::mem::replace(&mut self.key_down, down) && !down
     }
 
-    fn confirm_program(&mut self, expected_pid: u32, current_pid: Option<u32>, path: Option<&str>) -> bool {
-        if current_pid == Some(expected_pid) && path == Some(self.foreground.as_str()) {
+    fn confirm_program(&mut self, expected: Foreground, current: Option<Foreground>, path: Option<&str>) -> bool {
+        if current == Some(expected) && path == Some(self.foreground.as_str()) {
             return true;
         }
         self.reset_program();
@@ -249,12 +250,12 @@ impl Device {
         {
             return;
         }
-        if let Some(pid) = platform::foreground_pid()
-            && self.switching.begin_query(pid, Instant::now())
-            && let Some(path) = platform::process_path(pid)
+        if let Some(target) = Foreground::detect()
+            && self.switching.begin_query(target, Instant::now())
+            && let Some(path) = target.path()
             && let Some(id) = self.switching.update(path, &self.state.library)
             && Some(id) != self.state.current_profile
-            && let Err(err) = self.activate(id, Activation::Automatic(pid))
+            && let Err(err) = self.activate(id, Activation::Automatic(target))
         {
             if err.is::<HeldButton>() {
                 self.switching.pending = true;
@@ -331,12 +332,12 @@ impl Device {
             check_released(&original, &preset.bindings)?;
         }
         let mut still_current = || {
-            let Activation::Automatic(pid) = activation else {
+            let Activation::Automatic(target) = activation else {
                 return true;
             };
-            let path = platform::process_path(pid);
+            let path = target.path();
             self.switching
-                .confirm_program(pid, platform::foreground_pid(), path.as_deref())
+                .confirm_program(target, Foreground::detect(), path.as_deref())
         };
         // 准备按键时可能先安装板载宏，安装结束后还需在应用配置前再次确认。
         if !still_current() {
