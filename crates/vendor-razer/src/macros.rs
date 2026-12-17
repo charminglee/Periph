@@ -53,16 +53,20 @@ fn chunk(id: u16, offset: usize, n: usize) -> Vec<u8> {
 }
 
 impl Mouse {
-    pub fn macro_space(&self) -> Result<u32> {
+    fn macro_storage(&self) -> Result<(u16, u32)> {
         let data = self.0.read(6, 0x8e, &[0; 14])?;
         let total = u32::from_be_bytes(data[2..6].try_into()?);
         let free = u32::from_be_bytes(data[6..10].try_into()?);
         ensure!(free <= total && total > 0, "板载宏容量返回异常");
-        Ok(free)
+        Ok((u16::from_be_bytes([data[0], data[1]]), free))
+    }
+    pub fn macro_space(&self) -> Result<u32> {
+        Ok(self.macro_storage()?.1)
     }
 
     pub fn macro_ids(&self) -> Result<Vec<u16>> {
-        let count = u16::from_be_bytes(self.0.read(6, 0x80, &[0; 2])?.try_into().unwrap());
+        let data = self.0.read(6, 0x80, &[0; 2])?;
+        let count = u16::from_be_bytes([data[0], data[1]]);
         ensure!(count <= 1024, "板载宏数量无效");
         let mut ids = vec![];
         for start in (0..count).step_by(32) {
@@ -70,7 +74,11 @@ impl Mouse {
             let mut args = vec![0; 4 + 2 * n];
             args[..2].copy_from_slice(&start.to_be_bytes());
             let data = self.0.read(6, 0x8b, &args)?;
-            ensure!(data[..2] == args[..2], "板载宏列表偏移不正确");
+            let size = u16::from_be_bytes([data[2], data[3]]);
+            ensure!(
+                data[..2] == args[..2] && (size == count || usize::from(size) == n),
+                "板载宏列表偏移或数量不正确"
+            );
             for &pair in data[4..].as_chunks::<2>().0 {
                 let id = u16::from_be_bytes(pair);
                 ensure!(id != 0 && !ids.contains(&id), "板载宏编号重复或无效");
@@ -121,6 +129,34 @@ impl Mouse {
         Ok(None)
     }
 
+    pub fn clean_macros(&self, reserved: &[u16]) -> Result<()> {
+        let ids = self.macro_ids()?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let used = self.bound_macros()?;
+        let mut unused = Vec::new();
+        for &id in &ids {
+            if !used.contains(&id)
+                && !reserved.contains(&id)
+                && self.macro_header(id)?.starts_with(MARKER)
+            {
+                unused.push(id);
+            }
+        }
+        ensure!(ids == self.macro_ids()?, "板载宏列表已改变，已取消清理");
+        for &id in &unused {
+            self.0.write(6, 3, &id.to_be_bytes())?;
+        }
+        let remaining = self.macro_ids()?;
+        ensure!(
+            ids.iter()
+                .all(|id| remaining.contains(id) != unused.contains(id)),
+            "板载宏清理后读回不一致，请刷新"
+        );
+        Ok(())
+    }
+
     pub fn install_macro(&self, m: &Macro) -> Result<u16> {
         let (program, name) = compile(m)?;
         let ids = self.macro_ids()?;
@@ -128,18 +164,19 @@ impl Mouse {
         let seed = program
             .iter()
             .fold(m.id, |h, &v| h.wrapping_mul(16777619) ^ u32::from(v));
-        let mut id = (seed % 65534 + 1) as u16;
+        let (limit, free) = self.macro_storage()?;
+        ensure!(limit != 0, "设备未提供可用的板载宏编号");
+        let mut id = (seed % u32::from(limit) + 1) as u16;
+        let initial = id;
         while ids.contains(&id) {
             if self.macro_header(id)? == name[..20] && self.matches_macro(id, &program)? {
                 return Ok(id);
             }
-            id = id % 65534 + 1;
+            id = id % limit + 1;
+            ensure!(id != initial, "板载宏编号已用完");
         }
         let required = (program.len() + 256).next_multiple_of(256);
-        ensure!(
-            self.macro_space()? as usize >= required,
-            "板载宏可用空间不足"
-        );
+        ensure!(free as usize >= required, "板载宏可用空间不足");
         let mut args = [0; 6];
         args[..2].copy_from_slice(&id.to_be_bytes());
         args[2..].copy_from_slice(&(program.len() as u32).to_be_bytes());

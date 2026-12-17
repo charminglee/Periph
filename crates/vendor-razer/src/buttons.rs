@@ -42,8 +42,14 @@ fn encode(slot: u8, button: Button, action: Action) -> Result<Report> {
     let code = match action {
         Disabled => [0; 7],
         Mouse(b) => [1, 1, output(b), 0, 0, 0, 0],
+        Keyboard(k) if k.key == 0 && k.modifiers.is_power_of_two() => {
+            [2, 2, 0, 0xe0 + k.modifiers.trailing_zeros() as u8, 0, 0, 0]
+        }
         Keyboard(k) => [2, 2, k.modifiers, k.key, 0, 0, 0],
-        RepeatTilt(b) => [14, 3, output(b), 0, 20, 0, 0],
+        RepeatTilt(b, ms) => {
+            let [hi, lo] = ms.to_be_bytes();
+            [14, 3, output(b), hi, lo, 0, 0]
+        }
         DoubleClick => [11, 1, 1, 0, 0, 0, 0],
         DpiUp => [6, 1, 1, 0, 0, 0, 0],
         DpiDown => [6, 1, 2, 0, 0, 0, 0],
@@ -86,10 +92,17 @@ fn decode(data: &Report) -> Action {
             .into_iter()
             .find(|&key| output(key) == a)
             .map_or(Unknown, Mouse),
-        (14, 3, 104 | 105) if [b, c] == [0, 20] => RepeatTilt(if a == 104 {
-            Button::TiltLeft
-        } else {
-            Button::TiltRight
+        (14, 3, 104 | 105) => RepeatTilt(
+            if a == 104 {
+                Button::TiltLeft
+            } else {
+                Button::TiltRight
+            },
+            u16::from_be_bytes([b, c]),
+        ),
+        (2, 2, 0) if (0xe0..=0xe7).contains(&b) => Keyboard(Shortcut {
+            modifiers: 1 << (b - 0xe0),
+            key: 0,
         }),
         (2, 2, _) => Keyboard(Shortcut {
             modifiers: a,
@@ -144,44 +157,19 @@ fn list(data: &[u8]) -> Result<&[u8]> {
 }
 
 impl Mouse {
-    pub fn active_slot(&self) -> Result<u8> {
-        let slot = self.0.read(5, 0x84, &[0])?[0];
-        ensure!(slot != 0, "板载配置编号无效");
-        self.1.set(slot);
-        Ok(slot)
-    }
-
-    pub fn slots(&self) -> Result<Vec<u8>> {
-        let data = self.0.read(5, 0x81, &[0; 80])?;
-        let ids = list(&data)?;
-        ensure!(
-            !ids.is_empty() && ids.len() <= 5 && !ids.contains(&0),
-            "板载槽列表无效"
-        );
-        Ok(ids.to_vec())
-    }
-
-    pub fn select_slot(&self, id: u8) -> Result<()> {
-        ensure!(self.slots()?.contains(&id), "板载槽不存在");
-        if self.active_slot()? != id {
-            let sent = self.0.write(5, 4, &[id]);
-            if self.active_slot()? != id {
-                sent?;
-                bail!("板载槽切换未生效");
-            }
-        }
-        Ok(())
-    }
-
-    fn mapping(&self, slot: u8, button: Button) -> Result<Report> {
+    fn mapping(&self, slot: u8, button: Button, layer: u8) -> Result<Report> {
         let mut request = [0; 10];
-        request[..2].copy_from_slice(&[slot, input(button)]);
+        request[..3].copy_from_slice(&[slot, input(button), layer]);
         let data: Report = self
             .0
             .read(2, 0x8c, &request)?
             .try_into()
             .map_err(|_| anyhow::anyhow!("按键报文长度错误"))?;
-        ensure!(data[..3] == request[..3] && data[4] <= 5, "按键应答不匹配");
+        // 第二层未单独设置时，接收器返回默认功能，层标记为 0。
+        ensure!(
+            data[..2] == request[..2] && data[2] <= layer && data[4] <= 5,
+            "按键应答不匹配"
+        );
         Ok(data)
     }
 
@@ -192,7 +180,7 @@ impl Mouse {
         for button in Button::ALL {
             if ids.contains(&input(button)) {
                 let raw = self
-                    .mapping(slot, button)
+                    .mapping(slot, button, 0)
                     .with_context(|| format!("读取{}", button.label()))?;
                 bindings.insert(button, decode(&raw));
             }
@@ -201,12 +189,47 @@ impl Mouse {
         Ok(bindings)
     }
 
+    pub(super) fn bound_macros(&self) -> Result<Vec<u16>> {
+        let data = self.0.read(2, 0x84, &[0; 80])?;
+        let inputs = list(&data)?;
+        ensure!(
+            inputs.len() == Button::ALL.len()
+                && Button::ALL.iter().all(|&b| inputs.contains(&input(b))),
+            "无法核对所有按键，已取消清理"
+        );
+        let slots = self.slots()?;
+        let mut used = Vec::new();
+        for &slot in &slots {
+            for button in Button::ALL {
+                for layer in [0, 1] {
+                    let raw = self.mapping(slot, button, layer)?;
+                    if matches!(raw[3], 3..=5) {
+                        ensure!(raw[4] >= 2, "无法核对板载宏引用，已取消清理");
+                        used.push(u16::from_be_bytes([raw[5], raw[6]]));
+                    }
+                }
+            }
+        }
+        ensure!(slots == self.slots()?, "板载槽列表已改变，已取消清理");
+        Ok(used)
+    }
+
     pub fn board(&self) -> Board {
         let mut board = Board::default();
         let result = (|| -> Result<()> {
             let slot = self.active_slot()?;
             board.active = Some(slot);
             board.slots = self.slots()?;
+            for &id in &board.slots {
+                if id != 1
+                    && let Ok((name, managed)) = self.slot_name(id)
+                {
+                    board.slot_names.insert(id, name);
+                    if managed && (3..=6).contains(&id) {
+                        board.managed_slots.push(id);
+                    }
+                }
+            }
             board.macro_space = self.macro_space().ok();
             ensure!(board.slots.contains(&slot), "当前配置不在板载槽列表内");
             board.bindings = self.bindings(slot)?;
@@ -229,7 +252,7 @@ impl Mouse {
             "拒绝无效的按键写入"
         );
         let sent = self.0.write(2, 0x0c, data);
-        let actual = self.mapping(data[0], button)?;
+        let actual = self.mapping(data[0], button, 0)?;
         let end = 5 + data[4] as usize;
         if actual[..end] != data[..end] {
             sent?;
@@ -246,7 +269,7 @@ impl Mouse {
                 continue;
             }
             let new = encode(slot, button, action)?;
-            let raw = self.mapping(slot, button)?;
+            let raw = self.mapping(slot, button, 0)?;
             ensure!(
                 *old != Action::Unknown && decode(&raw) == *old,
                 "{}已变化或无法识别，请刷新",
@@ -293,6 +316,17 @@ mod tests {
             encode(1, Button::Clutch, Button::Clutch.standard()).unwrap(),
             [1, 15, 0, 6, 5, 5, 1, 144, 1, 144]
         );
+    }
+
+    #[test]
+    fn preserves_modifier_and_tilt_reports_from_the_receiver() {
+        for (button, raw) in [
+            (Button::Clutch, [1, 15, 0, 2, 2, 0, 227, 0, 0, 0]),
+            (Button::TiltLeft, [1, 52, 0, 14, 3, 104, 0, 142, 0, 0]),
+            (Button::TiltRight, [1, 53, 0, 14, 3, 105, 0, 20, 0, 0]),
+        ] {
+            assert_eq!(encode(1, button, decode(&raw)).unwrap(), raw);
+        }
     }
 
     #[test]

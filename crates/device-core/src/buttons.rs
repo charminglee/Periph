@@ -56,13 +56,21 @@ impl Button {
         }
     }
 
+    pub fn validate_playback(self, mode: Playback) -> Result<()> {
+        ensure!(
+            mode != Playback::Hold || !matches!(self, Self::WheelUp | Self::WheelDown),
+            "滚轮滚动不能触发按住循环"
+        );
+        mode.validate()
+    }
+
     pub fn standard(self) -> Action {
         match self {
             Self::Clutch => Action::Clutch(Dpi { x: 400, y: 400 }),
             Self::Dpi => Action::CycleDpi,
             Self::Profile => Action::CycleProfile,
             Self::ScrollMode => Action::ScrollMode,
-            Self::TiltLeft | Self::TiltRight => Action::RepeatTilt(self),
+            Self::TiltLeft | Self::TiltRight => Action::RepeatTilt(self, 142),
             _ => Action::Mouse(self),
         }
     }
@@ -72,7 +80,7 @@ impl Button {
 pub enum Action {
     Disabled,
     Mouse(Button),
-    RepeatTilt(Button),
+    RepeatTilt(Button, u16),
     DoubleClick,
     Keyboard(Shortcut),
     VolumeUp,
@@ -112,15 +120,15 @@ impl Action {
                 ),
                 "不支持该鼠标动作"
             ),
-            Self::RepeatTilt(b) => ensure!(
-                matches!(b, Button::TiltLeft | Button::TiltRight),
+            Self::RepeatTilt(b, ms) => ensure!(
+                ms > 0 && matches!(b, Button::TiltLeft | Button::TiltRight),
                 "不支持重复该动作"
             ),
             Self::Keyboard(k) => k.validate()?,
             Self::Clutch(dpi) => dpi.validate()?,
             Self::OnboardMacro(id, mode) => {
                 ensure!(id != 0, "板载宏编号无效");
-                mode.validate()?;
+                button.validate_playback(mode)?;
             }
             Self::Macro(id) => ensure!(id != 0, "宏编号无效"),
             Self::Unknown => anyhow::bail!("不能写入未识别的按键功能"),
@@ -135,7 +143,7 @@ impl fmt::Display for Action {
         f.write_str(match self {
             Self::Disabled => "禁用",
             Self::Mouse(b) => b.label(),
-            Self::RepeatTilt(b) => return write!(f, "{}（连续）", b.label()),
+            Self::RepeatTilt(b, _) => return write!(f, "{}（连续）", b.label()),
             Self::DoubleClick => "双击",
             Self::Keyboard(k) => return k.fmt(f),
             Self::VolumeUp => "音量加",
@@ -164,7 +172,10 @@ pub type Bindings = BTreeMap<Button, Action>;
 pub struct Board {
     pub active: Option<u8>,
     pub slots: Vec<u8>,
+    pub slot_names: BTreeMap<u8, String>,
+    pub managed_slots: Vec<u8>,
     pub bindings: Bindings,
     pub macro_space: Option<u32>,
+    pub local_macros: BTreeMap<u16, u32>,
     pub error: Option<String>,
 }

@@ -1,6 +1,7 @@
 mod buttons;
 mod macros;
 mod protocol;
+mod slots;
 use anyhow::{Context, Result, bail, ensure};
 use device_core::{
     Dpi, Readings, Setting, Stages,
