@@ -2,7 +2,10 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub mod buttons;
 pub mod lighting;
+pub mod macros;
+pub mod profiles;
 use lighting::Lighting;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -93,6 +96,29 @@ pub enum StageEdit {
 pub struct DisabledStage {
     pub slot: usize,
     pub dpi: Dpi,
+}
+
+impl Setting {
+    pub fn validate(&self) -> Result<()> {
+        use Setting::*;
+        match self {
+            Dpi(dpi) => dpi.validate()?,
+            Stages(stages) => stages.validate()?,
+            Polling(rate) => ensure!(
+                matches!(rate, 125 | 500 | 1000),
+                "轮询率必须为 125、500 或 1000 Hz"
+            ),
+            SmartLevel(v) | AccelerationLevel(v) => ensure!((1..=5).contains(v), "滚轮等级为 1～5"),
+            Sleep(m) => ensure!((1..=15).contains(m), "休眠时长必须在 1～15 分钟之间"),
+            LowPower(v) => ensure!(
+                (5..=100).contains(v) && v % 5 == 0,
+                "低能耗阈值应为 5～100 的 5 的倍数"
+            ),
+            Brightness(v) => ensure!(*v <= 100, "亮度上限为 100%"),
+            FreeSpin(_) | Smart(_) | Acceleration(_) | Dimming(_) => {}
+        }
+        Ok(())
+    }
 }
 
 impl Stages {

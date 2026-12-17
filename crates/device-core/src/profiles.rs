@@ -1,0 +1,329 @@
+use crate::{
+    DisabledStage, Preferences, Readings, Setting,
+    buttons::{Action, Bindings, Button},
+    lighting::Lighting,
+    macros::{Macro, parse_sequence},
+};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Preset {
+    pub settings: Vec<Setting>,
+    pub disabled_stages: Vec<DisabledStage>,
+    pub lighting: Option<Lighting>,
+    pub bindings: Bindings,
+}
+
+impl Readings {
+    pub fn settings(&self) -> Vec<Setting> {
+        use Setting::*;
+        [
+            self.stages.clone().map(Stages),
+            self.dpi.map(Dpi),
+            self.polling.map(Polling),
+            self.free_spin.map(FreeSpin),
+            self.smart.map(Smart),
+            self.acceleration.map(Acceleration),
+            self.smart_level.map(SmartLevel),
+            self.acceleration_level.map(AccelerationLevel),
+            self.brightness.map(Brightness),
+            self.dimming.clone().map(Dimming),
+            self.sleep_minutes.map(Sleep),
+            self.low_power.map(LowPower),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
+
+impl Preset {
+    pub fn validate(&self, macros: &[Macro]) -> Result<()> {
+        ensure!(
+            !self.settings.is_empty() || !self.bindings.is_empty() || self.lighting.is_some(),
+            "没有可保存的鼠标设置"
+        );
+        let mut seen = HashSet::new();
+        for setting in &self.settings {
+            ensure!(
+                seen.insert(std::mem::discriminant(setting)),
+                "配置中存在重复设置"
+            );
+            setting.validate()?;
+            if let Setting::Stages(stages) = setting {
+                ensure!(
+                    stages.values.len() + self.disabled_stages.len() <= 5,
+                    "配置的 DPI 档位超过五档"
+                );
+            }
+        }
+        Preferences {
+            disabled_stages: self.disabled_stages.clone(),
+            ..Default::default()
+        }
+        .validate()?;
+        if let Some(lights) = &self.lighting {
+            lights.validate()?;
+        }
+        for (&button, &action) in &self.bindings {
+            action.validate(button)?;
+            if let Action::Macro(id) = action {
+                ensure!(macros.iter().any(|m| m.id == id), "配置引用的宏不存在");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    pub id: u32,
+    pub name: String,
+    pub programs: Vec<String>,
+    pub preset: Preset,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Library {
+    pub revision: u32,
+    pub profiles: Vec<Profile>,
+    pub macros: Vec<Macro>,
+    pub manual: Option<u32>,
+    pub automatic: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum Edit {
+    SaveMacro(Macro),
+    DeleteMacro(u32),
+    Capture {
+        id: Option<u32>,
+        name: String,
+    },
+    Duplicate {
+        id: u32,
+        name: String,
+    },
+    Rename {
+        id: u32,
+        name: String,
+    },
+    Programs {
+        id: u32,
+        programs: Vec<String>,
+    },
+    Delete(u32),
+    Automatic(bool),
+    Activate(u32),
+    Assign {
+        slot: u8,
+        button: Button,
+        expected: Action,
+        action: Action,
+    },
+    SelectSlot(u8),
+    StoreSlot {
+        id: u32,
+        slot: u8,
+    },
+}
+
+fn check_name(name: &str) -> Result<()> {
+    ensure!(
+        !name.is_empty()
+            && name.trim() == name
+            && name.len() <= 96
+            && !name.chars().any(char::is_control),
+        "请填写名称，最多 96 字节"
+    );
+    Ok(())
+}
+
+fn normalized(s: &str) -> String {
+    s.trim().trim_matches('"').replace('/', "\\").to_lowercase()
+}
+
+impl Library {
+    pub fn profile(&self, id: u32) -> Result<&Profile> {
+        self.profiles
+            .iter()
+            .find(|p| p.id == id)
+            .context("配置不存在，请刷新")
+    }
+
+    pub fn macro_by_id(&self, id: u32) -> Result<&Macro> {
+        self.macros
+            .iter()
+            .find(|m| m.id == id)
+            .context("宏不存在，请刷新")
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.profiles.len() <= 64 && self.macros.len() <= 128,
+            "最多保存 64 个配置和 128 个宏"
+        );
+        let mut ids = HashSet::new();
+        let mut names = HashSet::new();
+        let mut programs = HashSet::new();
+        for m in &self.macros {
+            ensure!(
+                m.id != 0 && m.id <= self.revision && ids.insert(m.id),
+                "宏编号无效"
+            );
+            check_name(&m.name)?;
+            ensure!(names.insert(m.name.to_lowercase()), "宏名称重复");
+            m.playback.validate()?;
+            parse_sequence(&m.sequence)?;
+        }
+        names.clear();
+        for profile in &self.profiles {
+            ensure!(
+                profile.id != 0 && profile.id <= self.revision && ids.insert(profile.id),
+                "配置编号无效"
+            );
+            check_name(&profile.name)?;
+            ensure!(names.insert(profile.name.to_lowercase()), "配置名称重复");
+            ensure!(profile.programs.len() <= 32, "每个配置最多关联 32 个程序");
+            for path in &profile.programs {
+                let name = normalized(path);
+                ensure!(
+                    name.len() <= 1024
+                        && name.ends_with(".exe")
+                        && name.rsplit('\\').next().is_some_and(|n| n.len() > 4)
+                        && !name.contains(['*', '?', '"'])
+                        && !name.chars().any(char::is_control)
+                        && (!name.contains('\\') || std::path::Path::new(&name).is_absolute()),
+                    "请填写 .exe 文件名或完整路径"
+                );
+                ensure!(programs.insert(name), "程序已关联，请先取消原关联");
+            }
+            profile
+                .preset
+                .validate(&self.macros)
+                .with_context(|| format!("配置「{}」无效", profile.name))?;
+        }
+        if let Some(id) = self.manual {
+            self.profile(id)?;
+        }
+        ensure!(
+            !self.automatic || self.manual.is_some(),
+            "请先选择一个手动配置"
+        );
+        Ok(())
+    }
+
+    pub fn for_program(&self, path: &str) -> Option<u32> {
+        if !self.automatic {
+            return None;
+        }
+        let full = normalized(path);
+        let exe = full.rsplit('\\').next()?;
+        [full.as_str(), exe]
+            .into_iter()
+            .find_map(|target| {
+                self.profiles
+                    .iter()
+                    .find(|p| p.programs.iter().any(|s| normalized(s) == target))
+                    .map(|p| p.id)
+            })
+            .or(self.manual)
+    }
+
+    pub fn edited(&self, edit: Edit, capture: Option<Preset>) -> Result<Self> {
+        let mut next = self.clone();
+        next.revision = self.revision.checked_add(1).context("配置版本号溢出")?;
+        let new_id = next.revision;
+        match edit {
+            Edit::SaveMacro(mut m) => {
+                if m.id == 0 {
+                    m.id = new_id;
+                    next.macros.push(m);
+                } else {
+                    let target = next
+                        .macros
+                        .iter_mut()
+                        .find(|old| old.id == m.id)
+                        .context("要修改的宏不存在")?;
+                    *target = m;
+                }
+            }
+            Edit::DeleteMacro(id) => {
+                self.macro_by_id(id)?;
+                for p in &self.profiles {
+                    ensure!(
+                        !p.preset.bindings.values().any(|a| *a == Action::Macro(id)),
+                        "配置「{}」仍在使用此宏",
+                        p.name
+                    );
+                }
+                next.macros.retain(|m| m.id != id);
+            }
+            Edit::Capture { id, name } => {
+                let preset = capture.context("没有可用的设备快照")?;
+                if let Some(id) = id {
+                    let p = next
+                        .profiles
+                        .iter_mut()
+                        .find(|p| p.id == id)
+                        .context("要更新的配置不存在")?;
+                    p.name = name;
+                    p.preset = preset;
+                } else {
+                    next.profiles.push(Profile {
+                        id: new_id,
+                        name,
+                        programs: vec![],
+                        preset,
+                    });
+                    next.manual.get_or_insert(new_id);
+                }
+            }
+            Edit::Duplicate { id, name } => {
+                let preset = self.profile(id)?.preset.clone();
+                next.profiles.push(Profile {
+                    id: new_id,
+                    name,
+                    programs: vec![],
+                    preset,
+                });
+            }
+            Edit::Rename { id, name } => {
+                next.profiles
+                    .iter_mut()
+                    .find(|p| p.id == id)
+                    .context("配置不存在")?
+                    .name = name;
+            }
+            Edit::Programs { id, programs } => {
+                next.profiles
+                    .iter_mut()
+                    .find(|p| p.id == id)
+                    .context("配置不存在")?
+                    .programs = programs;
+            }
+            Edit::Delete(id) => {
+                self.profile(id)?;
+                ensure!(
+                    self.manual != Some(id) || self.profiles.len() == 1,
+                    "请先切换到其他手动配置"
+                );
+                next.profiles.retain(|p| p.id != id);
+                if next.profiles.is_empty() {
+                    next.manual = None;
+                    next.automatic = false;
+                }
+            }
+            Edit::Automatic(enabled) => next.automatic = enabled,
+            Edit::Activate(id) => {
+                self.profile(id)?;
+                next.manual = Some(id);
+            }
+            _ => anyhow::bail!("非本地配置操作"),
+        }
+        next.validate()?;
+        Ok(next)
+    }
+}
