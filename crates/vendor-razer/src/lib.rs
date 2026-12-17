@@ -1,3 +1,5 @@
+mod buttons;
+mod macros;
 mod protocol;
 use anyhow::{Context, Result, bail, ensure};
 use device_core::{
@@ -9,7 +11,7 @@ use protocol::Transport;
 pub use protocol::{Interface, inspect};
 
 pub const MODEL: &str = "Basilisk V3 Pro 35K";
-pub struct Mouse(Transport);
+pub struct Mouse(Transport, std::cell::Cell<u8>);
 
 pub fn matches_input(path: &str) -> bool {
     path.to_ascii_uppercase().contains("VID_1532&PID_00D7&")
@@ -69,7 +71,7 @@ fn encode_stages(stages: &Stages) -> Result<[u8; 38]> {
 
 impl Mouse {
     pub fn connect() -> Result<Option<Self>> {
-        Ok(Transport::open()?.map(Self))
+        Ok(Transport::open()?.map(|t| Self(t, std::cell::Cell::new(1))))
     }
 
     pub fn battery(&self) -> Result<u8> {
@@ -79,12 +81,22 @@ impl Mouse {
         Ok(self.0.read(7, 0x84, &[0; 2])?[1] != 0)
     }
     pub fn dpi(&self) -> Result<Dpi> {
-        xy(&self.0.read(4, 0x85, &[0; 7])?[1..])
+        self.dpi_at(0)
+    }
+    fn dpi_at(&self, slot: u8) -> Result<Dpi> {
+        let data = self.0.read(4, 0x85, &[slot, 0, 0, 0, 0, 0, 0])?;
+        ensure!(data[0] == slot, "DPI 槽位不匹配");
+        xy(&data[1..])
     }
     pub fn stages(&self) -> Result<Stages> {
+        self.stages_at(self.1.get())
+    }
+    fn stages_at(&self, slot: u8) -> Result<Stages> {
         let mut data = [0; 38];
-        data[0] = 1;
-        parse_stages(&self.0.read(4, 0x86, &data)?)
+        data[0] = slot;
+        let data = self.0.read(4, 0x86, &data)?;
+        ensure!(data[0] == slot, "DPI 档位槽不匹配");
+        parse_stages(&data)
     }
     pub fn polling(&self) -> Result<u16> {
         match self.0.read(0, 0x85, &[0])?[0] {
@@ -117,13 +129,13 @@ impl Mouse {
             _ => bail!("未知调光状态"),
         }
     }
-    fn light_level(&self, region: u8) -> Result<u8> {
-        let r = self.0.read(15, 0x84, &[1, region, 0])?;
-        ensure!(r[1] == region, "灯区应答不匹配");
+    fn light_level(&self, slot: u8, region: u8) -> Result<u8> {
+        let r = self.0.read(15, 0x84, &[slot, region, 0])?;
+        ensure!(r[0] == slot && r[1] == region, "灯区应答不匹配");
         Ok(r[2])
     }
     pub fn brightness(&self) -> Result<u8> {
-        Ok(percent(self.light_level(1)?))
+        Ok(percent(self.light_level(self.1.get(), 1)?))
     }
     fn sleep_minutes(&self) -> Result<u16> {
         let r = self.0.read(7, 0x83, &[0, 0])?;
@@ -245,15 +257,36 @@ impl Mouse {
     }
 
     pub fn apply(&self, setting: &Setting) -> Result<()> {
+        self.apply_at(setting, None)
+    }
+
+    pub fn slot_settings(&self, slot: u8) -> Result<Vec<Setting>> {
+        Ok(vec![
+            Setting::Stages(self.stages_at(slot)?),
+            Setting::Dpi(self.dpi_at(slot)?),
+            Setting::Brightness(percent(self.light_level(slot, 1)?)),
+        ])
+    }
+
+    pub fn apply_at(&self, setting: &Setting, board: Option<u8>) -> Result<()> {
         use Setting::*;
+        let slot = board.unwrap_or_else(|| self.1.get());
+        ensure!(
+            slot != 0 && (board.is_none() || matches!(setting, Stages(_) | Dpi(_) | Brightness(_))),
+            "该设置无法保存到板载槽"
+        );
+        setting.validate()?;
         let result = match setting {
             Dpi(d) => {
-                d.validate()?;
                 let [a, b] = d.x.to_be_bytes();
                 let [c, e] = d.y.to_be_bytes();
-                self.0.write(4, 5, &[0, a, b, c, e, 0, 0])
+                self.0.write(4, 5, &[board.unwrap_or(0), a, b, c, e, 0, 0])
             }
-            Stages(s) => self.0.write(4, 6, &encode_stages(s)?),
+            Stages(s) => {
+                let mut data = encode_stages(s)?;
+                data[0] = slot;
+                self.0.write(4, 6, &data)
+            }
             Polling(rate) => self.0.write(
                 0,
                 5,
@@ -267,18 +300,15 @@ impl Mouse {
             FreeSpin(on) => self.0.write(2, 0x14, &[1, *on as u8]),
             Smart(on) => self.0.write(2, 0x17, &[1, *on as u8]),
             Acceleration(on) => self.0.write(2, 0x16, &[1, *on as u8]),
-            SmartLevel(v) | AccelerationLevel(v) => {
-                ensure!((1..=5).contains(v), "滚轮等级为 1～5");
-                self.0.write(
-                    2,
-                    if matches!(setting, SmartLevel(_)) {
-                        0x23
-                    } else {
-                        0x22
-                    },
-                    &[1, *v - 1],
-                )
-            }
+            SmartLevel(v) | AccelerationLevel(v) => self.0.write(
+                2,
+                if matches!(setting, SmartLevel(_)) {
+                    0x23
+                } else {
+                    0x22
+                },
+                &[1, *v - 1],
+            ),
             Dimming(v) => {
                 use device_core::Dimming::*;
                 let mode = match v {
@@ -288,29 +318,19 @@ impl Mouse {
                 };
                 self.0.write(7, 0x13, &[1, (*v != Off) as u8, mode])
             }
-            Sleep(m) => {
-                ensure!((1..=15).contains(m), "休眠时长必须在 1～15 分钟之间");
-                self.0.write(7, 3, &(m * 60).to_be_bytes())
-            }
-            LowPower(v) => {
-                ensure!(
-                    (5..=100).contains(v) && v % 5 == 0,
-                    "低能耗阈值应为 5～100 的 5 的倍数"
-                );
-                self.0.write(7, 1, &[byte(*v)])
-            }
+            Sleep(m) => self.0.write(7, 3, &(m * 60).to_be_bytes()),
+            LowPower(v) => self.0.write(7, 1, &[byte(*v)]),
             Brightness(value) => {
-                ensure!(*value <= 100, "亮度上限为 100%");
-                let before = [self.light_level(1)?, self.light_level(10)?];
+                let before = [self.light_level(slot, 1)?, self.light_level(slot, 10)?];
                 for (i, id) in [1, 10].into_iter().enumerate() {
                     let target = byte(*value);
                     if before[i] == target {
                         continue;
                     }
-                    let sent = self.0.write(15, 4, &[1, id, target]);
-                    if self.light_level(id).ok() != Some(target) {
+                    let sent = self.0.write(15, 4, &[slot, id, target]);
+                    if self.light_level(slot, id).ok() != Some(target) {
                         for j in 0..=i {
-                            let _ = self.0.write(15, 4, &[1, [1, 10][j], before[j]]);
+                            let _ = self.0.write(15, 4, &[slot, [1, 10][j], before[j]]);
                         }
                         sent?;
                         bail!("亮度读回不一致，已尝试恢复")
@@ -320,8 +340,8 @@ impl Mouse {
             }
         };
         let actual = match setting {
-            Dpi(_) => Dpi(self.dpi()?),
-            Stages(_) => Stages(self.stages()?),
+            Dpi(_) => Dpi(self.dpi_at(board.unwrap_or(0))?),
+            Stages(_) => Stages(self.stages_at(slot)?),
             Polling(_) => Polling(self.polling()?),
             FreeSpin(_) => FreeSpin(self.scroll(0x94)?),
             Smart(_) => Smart(self.scroll(0x97)?),

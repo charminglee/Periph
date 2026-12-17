@@ -1,0 +1,319 @@
+use crate::Mouse;
+use anyhow::{Context, Result, bail, ensure};
+use device_core::{
+    Dpi,
+    buttons::{Action, Bindings, Board, Button},
+    macros::{Playback, Shortcut},
+};
+
+type Report = [u8; 10];
+
+fn input(button: Button) -> u8 {
+    use Button::*;
+    match button {
+        Left => 1,
+        Right => 2,
+        Middle => 3,
+        Back => 4,
+        Forward => 5,
+        WheelUp => 9,
+        WheelDown => 10,
+        Profile => 14,
+        Clutch => 15,
+        TiltLeft => 52,
+        TiltRight => 53,
+        Dpi => 96,
+        ScrollMode => 106,
+    }
+}
+
+fn output(button: Button) -> u8 {
+    match button {
+        Button::TiltLeft => 104,
+        Button::TiltRight => 105,
+        _ => input(button),
+    }
+}
+
+fn encode(slot: u8, button: Button, action: Action) -> Result<Report> {
+    use Action::*;
+    action.validate(button)?;
+    let mut data = [slot, input(button), 0, 0, 0, 0, 0, 0, 0, 0];
+    let code = match action {
+        Disabled => [0; 7],
+        Mouse(b) => [1, 1, output(b), 0, 0, 0, 0],
+        Keyboard(k) => [2, 2, k.modifiers, k.key, 0, 0, 0],
+        RepeatTilt(b) => [14, 3, output(b), 0, 20, 0, 0],
+        DoubleClick => [11, 1, 1, 0, 0, 0, 0],
+        DpiUp => [6, 1, 1, 0, 0, 0, 0],
+        DpiDown => [6, 1, 2, 0, 0, 0, 0],
+        CycleDpi => [6, 1, 6, 0, 0, 0, 0],
+        CycleDpiBack => [6, 1, 7, 0, 0, 0, 0],
+        Clutch(dpi) => {
+            let [a, b] = dpi.x.to_be_bytes();
+            let [c, d] = dpi.y.to_be_bytes();
+            [6, 5, 5, a, b, c, d]
+        }
+        ScrollMode => [18, 1, 1, 0, 0, 0, 0],
+        CycleProfile => [7, 1, 4, 0, 0, 0, 0],
+        VolumeUp => [10, 2, 0, 0xe9, 0, 0, 0],
+        VolumeDown => [10, 2, 0, 0xea, 0, 0, 0],
+        Mute => [10, 2, 0, 0xe2, 0, 0, 0],
+        PlayPause => [10, 2, 0, 0xcd, 0, 0, 0],
+        Previous => [10, 2, 0, 0xb6, 0, 0, 0],
+        Next => [10, 2, 0, 0xb5, 0, 0, 0],
+        OnboardMacro(id, playback) => {
+            let [hi, lo] = id.to_be_bytes();
+            match playback {
+                Playback::Once => [3, 3, hi, lo, 1, 0, 0],
+                Playback::Repeat(n) => [3, 3, hi, lo, n, 0, 0],
+                Playback::Hold => [4, 2, hi, lo, 0, 0, 0],
+                Playback::Toggle => [5, 2, hi, lo, 0, 0, 0],
+            }
+        }
+        Macro(_) | Unknown => bail!("需要先准备板载宏或选择支持的功能"),
+    };
+    data[3..].copy_from_slice(&code);
+    Ok(data)
+}
+
+fn decode(data: &Report) -> Action {
+    use Action::*;
+    let [_, _, _, id, len, a, b, c, d, e] = *data;
+    let action = match (id, len, a) {
+        (0, 0, _) => Disabled,
+        (1, 1, 1 | 2 | 3 | 4 | 5 | 9 | 10 | 104 | 105) => Button::ALL
+            .into_iter()
+            .find(|&key| output(key) == a)
+            .map_or(Unknown, Mouse),
+        (14, 3, 104 | 105) if [b, c] == [0, 20] => RepeatTilt(if a == 104 {
+            Button::TiltLeft
+        } else {
+            Button::TiltRight
+        }),
+        (2, 2, _) => Keyboard(Shortcut {
+            modifiers: a,
+            key: b,
+        }),
+        (11, 1, 1) => DoubleClick,
+        (6, 1, 1) => DpiUp,
+        (6, 1, 2) => DpiDown,
+        (6, 1, 6) => CycleDpi,
+        (6, 1, 7) => CycleDpiBack,
+        (6, 5, 5) => Clutch(Dpi {
+            x: u16::from_be_bytes([b, c]),
+            y: u16::from_be_bytes([d, e]),
+        }),
+        (18, 1, 1) => ScrollMode,
+        (7, 1, 4) => CycleProfile,
+        (10, 2, 0) => match b {
+            0xe9 => VolumeUp,
+            0xea => VolumeDown,
+            0xe2 => Mute,
+            0xcd => PlayPause,
+            0xb6 => Previous,
+            0xb5 => Next,
+            _ => Unknown,
+        },
+        (3, 3, _) | (4 | 5, 2, _) => OnboardMacro(
+            u16::from_be_bytes([a, b]),
+            match id {
+                4 => Playback::Hold,
+                5 => Playback::Toggle,
+                _ if c == 1 => Playback::Once,
+                _ => Playback::Repeat(c),
+            },
+        ),
+        _ => Unknown,
+    };
+    if action.validate(Button::Back).is_ok() {
+        action
+    } else {
+        Unknown
+    }
+}
+
+fn list(data: &[u8]) -> Result<&[u8]> {
+    let (&len, data) = data.split_first().context("设备列表为空")?;
+    let ids = data.get(..len as usize).context("设备列表长度错误")?;
+    ensure!(
+        ids.iter().enumerate().all(|(i, id)| !ids[..i].contains(id)),
+        "设备编号重复"
+    );
+    Ok(ids)
+}
+
+impl Mouse {
+    pub fn active_slot(&self) -> Result<u8> {
+        let slot = self.0.read(5, 0x84, &[0])?[0];
+        ensure!(slot != 0, "板载配置编号无效");
+        self.1.set(slot);
+        Ok(slot)
+    }
+
+    pub fn slots(&self) -> Result<Vec<u8>> {
+        let data = self.0.read(5, 0x81, &[0; 80])?;
+        let ids = list(&data)?;
+        ensure!(
+            !ids.is_empty() && ids.len() <= 5 && !ids.contains(&0),
+            "板载槽列表无效"
+        );
+        Ok(ids.to_vec())
+    }
+
+    pub fn select_slot(&self, id: u8) -> Result<()> {
+        ensure!(self.slots()?.contains(&id), "板载槽不存在");
+        if self.active_slot()? != id {
+            let sent = self.0.write(5, 4, &[id]);
+            if self.active_slot()? != id {
+                sent?;
+                bail!("板载槽切换未生效");
+            }
+        }
+        Ok(())
+    }
+
+    fn mapping(&self, slot: u8, button: Button) -> Result<Report> {
+        let mut request = [0; 10];
+        request[..2].copy_from_slice(&[slot, input(button)]);
+        let data: Report = self
+            .0
+            .read(2, 0x8c, &request)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("按键报文长度错误"))?;
+        ensure!(data[..3] == request[..3] && data[4] <= 5, "按键应答不匹配");
+        Ok(data)
+    }
+
+    pub fn bindings(&self, slot: u8) -> Result<Bindings> {
+        let data = self.0.read(2, 0x84, &[0; 80])?;
+        let ids = list(&data)?;
+        let mut bindings = Bindings::new();
+        for button in Button::ALL {
+            if ids.contains(&input(button)) {
+                let raw = self
+                    .mapping(slot, button)
+                    .with_context(|| format!("读取{}", button.label()))?;
+                bindings.insert(button, decode(&raw));
+            }
+        }
+        ensure!(!bindings.is_empty(), "未识别出可用的鼠标按键");
+        Ok(bindings)
+    }
+
+    pub fn board(&self) -> Board {
+        let mut board = Board::default();
+        let result = (|| -> Result<()> {
+            let slot = self.active_slot()?;
+            board.active = Some(slot);
+            board.slots = self.slots()?;
+            board.macro_space = self.macro_space().ok();
+            ensure!(board.slots.contains(&slot), "当前配置不在板载槽列表内");
+            board.bindings = self.bindings(slot)?;
+            ensure!(
+                self.active_slot()? == slot,
+                "读取过程中板载配置发生变化，请刷新"
+            );
+            Ok(())
+        })();
+        if let Err(e) = result {
+            board.bindings.clear();
+            board.error = Some(format!("{e:#}"));
+        }
+        board
+    }
+
+    fn write_mapping(&self, button: Button, data: &Report) -> Result<()> {
+        ensure!(
+            button != Button::Left && data[1] == input(button) && data[2] == 0 && data[4] <= 5,
+            "拒绝无效的按键写入"
+        );
+        let sent = self.0.write(2, 0x0c, data);
+        let actual = self.mapping(data[0], button)?;
+        let end = 5 + data[4] as usize;
+        if actual[..end] != data[..end] {
+            sent?;
+            bail!("{}映射读回与写入不一致", button.label());
+        }
+        Ok(())
+    }
+
+    pub fn set_bindings(&self, slot: u8, expected: &Bindings, bindings: &Bindings) -> Result<()> {
+        let mut changes = Vec::new();
+        for (&button, &action) in bindings {
+            let old = expected.get(&button).context("设备没有该按键")?;
+            if *old == action {
+                continue;
+            }
+            let new = encode(slot, button, action)?;
+            let raw = self.mapping(slot, button)?;
+            ensure!(
+                *old != Action::Unknown && decode(&raw) == *old,
+                "{}已变化或无法识别，请刷新",
+                button.label()
+            );
+            changes.push((button, raw, new));
+        }
+        for (index, (button, _, new)) in changes.iter().enumerate() {
+            if let Err(e) = self.write_mapping(*button, new) {
+                let mut failed = false;
+                for (b, old, _) in changes[..=index].iter().rev() {
+                    if self.write_mapping(*b, old).is_err() {
+                        failed = true
+                    }
+                }
+                if failed {
+                    return Err(e.context("恢复按键映射失败，请刷新核对"));
+                }
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_default_mapping_round_trips() {
+        for button in Button::ALL {
+            let action = button.standard();
+            if button == Button::Left {
+                assert!(encode(1, button, action).is_err());
+            } else {
+                assert_eq!(decode(&encode(1, button, action).unwrap()), action);
+            }
+        }
+        assert_eq!(
+            encode(2, Button::TiltLeft, Action::Mouse(Button::TiltRight)).unwrap(),
+            [2, 52, 0, 1, 1, 105, 0, 0, 0, 0]
+        );
+        assert_eq!(
+            encode(1, Button::Clutch, Button::Clutch.standard()).unwrap(),
+            [1, 15, 0, 6, 5, 5, 1, 144, 1, 144]
+        );
+    }
+
+    #[test]
+    fn keyboard_and_macro_reports() {
+        let action = Action::Keyboard(Shortcut::parse("Ctrl+Alt+Delete").unwrap());
+        let raw = encode(1, Button::Back, action).unwrap();
+        assert_eq!(raw, [1, 4, 0, 2, 2, 5, 76, 0, 0, 0]);
+        assert_eq!(decode(&raw), action);
+        for mode in [
+            Playback::Once,
+            Playback::Repeat(9),
+            Playback::Hold,
+            Playback::Toggle,
+        ] {
+            let action = Action::OnboardMacro(0xabcd, mode);
+            let raw = encode(1, Button::Forward, action).unwrap();
+            assert_eq!(raw[5..7], [0xab, 0xcd]);
+            assert_eq!(decode(&raw), action);
+        }
+        assert_eq!(decode(&[1, 2, 0, 2, 2, 0, 0, 0, 0, 0]), Action::Unknown);
+        assert!(list(&[5, 2, 3]).is_err());
+        assert!(list(&[2, 1, 1]).is_err());
+    }
+}
