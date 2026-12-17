@@ -8,3 +8,38 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 device-core = { path = "crates/device-core" }
 windows-sys = "0.61"
+
+[package]
+name = "peripheral-center"
+version = "0.1.0"
+edition = "2024"
+publish = false
+[dependencies]
+device-core.workspace = true
+vendor-razer = { path = "crates/vendor-razer" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "io-util", "net", "time", "macros"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+tray-icon = { version = "0.28", default-features = false }
+winreg = "0.56"
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation", "Win32_Security_Authorization",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Shell", "Win32_System_LibraryLoader", "Win32_System_Power",
+  "Win32_UI_Input",
+  "Win32_System_SystemServices", "Win32_Graphics_Gdi", "Win32_System_SystemInformation"
+] }
+windows = { version = "0.62", features = ["Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+
+[build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = "symbols"
