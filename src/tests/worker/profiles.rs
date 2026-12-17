@@ -42,6 +42,30 @@ fn foreground_must_be_stable_and_switches_only_once() {
 }
 
 #[test]
+fn deferred_switch_follows_the_latest_foreground() {
+    let lib = Library {
+        automatic_slot: Some(1),
+        manual: Some(1),
+        profiles: vec![Profile {
+            id: 2,
+            name: "游戏".into(),
+            programs: vec!["game.exe".into()],
+            preset: Preset::default(),
+        }],
+        ..Default::default()
+    };
+    let mut switch = Switching::default();
+    assert_eq!(switch.update("game.exe".into(), &lib), None);
+    assert_eq!(switch.update("game.exe".into(), &lib), Some(2));
+    switch.pending = true;
+    assert_eq!(switch.update("game.exe".into(), &lib), Some(2));
+    switch.pending = true;
+    assert_eq!(switch.update("desktop.exe".into(), &lib), None);
+    assert_eq!(switch.update("desktop.exe".into(), &lib), Some(1));
+    assert_eq!(switch.update("desktop.exe".into(), &lib), None);
+}
+
+#[test]
 fn board_subset_skips_global_settings_and_unchanged_values() {
     use Setting::*;
     let current = [Brightness(40), Polling(500), Sleep(5)];

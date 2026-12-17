@@ -6,7 +6,7 @@ use device_core::{
     profiles::{Edit, Library, Preset},
 };
 use std::{collections::BTreeMap, sync::Arc};
-use vendor_razer::Mouse;
+use vendor_razer::{HeldButton, Mouse, check_released};
 
 #[derive(Default)]
 pub(super) struct Switching {
@@ -220,7 +220,11 @@ impl Device {
             && Some(id) != self.state.current_profile
             && let Err(err) = self.activate(id, None)
         {
-            self.state.error = Some(format!("自动切换失败 {err:#}"));
+            if err.is::<HeldButton>() {
+                self.switching.pending = true;
+            } else {
+                self.state.error = Some(format!("自动切换失败 {err:#}"));
+            }
         }
     }
 
@@ -267,6 +271,9 @@ impl Device {
         );
         let mouse = self.mouse.as_ref().context("鼠标未连接")?;
         let active = self.state.board.active.context("无法取得当前板载槽位")?;
+        if store.is_none_or(|slot| slot == active) {
+            check_released(&self.state.board.bindings, &preset.bindings)?;
+        }
         ensure!(mouse.active_slot()? == active, "板载槽已变化，请刷新");
         let current = if let Some(slot) = store {
             ensure!(mouse.slots()?.contains(&slot), "板载槽不存在");
@@ -279,6 +286,9 @@ impl Device {
         let mut original = Bindings::new();
         if !preset.bindings.is_empty() {
             original = mouse.bindings(slot)?;
+        }
+        if slot == active {
+            check_released(&original, &preset.bindings)?;
         }
         let mapped = prepare_bindings(mouse, &library, &original, &preset.bindings)?;
         let mut prefs = self.state.preferences.clone();
@@ -346,11 +356,13 @@ impl Device {
         }
         self.refresh_board();
         self.refresh()?;
-        if !restored {
-            self.state.current_profile = None;
-            return result.context("部分设置未能还原，请核对鼠标");
+        if let Err(err) = result {
+            if !restored {
+                self.state.current_profile = None;
+                bail!("部分设置未能还原，请核对鼠标。{err:#}");
+            }
+            return Err(err);
         }
-        result?;
         ensure!(
             self.state.board.active == Some(active),
             "板载槽已变化，请刷新核对"
