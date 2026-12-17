@@ -1,7 +1,7 @@
 #![windows_subsystem = "windows"]
 mod desktop;
 use desktop::Center;
-use device_core::{Command, Snapshot};
+use device_core::{Command, Snapshot, profiles::Edit};
 use gpui_kit::{
     component::{Theme, ThemeMode},
     *,
@@ -95,6 +95,18 @@ async fn sync_agent(
                         Command::Lights(lights) if !lights.native() => "灯光帧已发送",
                         Command::Preferences(_) | Command::Autostart(_) => "偏好设置已保存",
                         Command::Refresh => "已刷新",
+                        Command::Edit { edit, .. } => match edit {
+                            Edit::Assign { .. } => "已写入按键映射并读回",
+                            Edit::SelectSlot(_) => "已切换板载配置",
+                            Edit::StoreSlot { .. } | Edit::CreateSlot { .. } => "已写入板载配置并读回",
+                            Edit::RemoveSlot(_) => "板载槽位已删除",
+                            Edit::Activate(_) => "已切换本地配置",
+                            Edit::SaveMacro(_) => "宏已保存在本机，绑定后写入鼠标",
+                            Edit::DeleteMacro(_) => "已删除本地宏",
+                            Edit::CleanMacros => "已核对并清理未使用的板载宏副本",
+                            Edit::Delete(_) => "已删除本地配置",
+                            _ => "本地配置已保存",
+                        },
                         _ => "已写入并读回",
                     };
                     let Ok(reply) = client.command(generation, command).await else { break };

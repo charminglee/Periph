@@ -1,5 +1,8 @@
+mod buttons;
 mod controls;
 mod lights;
+mod macros;
+mod profiles;
 use crate::Update;
 use controls::*;
 use device_core::{
@@ -10,7 +13,7 @@ use gpui_kit::{
     component::{
         Disableable, Icon, IconName, Sizable,
         button::*,
-        input::{Input, InputEvent, InputState},
+        input::{Input, InputEvent, InputState, Textarea, TextareaState},
         scroll::ScrollableElement,
         slider::*,
         switch::Switch,
@@ -29,7 +32,16 @@ const TINT: u32 = 0xe2f4ee;
 const CANVAS: u32 = 0xf5f8f8;
 const WHITE: u32 = 0xffffff;
 const ERROR: u32 = 0xa23c27;
-const PAGES: [&str; 5] = ["设备概览", "性能", "滚轮", "灯光", "电源"];
+const PAGES: [&str; 8] = [
+    "设备概览",
+    "性能",
+    "滚轮",
+    "灯光",
+    "电源",
+    "按键映射",
+    "宏",
+    "配置文件",
+];
 
 fn row() -> Div {
     div().flex().items_center()
@@ -99,6 +111,20 @@ pub struct Center {
     level_edited: bool,
     first_color: Entity<InputState>,
     second_color: Entity<InputState>,
+    edit_button: device_core::buttons::Button,
+    keyboard: Entity<InputState>,
+    clutch_dpi: Entity<InputState>,
+    macro_id: u32,
+    macro_name: Entity<InputState>,
+    sequence: Entity<TextareaState>,
+    mode: device_core::macros::Playback,
+    repetitions: Entity<InputState>,
+    capture_focus: FocusHandle,
+    recording: Option<macros::Recording>,
+    profile_id: Option<u32>,
+    profile_name: Entity<InputState>,
+    programs: Entity<TextareaState>,
+    confirm: Option<(String, device_core::profiles::Edit)>,
 }
 
 impl Center {
@@ -154,6 +180,17 @@ impl Center {
             })
             .detach();
         }
+        let capture_focus = cx.focus_handle();
+        cx.on_blur(&capture_focus, window, |ui, window, cx| {
+            ui.stop_recording(window, cx)
+        })
+        .detach();
+        cx.observe_window_activation(window, |ui, window, cx| {
+            if !window.is_window_active() {
+                ui.stop_recording(window, cx)
+            }
+        })
+        .detach();
         Self {
             state: Snapshot::default(),
             page: 0,
@@ -179,6 +216,28 @@ impl Center {
             level_edited: false,
             first_color,
             second_color,
+            edit_button: device_core::buttons::Button::Back,
+            keyboard: cx.new(|cx| InputState::new(window, cx).placeholder("Ctrl+C")),
+            clutch_dpi: cx.new(|cx| InputState::new(window, cx).default_value("400")),
+            macro_id: 0,
+            macro_name: cx.new(|cx| InputState::new(window, cx).placeholder("宏名称")),
+            sequence: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(4)
+                    .placeholder("Ctrl+C 150ms Ctrl+V")
+            }),
+            mode: Default::default(),
+            repetitions: cx.new(|cx| InputState::new(window, cx).default_value("3")),
+            capture_focus,
+            recording: None,
+            profile_id: None,
+            profile_name: cx.new(|cx| InputState::new(window, cx).placeholder("配置名称")),
+            programs: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .rows(2)
+                    .placeholder("每行一个 .exe 文件名或完整路径")
+            }),
+            confirm: None,
         }
     }
 
@@ -198,6 +257,30 @@ impl Center {
         }
         self.connected = true;
         let prev = std::mem::replace(&mut self.state, state);
+        if reset || prev.library.revision != self.state.library.revision {
+            self.confirm = None;
+            let library = &self.state.library;
+            let profile = if !reset && library.profiles.len() > prev.library.profiles.len() {
+                library.profiles.last().map(|p| p.id)
+            } else {
+                self.profile_id
+                    .filter(|&id| library.profile(id).is_ok())
+                    .or(library.manual)
+            };
+            if profile != self.profile_id {
+                self.load_profile(profile, window, cx);
+            }
+            let library = &self.state.library;
+            if !reset
+                && library.macros.len() > prev.library.macros.len()
+                && self.macro_id == 0
+                && let Some(m) = library.macros.last()
+            {
+                self.load_macro(m.id, window, cx);
+            } else if self.macro_id != 0 && library.macro_by_id(self.macro_id).is_err() {
+                self.load_macro(0, window, cx);
+            }
+        }
         let v = &self.state.values;
         if v.stages.as_ref().map(|s| s.active) != prev.values.stages.as_ref().map(|s| s.active) {
             self.edit_stage = None;
@@ -271,6 +354,9 @@ impl Center {
             IconName::ChevronsUpDown,
             IconName::Palette,
             IconName::BatteryMedium,
+            IconName::SquareTerminal,
+            IconName::Play,
+            IconName::Folder,
         ]
         .into_iter()
         .enumerate()
@@ -293,7 +379,9 @@ impl Center {
                             .child(PAGES[i]),
                     )
                     .when(active, |b| b.bg(rgb(TINT)).text_color(rgb(ACCENT)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.stop_recording(window, cx);
+                        this.confirm = None;
                         this.page = i;
                         cx.notify()
                     })),
@@ -474,7 +562,7 @@ impl Render for Center {
                             ),
                     ),
             );
-        let content = if !online {
+        let content = if !online && !(self.connected && self.page >= 6) {
             column()
                 .gap_4()
                 .items_center()
@@ -494,11 +582,46 @@ impl Render for Center {
                 1 => self.performance(cx),
                 2 => self.scroll(cx),
                 3 => self.lights(cx),
-                _ => self.power(cx),
+                4 => self.power(cx),
+                5 => self.buttons(cx),
+                6 => self.macros(cx),
+                _ => self.profiles(cx),
             }
         };
-        let (message, color) = match (&self.message, &self.state.error) {
-            _ if self.connected && self.state.connection == Connection::Unresponsive => {
+        let content = if let Some((label, edit)) = &self.confirm {
+            let edit = edit.clone();
+            column().gap_4().child(
+                group().child(title("确认操作")).child(label.clone()).child(
+                    row()
+                        .gap_2()
+                        .child(Button::new("confirm").primary().label("确认").on_click(
+                            cx.listener(move |ui, _, _, cx| {
+                                ui.confirm = None;
+                                ui.edit(edit.clone(), cx)
+                            }),
+                        ))
+                        .child(Button::new("cancel").label("取消").on_click(cx.listener(
+                            |ui, _, _, cx| {
+                                ui.confirm = None;
+                                cx.notify()
+                            },
+                        ))),
+                ),
+            )
+        } else {
+            content
+        };
+        let (message, color) = match (
+            &self.message,
+            self.state
+                .library_error
+                .as_ref()
+                .or(self.state.error.as_ref()),
+        ) {
+            _ if self.page < 5
+                && self.connected
+                && self.state.connection == Connection::Unresponsive =>
+            {
                 ("接收器已连接，正在等待鼠标唤醒".into(), MUTED)
             }
             (Err(msg), _) | (_, Some(msg)) => (msg.clone(), ERROR),
