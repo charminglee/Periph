@@ -12,9 +12,14 @@ use vendor_razer::Mouse;
 pub(super) struct Switching {
     foreground: String,
     pending: bool,
+    key_down: bool,
 }
 
 impl Switching {
+    fn released(&mut self, down: bool) -> bool {
+        std::mem::replace(&mut self.key_down, down) && !down
+    }
+
     fn update(&mut self, path: String, library: &Library) -> Option<u32> {
         if self.foreground != path {
             self.foreground = path;
@@ -134,7 +139,58 @@ impl Device {
             self.state.lights_hidden = false;
             self.state.preview_zone = None;
         }
+        let mode = board.bindings.get(&Button::ScrollMode);
+        if mode == Some(&Action::CycleLocalBack)
+            && (board.active != self.state.board.active
+                || mode != self.state.board.bindings.get(&Button::ScrollMode))
+        {
+            // 只在改绑或切槽时丢弃旧报告。hidapi 在 Windows 缓冲 64 包，另有一次在途读取。
+            self.switching.key_down = false;
+            for _ in 0..=64 {
+                if !matches!(mouse.profile_key_down(), Ok(Some(_))) {
+                    break;
+                }
+            }
+        }
         self.state.board = board;
+    }
+
+    pub(super) fn check_profile_key(&mut self) -> Result<()> {
+        let Some(mouse) = &self.mouse else {
+            return Ok(());
+        };
+        if self.state.board.bindings.get(&Button::ScrollMode) != Some(&Action::CycleLocalBack) {
+            self.switching.key_down = false;
+            return Ok(());
+        }
+        while let Some(down) = mouse.profile_key_down()? {
+            if !self.switching.released(down) {
+                continue;
+            }
+            platform::mark_input();
+            if self.state.idle {
+                let slot = self.state.board.active;
+                self.refresh()?;
+                self.state.idle = false;
+                if slot != self.state.board.active
+                    || self.state.board.bindings.get(&Button::ScrollMode)
+                        != Some(&Action::CycleLocalBack)
+                {
+                    return Ok(());
+                }
+            }
+            let library = &self.state.library;
+            let Some(id) = library.previous_profile(self.state.current_profile) else {
+                return Ok(());
+            };
+            if self.state.lights_hidden {
+                let mouse = self.mouse.as_ref().context("鼠标未连接")?;
+                self.lamps.visibility(mouse, &mut self.state, 0)?;
+            }
+            self.switching.pending = false;
+            return self.edit(self.state.library.revision, Edit::Activate(id));
+        }
+        Ok(())
     }
 
     pub(super) fn check_program(&mut self) {
@@ -459,6 +515,17 @@ impl Device {
 mod tests {
     use super::*;
     use device_core::{Dpi, Stages, profiles::Profile};
+
+    #[test]
+    fn profile_key_switches_only_on_release() {
+        let mut switching = Switching::default();
+        let releases: Vec<_> = [false, true, true, true, false, false, true, false]
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, down)| switching.released(down).then_some(i))
+            .collect();
+        assert_eq!(releases, [4, 7]);
+    }
 
     #[test]
     fn foreground_must_be_stable_and_switches_only_once() {

@@ -96,6 +96,7 @@ pub enum Action {
     Clutch(Dpi),
     ScrollMode,
     CycleProfile,
+    CycleLocalBack,
     Macro(u32),
     OnboardMacro(u16, Playback),
     Unknown,
@@ -125,6 +126,10 @@ impl Action {
                 "不支持重复该动作"
             ),
             Self::Keyboard(k) => k.validate()?,
+            Self::CycleLocalBack => ensure!(
+                button == Button::ScrollMode,
+                "反向循环本地配置需要滚轮模式键"
+            ),
             Self::Clutch(dpi) => dpi.validate()?,
             Self::OnboardMacro(id, mode) => {
                 ensure!(id != 0, "板载宏编号无效");
@@ -159,6 +164,7 @@ impl fmt::Display for Action {
             Self::Clutch(dpi) => return write!(f, "按住 {dpi} DPI"),
             Self::ScrollMode => "切换滚轮模式",
             Self::CycleProfile => "循环板载配置",
+            Self::CycleLocalBack => "反向循环本地配置",
             Self::Macro(id) => return write!(f, "宏 #{id}"),
             Self::OnboardMacro(id, mode) => return write!(f, "板载宏 #{id} · {mode}"),
             Self::Unknown => "其他设备功能",

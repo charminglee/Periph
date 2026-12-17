@@ -248,3 +248,28 @@ fn a_scroll_binding_cannot_turn_into_a_hold_macro() {
             .is_err()
     );
 }
+
+#[test]
+fn previous_local_profile_wraps_by_display_order_and_skips_deleted_ids() {
+    let empty = Library::default();
+    assert_eq!(empty.previous_profile(None), None);
+    let first = save(&empty, "日常");
+    assert_eq!(first.previous_profile(None), None);
+    let edited = first
+        .edited(
+            Edit::Rename {
+                id: 1,
+                name: "默认".into(),
+            },
+            None,
+        )
+        .unwrap();
+    let library = save(&save(&save(&edited, "应用 A"), "旧副本"), "应用 B")
+        .edited(Edit::Delete(4), None)
+        .unwrap();
+    assert_eq!(library.previous_profile(None), Some(5));
+    assert_eq!(library.previous_profile(Some(5)), Some(3));
+    assert_eq!(library.previous_profile(Some(3)), Some(1));
+    assert_eq!(library.previous_profile(Some(1)), Some(5));
+    assert_eq!(library.previous_profile(Some(4)), None);
+}

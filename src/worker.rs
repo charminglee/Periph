@@ -379,6 +379,12 @@ pub fn start(
                 }
                 next_frame = now + Duration::from_millis(50);
             }
+            if background
+                && !exit
+                && let Err(e) = device.check_profile_key()
+            {
+                device.state.error = Some(format!("滚轮模式键切换失败 {e:#}"));
+            }
             states.send_if_modified(|state| {
                 if *state == device.state {
                     false

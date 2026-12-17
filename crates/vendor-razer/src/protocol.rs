@@ -54,7 +54,10 @@ pub fn inspect() -> Result<Vec<Interface>> {
         .collect())
 }
 
-pub struct Transport(HidDevice);
+pub struct Transport {
+    control: HidDevice,
+    keys: Option<HidDevice>,
+}
 
 type Report = [u8; 91];
 
@@ -103,16 +106,46 @@ impl Transport {
         let mut candidates = devices.iter().filter(|d| d.control());
         let selected = candidates.next().context("接收器已插入，未找到控制接口")?;
         ensure!(candidates.next().is_none(), "存在多个相同的控制接口");
-        Ok(Some(Self(HidApi::new()?.open_path(&selected.path)?)))
+        let api = HidApi::new()?;
+        let control = api.open_path(&selected.path)?;
+        // 接收器 MI_01 有多个相同用途的集合，只有报告 4 是雷蛇功能键。
+        let keys = devices
+            .iter()
+            .filter(|d| d.number == 1 && d.page == 1 && d.usage == 0)
+            .find_map(|d| {
+                let device = api.open_path(&d.path).ok()?;
+                let mut desc = [0; 128];
+                let n = device.get_report_descriptor(&mut desc).ok()?;
+                desc[..n]
+                    .windows(2)
+                    .any(|pair| pair == [0x85, 4])
+                    .then_some(device)
+            });
+        Ok(Some(Self { control, keys }))
+    }
+
+    pub fn has_keys(&self) -> bool {
+        self.keys.is_some()
+    }
+
+    pub fn read_keys(&self) -> Result<Option<[u8; 16]>> {
+        let keys = self.keys.as_ref().context("未找到接收器的功能键接口")?;
+        let mut report = [0; 16];
+        let n = keys.read_timeout(&mut report, 0)?;
+        if n == 0 {
+            return Ok(None);
+        }
+        ensure!(n == report.len() && report[0] == 4, "功能键报告无效");
+        Ok(Some(report))
     }
 
     fn exchange(&self, req: &Report) -> Result<Vec<u8>> {
-        self.0.send_feature_report(req)?;
+        self.control.send_feature_report(req)?;
         let deadline = Instant::now() + Duration::from_millis(200);
         thread::sleep(Duration::from_millis(16));
         loop {
             let mut resp = [0; 91];
-            let n = self.0.get_feature_report(&mut resp)?;
+            let n = self.control.get_feature_report(&mut resp)?;
             ensure!(n == resp.len(), "报告长度异常 {n}");
             if resp[2] == req[2]
                 && resp[7..9] == req[7..9]

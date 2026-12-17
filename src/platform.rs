@@ -37,6 +37,10 @@ thread_local! {
     static MICE:RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
 }
 
+pub(crate) fn mark_input() {
+    LAST_INPUT.store(unsafe { GetTickCount64() }, Relaxed);
+}
+
 pub fn idle_secs() -> u32 {
     let tick = LAST_INPUT.load(Relaxed);
     if tick == 0 {
@@ -64,7 +68,7 @@ fn track_mouse(handle: HANDLE, arrival: bool) -> bool {
             return false;
         }
         MICE.with_borrow_mut(|m| m.push(id));
-        LAST_INPUT.store(unsafe { GetTickCount64() }, Relaxed);
+        mark_input();
     } else {
         MICE.with_borrow_mut(|m| m.retain(|&h| h != id));
     }
@@ -108,7 +112,7 @@ fn record_mouse_input(dx: i32, dy: i32, buttons: u32) {
     if dx == 0 && dy == 0 && buttons == 0 {
         return;
     }
-    LAST_INPUT.store(unsafe { GetTickCount64() }, Relaxed);
+    mark_input();
     let down = RI_MOUSE_LEFT_BUTTON_DOWN
         | RI_MOUSE_RIGHT_BUTTON_DOWN
         | RI_MOUSE_MIDDLE_BUTTON_DOWN

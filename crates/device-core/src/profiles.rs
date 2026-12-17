@@ -256,6 +256,16 @@ impl Library {
         Ok(())
     }
 
+    pub fn previous_profile(&self, current: Option<u32>) -> Option<u32> {
+        if self.profiles.len() < 2 {
+            return None;
+        }
+        let id = current.or(self.manual)?;
+        let index = self.profiles.iter().position(|p| p.id == id)?;
+        let prev = index.checked_sub(1).unwrap_or(self.profiles.len() - 1);
+        Some(self.profiles[prev].id)
+    }
+
     pub fn for_program(&self, path: &str) -> Option<u32> {
         self.automatic_slot?;
         let full = normalized(path);

@@ -7,6 +7,7 @@ use device_core::{
 };
 
 type Report = [u8; 10];
+const SCROLL_MODE_KEY: u8 = 84;
 
 fn input(button: Button) -> u8 {
     use Button::*;
@@ -62,6 +63,7 @@ fn encode(slot: u8, button: Button, action: Action) -> Result<Report> {
         }
         ScrollMode => [18, 1, 1, 0, 0, 0, 0],
         CycleProfile => [7, 1, 4, 0, 0, 0, 0],
+        CycleLocalBack => [17, 1, SCROLL_MODE_KEY, 0, 0, 0, 0],
         VolumeUp => [10, 2, 0, 0xe9, 0, 0, 0],
         VolumeDown => [10, 2, 0, 0xea, 0, 0, 0],
         Mute => [10, 2, 0, 0xe2, 0, 0, 0],
@@ -119,6 +121,7 @@ fn decode(data: &Report) -> Action {
         }),
         (18, 1, 1) => ScrollMode,
         (7, 1, 4) => CycleProfile,
+        (17, 1, SCROLL_MODE_KEY) if data[1] == input(Button::ScrollMode) => return CycleLocalBack,
         (10, 2, 0) => match b {
             0xe9 => VolumeUp,
             0xea => VolumeDown,
@@ -157,6 +160,13 @@ fn list(data: &[u8]) -> Result<&[u8]> {
 }
 
 impl Mouse {
+    pub fn profile_key_down(&self) -> Result<Option<bool>> {
+        Ok(self
+            .0
+            .read_keys()?
+            .map(|report| report[1..].contains(&SCROLL_MODE_KEY)))
+    }
+
     fn mapping(&self, slot: u8, button: Button, layer: u8) -> Result<Report> {
         let mut request = [0; 10];
         request[..3].copy_from_slice(&[slot, input(button), layer]);
@@ -268,6 +278,10 @@ impl Mouse {
             if *old == action {
                 continue;
             }
+            ensure!(
+                action != Action::CycleLocalBack || self.0.has_keys(),
+                "接收器的功能键接口不可用"
+            );
             let new = encode(slot, button, action)?;
             let raw = self.mapping(slot, button, 0)?;
             ensure!(
@@ -327,6 +341,20 @@ mod tests {
         ] {
             assert_eq!(encode(1, button, decode(&raw)).unwrap(), raw);
         }
+    }
+
+    #[test]
+    fn local_cycle_uses_the_scroll_mode_razer_key() {
+        let raw = encode(1, Button::ScrollMode, Action::CycleLocalBack).unwrap();
+        assert_eq!(raw, [1, 106, 0, 17, 1, 84, 0, 0, 0, 0]);
+        assert_eq!(decode(&raw), Action::CycleLocalBack);
+        assert_eq!(
+            decode(&[1, 106, 0, 18, 1, 1, 0, 0, 0, 0]),
+            Action::ScrollMode
+        );
+        assert_eq!(decode(&[1, 15, 0, 17, 1, 84, 0, 0, 0, 0]), Action::Unknown);
+        assert_eq!(decode(&[1, 106, 0, 17, 1, 81, 0, 0, 0, 0]), Action::Unknown);
+        assert!(encode(1, Button::Back, Action::CycleLocalBack).is_err());
     }
 
     #[test]

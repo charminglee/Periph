@@ -88,6 +88,7 @@ impl Center {
             Action::CycleDpi,
             Action::CycleDpiBack,
             Action::CycleProfile,
+            Action::CycleLocalBack,
             Action::VolumeUp,
             Action::VolumeDown,
             Action::Mute,
@@ -99,6 +100,9 @@ impl Center {
         .into_iter()
         .enumerate()
         {
+            if action == Action::CycleLocalBack && button != Key::ScrollMode {
+                continue;
+            }
             actions = actions.child(
                 option(
                     ("assign", i),
@@ -125,6 +129,11 @@ impl Center {
                         ),
                 )
                 .child(actions)
+                .when(button == Key::ScrollMode, |g| {
+                    g.child(hint(
+                        "启用反向循环后，松开按键切到上一份本地配置，需要托盘后台运行。",
+                    ))
+                })
                 .child(
                     row()
                         .gap_2()
