@@ -4,7 +4,7 @@
 
 ## 使用
 
-打开 `release\peripheral-center.exe`。也可以解压 `release\PeripheralCenter-0.1.0-win-x64.zip` 后启动其中的主程序。移动到其他目录时，将同目录的 `agent.exe` 和 `peripheral-cli.exe` 一起复制。首次打开会启动托盘后台，关闭窗口后托盘和后台灯效继续运行。单击托盘图标可重新打开窗口，右键菜单可刷新设备、设置登录自启或完全退出。登录自启默认关闭。
+打开 `release\peripheral-center.exe`。移动到其他目录时，将同目录的 `agent.exe` 和 `peripheral-cli.exe` 一起复制。首次打开会启动托盘后台，关闭窗口后托盘和后台灯效继续运行。单击托盘图标可重新打开窗口，右键菜单可刷新设备、设置登录自启或完全退出。登录自启默认关闭。
 
 - **设备概览**　查看电量、充电状态、更新时间和当前设置。接收器拔出或鼠标无响应时停止写入。重新接入后从鼠标读取当前值。
 - **性能**　点击档位切换。临时 DPI 不修改档位表，编辑当前档时可独立设置 X、Y 轴。支持 1～5 档及 100～35000 DPI。停用的档位保存在本机，点击可恢复。轮询率手动选择 125、500 或 1000 Hz。
@@ -18,7 +18,9 @@
 
 ## 本机构建和诊断
 
-使用 Windows x64、Rust MSVC 工具链和 Windows SDK。在仓库根目录打开 PowerShell 7。
+构建需要 Windows x64、Rust MSVC 工具链、Windows SDK 和 PowerShell 7。双击根目录的 `release.cmd` 或运行 `.\release.cmd`，即可编译并将三个可执行文件输出到 `release\`。如果正在使用该目录的程序，请先从托盘选择「完全退出」。
+
+单独构建、测试或检查代码时，在仓库根目录运行以下命令。
 
 ```powershell
 cargo build --release --workspace --locked
