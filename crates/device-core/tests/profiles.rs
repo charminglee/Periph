@@ -1,7 +1,7 @@
 use device_core::{
     Readings, Setting,
     buttons::{Action, Button},
-    macros::{Macro, Playback},
+    macros::{Macro, Playback, Shortcut},
     profiles::{Edit, Library, Preset, parse_programs},
 };
 
@@ -17,6 +17,37 @@ fn save(lib: &Library, name: &str) -> Library {
         }),
     )
     .unwrap()
+}
+
+#[test]
+fn single_key_edits_survive_switching_without_overwriting_the_manual_profile() {
+    let mut lib = save(&save(&Library::default(), "手动"), "游戏");
+    let g = Action::Keyboard(Shortcut::parse("G").unwrap());
+    let h = Action::Keyboard(Shortcut::parse("H").unwrap());
+    for p in &mut lib.profiles {
+        p.preset.bindings.insert(Button::Forward, g);
+        p.preset.bindings.insert(Button::Back, Action::Mute);
+    }
+    let updated = lib
+        .edited(
+            Edit::Assign {
+                profile: Some(2),
+                slot: 1,
+                button: Button::Forward,
+                expected: g,
+                action: h,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(updated.manual, Some(1));
+    assert_eq!(updated.revision, lib.revision + 1);
+    let manual = updated.edited(Edit::Activate(1), None).unwrap();
+    assert_eq!(manual.profile(1).unwrap(), lib.profile(1).unwrap());
+    let game = manual.edited(Edit::Activate(2), None).unwrap();
+    let mut expected = lib.profile(2).unwrap().clone();
+    expected.preset.bindings.insert(Button::Forward, h);
+    assert_eq!(game.profile(2).unwrap(), &expected);
 }
 
 #[test]

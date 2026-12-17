@@ -143,6 +143,7 @@ pub enum Edit {
     Automatic(Option<u8>),
     Activate(u32),
     Assign {
+        profile: Option<u32>,
         slot: u8,
         button: Button,
         expected: Action,
@@ -439,6 +440,19 @@ impl Library {
                     next.manual = None;
                     next.automatic_slot = None;
                 }
+            }
+            Edit::Assign {
+                profile: Some(id),
+                button,
+                action,
+                ..
+            } => {
+                let profile = next
+                    .profiles
+                    .iter_mut()
+                    .find(|p| p.id == id)
+                    .context("配置不存在")?;
+                profile.preset.bindings.insert(button, action);
             }
             Edit::Automatic(slot) => next.automatic_slot = slot,
             Edit::Activate(id) => {

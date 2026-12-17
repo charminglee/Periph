@@ -13,6 +13,7 @@ impl Center {
         if let (Some(slot), Some(&expected)) = (board.active, board.bindings.get(&button)) {
             self.edit(
                 Edit::Assign {
+                    profile: self.state.current_profile,
                     slot,
                     button,
                     expected,
@@ -61,7 +62,10 @@ impl Center {
                 )))
                 .child(list)
                 .child(hint(board.error.clone().unwrap_or_else(|| {
-                    "左键保留主点击。选中按键后，点击下方功能直接写入当前槽。".into()
+                    match self.state.current_profile.and_then(|id| self.state.library.profile(id).ok()) {
+                        Some(p) => format!("左键保留主点击。改键会写入当前槽，并同步到本地配置「{}」。", p.name),
+                        None => "左键保留主点击。改键只写入当前槽。要同步到本地配置，请先在「配置文件」页切换到该配置。".into(),
+                    }
                 }))),
         );
         if !board.bindings.contains_key(&self.edit_button)
@@ -141,7 +145,7 @@ impl Center {
                         .child(div().flex_1().child(Input::new(&self.keyboard)))
                         .child(
                             Button::new("set-key")
-                                .label("绑定组合键")
+                                .label("绑定按键或组合键")
                                 .disabled(self.pending)
                                 .on_click(cx.listener(|ui, _, _, cx| {
                                     match Shortcut::parse(&ui.keyboard.read(cx).value()) {

@@ -404,6 +404,7 @@ impl Device {
         let mut capture = None;
         match &edit {
             Edit::Assign {
+                profile,
                 slot,
                 button,
                 expected,
@@ -423,6 +424,13 @@ impl Device {
                     !matches!(action, Action::OnboardMacro(..)),
                     "请从本地宏列表选择"
                 );
+                ensure!(
+                    *profile == self.state.current_profile,
+                    "本地配置已切换，请重新绑定"
+                );
+                let updated = profile
+                    .map(|_| self.state.library.edited(edit.clone(), None))
+                    .transpose()?;
                 let next = prepare_bindings(
                     mouse,
                     &self.state.library,
@@ -434,9 +442,15 @@ impl Device {
                 self.refresh_board();
                 result?;
                 ensure!(
-                    self.state.board.bindings.get(button) == next.get(button),
+                    self.state.board.active == Some(*slot)
+                        && self.state.board.bindings.get(button) == next.get(button),
                     "按键读回不一致"
                 );
+                if let Some(library) = updated {
+                    platform::save_library(&library)
+                        .context("按键已写入鼠标，但本地配置保存失败，请重新绑定")?;
+                    self.state.library = Arc::new(library);
+                }
                 return Ok(());
             }
             Edit::CleanMacros => {
