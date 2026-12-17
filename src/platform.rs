@@ -104,6 +104,21 @@ impl Drop for Audio {
     }
 }
 
+fn record_mouse_input(dx: i32, dy: i32, buttons: u32) {
+    if dx == 0 && dy == 0 && buttons == 0 {
+        return;
+    }
+    LAST_INPUT.store(unsafe { GetTickCount64() }, Relaxed);
+    let down = RI_MOUSE_LEFT_BUTTON_DOWN
+        | RI_MOUSE_RIGHT_BUTTON_DOWN
+        | RI_MOUSE_MIDDLE_BUTTON_DOWN
+        | RI_MOUSE_BUTTON_4_DOWN
+        | RI_MOUSE_BUTTON_5_DOWN;
+    if buttons & down != 0 {
+        CLICKED.store(true, Relaxed);
+    }
+}
+
 unsafe extern "system" fn events(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match msg {
@@ -129,10 +144,12 @@ unsafe extern "system" fn events(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     && raw.header.dwType == RIM_TYPEMOUSE
                     && MICE.with_borrow(|m| m.contains(&(raw.header.hDevice as isize)))
                 {
-                    LAST_INPUT.store(GetTickCount64(), Relaxed);
-                    if raw.data.mouse.Anonymous.Anonymous.usButtonFlags & 0x155 != 0 {
-                        CLICKED.store(true, Relaxed);
-                    }
+                    let mouse = raw.data.mouse;
+                    record_mouse_input(
+                        mouse.lLastX,
+                        mouse.lLastY,
+                        mouse.Anonymous.Anonymous.usButtonFlags.into(),
+                    );
                 }
             }
             _ => {}
@@ -253,4 +270,32 @@ pub fn save(prefs: &Preferences) -> Result<()> {
     )?;
     fs::rename(tmp, path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_real_input_resets_idle_and_only_presses_trigger_lights() {
+        LAST_INPUT.store(1, Relaxed);
+        record_mouse_input(0, 0, 0);
+        assert_eq!(LAST_INPUT.load(Relaxed), 1);
+        record_mouse_input(0, 0, RI_MOUSE_WHEEL);
+        assert_ne!(LAST_INPUT.load(Relaxed), 1);
+        record_mouse_input(1, 0, 0);
+        record_mouse_input(0, 0, RI_MOUSE_LEFT_BUTTON_UP);
+        assert!(!CLICKED.load(Relaxed));
+        for button in [
+            RI_MOUSE_LEFT_BUTTON_DOWN,
+            RI_MOUSE_MIDDLE_BUTTON_DOWN,
+            RI_MOUSE_RIGHT_BUTTON_DOWN,
+            RI_MOUSE_BUTTON_4_DOWN,
+            RI_MOUSE_BUTTON_5_DOWN,
+        ] {
+            record_mouse_input(0, 0, button);
+            assert!(CLICKED.swap(false, Relaxed));
+        }
+        LAST_INPUT.store(0, Relaxed);
+    }
 }

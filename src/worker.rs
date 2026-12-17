@@ -58,6 +58,13 @@ impl Device {
             Ok(values) => {
                 if !self.lamps.owns_frames() {
                     self.state.lighting = mouse.read_lighting().ok();
+                } else if self.state.idle
+                    && let Ok(current) = mouse.read_lighting()
+                {
+                    self.lamps = Lamps::default();
+                    self.state.lighting = Some(current);
+                    self.state.lights_hidden = false;
+                    self.state.preview_zone = None;
                 }
                 if self.state.connection != Connection::Online {
                     self.state.generation += 1;
@@ -260,7 +267,7 @@ pub fn start() -> (
             } else if rx.is_closed() {
                 break;
             } else if now >= next_scan {
-                if let Err(e) = device.poll(idle) {
+                if let Err(e) = device.poll(platform::idle_secs()) {
                     tracing::debug!("{e:#}")
                 }
                 next_scan = Instant::now() + device.scan_interval(idle);
