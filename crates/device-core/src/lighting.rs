@@ -78,6 +78,14 @@ impl Zone {
             Effect::Static => blend(self.color, 0, 0.),
             Effect::Spectrum => rainbow(time * 0.4),
             Effect::Wave => rainbow(time + offset),
+            Effect::Tide if self.random => {
+                let phase = 2. * (time + offset + 1.) + 0.5;
+                let cycle = phase.floor() as u32;
+                let a = rainbow(noise(cycle));
+                let b = rainbow(noise(cycle + 1));
+                let t = 0.5 - 0.5 * (phase.fract() * std::f32::consts::PI).cos();
+                std::array::from_fn(|i| (a[i] as f32 * (1. - t) + b[i] as f32 * t).round() as u8)
+            }
             Effect::Tide => blend(
                 self.color,
                 self.second.unwrap_or(0x145af2),
@@ -158,6 +166,25 @@ impl Lighting {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn random_tide_moves_continuously_and_preserves_the_fixed_pair() {
+        let mut zone = Zone {
+            effect: Effect::Tide,
+            random: true,
+            second: Some(0x0000ff),
+            ..Default::default()
+        };
+        let color = |z: &Zone, time| z.pixel(0, time, 0., 0.);
+        let half_cycle = 0.5 / (0.10 + 3. * 0.065);
+        let boundary = half_cycle / 2.;
+        let before = color(&zone, boundary - 0.001);
+        let after = color(&zone, boundary + 0.001);
+        assert_eq!(before, after);
+        assert_ne!(after, color(&zone, boundary + half_cycle));
+        zone.random = false;
+        assert_eq!(color(&zone, boundary), [0, 0, 255]);
+    }
+
     #[test]
     fn independent_zones() {
         let mut lights = Lighting::default();

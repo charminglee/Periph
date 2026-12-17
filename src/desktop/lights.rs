@@ -221,29 +221,32 @@ impl Center {
         }
         let mut editor = column().flex_1().min_w_0().gap_3().child(options);
         let effect = self.lamp.effect;
-        if matches!(effect, Breathing | Starlight) {
+        if matches!(effect, Breathing | Starlight | Tide) {
             let selected = if self.lamp.random {
                 2
             } else {
-                usize::from(self.lamp.second.is_some())
+                usize::from(effect == Tide || self.lamp.second.is_some())
             };
-            editor =
-                editor.child(
-                    row()
-                        .gap_2()
-                        .children(["单色", "双色", "随机"].into_iter().enumerate().map(
-                            |(i, name)| {
-                                option(("mode", i), name, i == selected).small().on_click(
-                                    cx.listener(move |ui, _, _, cx| {
-                                        ui.effect_edited = true;
-                                        ui.lamp.random = i == 2;
+            editor = editor.child(
+                row().gap_2().children(
+                    ["单色", "双色", "随机"]
+                        .into_iter()
+                        .enumerate()
+                        .skip(usize::from(effect == Tide))
+                        .map(|(i, name)| {
+                            option(("mode", i), name, i == selected)
+                                .small()
+                                .on_click(cx.listener(move |ui, _, _, cx| {
+                                    ui.effect_edited = true;
+                                    ui.lamp.random = i == 2;
+                                    if effect != Tide {
                                         ui.lamp.second = (i == 1).then_some(0x3870eb);
-                                        cx.notify()
-                                    }),
-                                )
-                            },
-                        )),
-                );
+                                    }
+                                    cx.notify()
+                                }))
+                        }),
+                ),
+            );
         }
         if matches!(effect, Static | Reactive | Tide | Breathing | Starlight) && !self.lamp.random {
             let mut swatches = row().gap_2().flex_wrap();
