@@ -126,7 +126,7 @@ fn run() -> Result<()> {
         .worker_threads(2)
         .enable_all()
         .build()?;
-    let (queue, mut state, thread) = worker::start();
+    let (queue, mut state, thread) = worker::start(true);
     let mut server = runtime.spawn(ipc::serve(queue.clone(), state.clone()));
     let menu = Menu::new();
     let summary = MenuItem::new("正在读取…", false, None);

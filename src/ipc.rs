@@ -19,8 +19,9 @@ use windows_sys::{
     core::w,
 };
 
-const NAME: &str = r"\\.\pipe\PeripheralCenter.v1";
-const VERSION: u8 = 1;
+const NAME: &str = r"\\.\pipe\PeripheralCenter.v2";
+const VERSION: u8 = 2;
+const MAX_FRAME: usize = 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 pub struct Request {
@@ -65,7 +66,7 @@ pub type Queue = mpsc::Sender<Job>;
 
 async fn send(stream: &mut (impl AsyncWrite + Unpin), value: &impl Serialize) -> Result<()> {
     let data = serde_json::to_vec(value)?;
-    ensure!(data.len() <= 65536, "消息过长");
+    ensure!(data.len() <= MAX_FRAME, "消息过长");
     stream.write_u32_le(data.len() as u32).await?;
     stream.write_all(&data).await?;
     Ok(())
@@ -73,7 +74,7 @@ async fn send(stream: &mut (impl AsyncWrite + Unpin), value: &impl Serialize) ->
 
 async fn receive<T: DeserializeOwned>(stream: &mut (impl AsyncRead + Unpin)) -> Result<T> {
     let len = stream.read_u32_le().await? as usize;
-    ensure!(len <= 65536, "消息过长");
+    ensure!(len <= MAX_FRAME, "消息过长");
     let mut bytes = vec![0; len];
     stream.read_exact(&mut bytes).await?;
     Ok(serde_json::from_slice(&bytes)?)
@@ -200,7 +201,7 @@ impl Client {
         self.next += 1;
         send(&mut self.pipe, &Request::new(id, generation, command)).await?;
         loop {
-            let reply: Reply = timeout(Duration::from_secs(10), self.events.recv())
+            let reply: Reply = timeout(Duration::from_secs(30), self.events.recv())
                 .await
                 .context("后台未及时响应")?
                 .context("后台已退出")??;
@@ -227,7 +228,7 @@ mod tests {
             .unwrap();
         let r: Request = receive(&mut b).await.unwrap();
         assert_eq!((r.id, r.generation), (3, 7));
-        a.write_u32_le(65537).await.unwrap();
+        a.write_u32_le((MAX_FRAME + 1) as u32).await.unwrap();
         assert!(receive::<Request>(&mut b).await.is_err());
     }
     #[tokio::test]

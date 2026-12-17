@@ -11,7 +11,7 @@ use peripheral_center::{
 use tokio::sync::{mpsc, oneshot};
 
 const HELP: &str = "外设中心 · 设备诊断
-  list | inspect | info | capabilities
+  list | inspect | info | capabilities | board | profiles | macros
   battery [--watch]
   dpi get | dpi set X [Y] | dpi stages | dpi stages ACTIVE X[:Y] ...
   polling get | polling set 125|500|1000
@@ -147,7 +147,8 @@ fn show(state: &Snapshot, args: &[&str]) -> Result<()> {
             "smart_level":v.smart_level.map(|_|[1,5]),"acceleration_level":v.acceleration_level.map(|_|[1,5]),
             "brightness":v.brightness.map(|_|[0,100]),"zones":v.brightness.map(|_|12),
             "dimming":v.dimming.as_ref().map(|_|[0,25,50]),
-            "sleep_minutes":v.sleep_minutes.map(|_|[1,15]),"low_power":v.low_power.map(|_|[5,100,5])
+            "sleep_minutes":v.sleep_minutes.map(|_|[1,15]),"low_power":v.low_power.map(|_|[5,100,5]),
+            "buttons":state.board.bindings.len(),"slots":state.board.slots,"macro_space":state.board.macro_space
         });
         println!("{}", serde_json::to_string_pretty(&data)?);
         return Ok(());
@@ -189,7 +190,34 @@ fn show(state: &Snapshot, args: &[&str]) -> Result<()> {
         ["dpi", "get"] => println!("{} DPI", v.dpi.context("无法读取 DPI")?),
         ["dpi", "stages"] => println!("{}", serde_json::to_string_pretty(&v.stages)?),
         ["polling", "get"] => println!("{} Hz", v.polling.context("无法读取轮询率")?),
-        _ => println!("{}", serde_json::to_string_pretty(state)?),
+        ["board"] => println!("{}", serde_json::to_string_pretty(&state.board)?),
+        ["profiles"] => println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "manual":state.library.manual,"current":state.current_profile,
+                "automatic":state.library.automatic_slot.is_some(),"automatic_slot":state.library.automatic_slot,
+                "profiles":state.library.profiles.iter().map(|p|serde_json::json!({"id":p.id,"name":p.name,"programs":p.programs})).collect::<Vec<_>>(),
+                "error":state.library_error
+            }))?
+        ),
+        ["macros"] => println!(
+            "{}",
+            serde_json::to_string_pretty(
+                &state
+                    .library
+                    .macros
+                    .iter()
+                    .map(|m| serde_json::json!({"id":m.id,"name":m.name,"playback":m.playback}))
+                    .collect::<Vec<_>>()
+            )?
+        ),
+        _ => {
+            let mut info = serde_json::to_value(state)?;
+            if let Some(fields) = info.as_object_mut() {
+                fields.remove("library");
+            }
+            println!("{}", serde_json::to_string_pretty(&info)?)
+        }
     }
     Ok(())
 }
@@ -221,6 +249,20 @@ async fn main() -> Result<()> {
         _ => {}
     }
     let mut client = Client::connect().await.ok();
+    if matches!(args.as_slice(), ["profiles" | "macros"]) {
+        let state = if let Some(c) = client {
+            c.state
+        } else {
+            Snapshot {
+                library: peripheral_center::platform::load_library()?.into(),
+                ..Default::default()
+            }
+        };
+        if let Some(e) = &state.library_error {
+            bail!("{e}")
+        }
+        return show(&state, &args);
+    }
     if args == ["agent", "status"] {
         let client = client.context("后台未运行")?;
         return show(&client.state, &args);
@@ -236,7 +278,7 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     let write = match args.as_slice() {
-        ["list" | "info" | "capabilities" | "battery"]
+        ["list" | "info" | "capabilities" | "battery" | "board"]
         | ["battery", "--watch"]
         | ["dpi" | "scroll" | "power" | "light" | "polling", "get"]
         | ["dpi", "stages"] => None,
@@ -252,7 +294,7 @@ async fn main() -> Result<()> {
             "此灯效需要后台，请先启动外设中心"
         );
         lock = Some(single_instance(DEVICE_LOCK)?.context("设备正由另一个进程管理")?);
-        direct = Some(worker::start());
+        direct = Some(worker::start(false));
     }
     let tx = direct.as_ref().map(|(queue, _, _)| queue);
     let reply = request(client.as_mut(), tx, 0, Command::Refresh).await?;

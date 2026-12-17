@@ -13,12 +13,14 @@ use tokio::sync::{mpsc, watch};
 use vendor_razer::{MODEL, Mouse};
 
 mod lamps;
+mod profiles;
 use lamps::Lamps;
 
 struct Device {
     mouse: Option<Mouse>,
     state: Snapshot,
     lamps: Lamps,
+    switching: profiles::Switching,
 }
 
 impl Device {
@@ -28,6 +30,9 @@ impl Device {
             self.state.generation += 1;
         }
         self.lamps = Lamps::default();
+        self.state.board = Default::default();
+        self.state.current_profile = None;
+        self.switching = profiles::Switching::default();
         self.state.connection = status;
         self.state.idle = false;
         self.state.lights_hidden = false;
@@ -53,9 +58,14 @@ impl Device {
                 }
             }
         }
+        let initial = self.state.connection != Connection::Online || self.state.idle;
         let mouse = self.mouse.as_ref().unwrap();
         match mouse.refresh() {
             Ok(values) => {
+                if initial {
+                    self.refresh_board();
+                }
+                let mouse = self.mouse.as_ref().unwrap();
                 if !self.lamps.owns_frames() {
                     self.state.lighting = mouse.read_lighting().ok();
                 } else if self.state.idle
@@ -70,6 +80,10 @@ impl Device {
                     self.state.generation += 1;
                 }
                 self.state.values = values;
+                if initial && self.state.board.active.is_some_and(|s| s != 1) {
+                    self.state.values.stages = mouse.stages().ok();
+                    self.state.values.brightness = mouse.brightness().ok();
+                }
                 self.state.connection = Connection::Online;
                 self.state.error = None;
                 Ok(())
@@ -125,7 +139,12 @@ impl Device {
 
     fn execute(&mut self, generation: u64, command: Command) -> Result<()> {
         match command {
-            Command::Refresh => return self.refresh(),
+            Command::Refresh => {
+                if self.state.connection == Connection::Online && !self.state.idle {
+                    self.refresh_board();
+                }
+                return self.refresh();
+            }
             Command::Preferences(mut prefs) => {
                 prefs.last_brightness = self.state.preferences.last_brightness;
                 prefs
@@ -150,7 +169,20 @@ impl Device {
             self.state.generation == generation,
             "连接已改变，请刷新后重试"
         );
+        if let Command::Edit { revision, edit } = command {
+            return self.edit(revision, edit);
+        }
         let mouse = self.mouse.as_ref().context("鼠标未连接")?;
+        if matches!(
+            command,
+            Command::Apply(Setting::Stages(_) | Setting::Brightness(_))
+                | Command::EditStages { .. }
+        ) {
+            ensure!(
+                self.state.board.active == Some(mouse.active_slot()?),
+                "板载槽已变化，请刷新后重试"
+            );
+        }
         let result = match command {
             Command::Apply(setting) => {
                 if let Setting::Stages(_) = setting {
@@ -207,7 +239,9 @@ impl Device {
     }
 }
 
-pub fn start() -> (
+pub fn start(
+    background: bool,
+) -> (
     mpsc::Sender<Job>,
     watch::Receiver<Snapshot>,
     thread::JoinHandle<()>,
@@ -223,12 +257,17 @@ pub fn start() -> (
         Ok(prefs) => initial.preferences = prefs,
         Err(e) => initial.error = Some(format!("读取偏好失败 {e:#}")),
     }
+    match platform::load_library() {
+        Ok(library) => initial.library = std::sync::Arc::new(library),
+        Err(e) => initial.library_error = Some(format!("读取本地配置失败 {e:#}")),
+    }
     let (states, watcher) = watch::channel(initial.clone());
     let handle = thread::spawn(move || {
         let mut device = Device {
             mouse: None,
             state: initial,
             lamps: Lamps::default(),
+            switching: profiles::Switching::default(),
         };
         let mut topology = platform::TOPOLOGY.load(Relaxed);
         let mut idle = 0;
@@ -289,6 +328,9 @@ pub fn start() -> (
                 device.state.idle = device.mouse.is_some()
                     && idle >= u32::from(device.state.values.sleep_minutes.unwrap_or(5)) * 60;
                 next_policy = now + Duration::from_millis(500);
+                if background {
+                    device.check_program();
+                }
                 if !device.state.idle
                     && let Some(m) = &device.mouse
                     && let Err(e) = device.lamps.visibility(m, &mut device.state, idle)
@@ -298,12 +340,23 @@ pub fn start() -> (
                 }
             } else if now >= next_motion
                 && idle < 30
-                && states.receiver_count() > 2
+                && (states.receiver_count() > 2 || device.state.board.slots.len() > 1)
                 && let Some(m) = &device.mouse
             {
-                m.motion(&mut device.state.values);
-                if device.state.values.dpi.is_none() && device.state.values.free_spin.is_none() {
-                    next_scan = now;
+                if device.state.board.slots.len() > 1
+                    && let Ok(active) = m.active_slot()
+                    && Some(active) != device.state.board.active
+                {
+                    device.refresh_board();
+                    if let Err(e) = device.refresh() {
+                        tracing::debug!("板载切换读取失败 {e:#}")
+                    }
+                } else if states.receiver_count() > 2 {
+                    m.motion(&mut device.state.values);
+                    if device.state.values.dpi.is_none() && device.state.values.free_spin.is_none()
+                    {
+                        next_scan = now;
+                    }
                 }
                 next_motion = Instant::now() + Duration::from_secs(2);
             } else if now >= next_frame
@@ -378,6 +431,7 @@ mod tests {
             mouse: None,
             state,
             lamps: Lamps::default(),
+            switching: profiles::Switching::default(),
         };
         d.disconnect(Connection::Missing, None);
         assert_eq!(d.state.generation, 8);
@@ -407,6 +461,7 @@ mod tests {
             mouse: None,
             state: Snapshot::default(),
             lamps: Lamps::default(),
+            switching: profiles::Switching::default(),
         };
         d.execute(0, Command::Shutdown).unwrap();
         assert!(d.state.stopping);

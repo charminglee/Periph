@@ -242,6 +242,10 @@ pub struct Snapshot {
     pub preferences: Preferences,
     pub lighting: Option<Lighting>,
     pub autostart: bool,
+    pub board: buttons::Board,
+    pub library: std::sync::Arc<profiles::Library>,
+    pub current_profile: Option<u32>,
+    pub library_error: Option<String>,
     pub error: Option<String>,
 }
 
@@ -254,6 +258,7 @@ pub enum Command {
     EditStages { expected: Stages, edit: StageEdit },
     Preferences(Preferences),
     Autostart(bool),
+    Edit { revision: u32, edit: profiles::Edit },
     Shutdown,
 }
 

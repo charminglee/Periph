@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use device_core::Preferences;
+use device_core::{Preferences, profiles::Library};
 use std::{
     cell::RefCell,
     fs,
@@ -241,16 +241,36 @@ pub fn set_autostart(on: bool) -> Result<()> {
     Ok(())
 }
 
-fn settings_path() -> Result<PathBuf> {
+pub fn foreground_program() -> Option<String> {
+    use windows_sys::Win32::System::Threading::*;
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        let mut pid = 0;
+        if hwnd.is_null() || GetWindowThreadProcessId(hwnd, &mut pid) == 0 {
+            return None;
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut name = vec![0u16; 32768];
+        let mut len = name.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, name.as_mut_ptr(), &mut len);
+        CloseHandle(handle);
+        (ok != 0).then(|| String::from_utf16_lossy(&name[..len as usize]))
+    }
+}
+
+fn settings_path(file: &str) -> Result<PathBuf> {
     Ok(
         PathBuf::from(std::env::var_os("LOCALAPPDATA").context("缺少 LOCALAPPDATA")?)
             .join("PeripheralCenter")
-            .join("settings.json"),
+            .join(file),
     )
 }
 
 pub fn load() -> Result<Preferences> {
-    let path = settings_path()?;
+    let path = settings_path("settings.json")?;
     if !path.exists() {
         return Ok(Preferences::default());
     }
@@ -261,13 +281,40 @@ pub fn load() -> Result<Preferences> {
 
 pub fn save(prefs: &Preferences) -> Result<()> {
     prefs.validate()?;
-    let path = settings_path()?;
+    save_json("settings.json", prefs)
+}
+
+const MAX_CONFIG_BYTES: usize = 768 * 1024;
+
+pub fn load_library() -> Result<Library> {
+    let path = settings_path("profiles.json")?;
+    match path.metadata() {
+        Ok(info) => ensure!(info.len() <= MAX_CONFIG_BYTES as u64, "本地配置文件过大"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Library::default()),
+        Err(e) => return Err(e.into()),
+    }
+    let bytes = fs::read(path)?;
+    ensure!(bytes.len() <= MAX_CONFIG_BYTES, "本地配置文件过大");
+    let library: Library = serde_json::from_slice(&bytes)?;
+    library.validate()?;
+    Ok(library)
+}
+
+pub fn save_library(library: &Library) -> Result<()> {
+    library.validate()?;
+    save_json("profiles.json", library)
+}
+
+fn save_json(file: &str, data: &impl serde::Serialize) -> Result<()> {
+    let path = settings_path(file)?;
+    let body = serde_json::to_string_pretty(data)?.replace('\n', "\r\n");
+    ensure!(
+        body.len() <= MAX_CONFIG_BYTES,
+        "配置文件超过 768 KB，请减少配置或宏数量"
+    );
     fs::create_dir_all(path.parent().unwrap())?;
     let tmp = path.with_extension("new");
-    fs::write(
-        &tmp,
-        serde_json::to_string_pretty(prefs)?.replace('\n', "\r\n"),
-    )?;
+    fs::write(&tmp, body)?;
     fs::rename(tmp, path)?;
     Ok(())
 }
