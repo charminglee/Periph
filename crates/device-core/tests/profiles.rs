@@ -85,7 +85,7 @@ fn full_path_precedes_exe_and_unmatched_programs_restore_manual_choice() {
         .is_err()
     );
     assert_eq!(lib.for_program(r"e:\games\GAME.EXE"), None);
-    lib = lib.edited(Edit::Automatic(true), None).unwrap();
+    lib = lib.edited(Edit::Automatic(Some(1)), None).unwrap();
     assert_eq!(lib.for_program("e:/games/GAME.EXE"), Some(3));
     assert_eq!(lib.for_program(r"C:\game.exe"), Some(2));
     assert_eq!(lib.for_program(r"C:\mygame.exe"), Some(1));
@@ -158,4 +158,93 @@ fn edits_are_atomic_and_keep_stable_references() {
         .unwrap();
     lib = lib.edited(Edit::DeleteMacro(1), None).unwrap();
     assert!(lib.macros.is_empty() && lib.profiles.is_empty() && lib.manual.is_none());
+}
+
+#[test]
+fn macro_link_requires_both_stored_content_and_playback_mode() {
+    let lib = Library::default()
+        .edited(
+            Edit::SaveMacro(Macro {
+                id: 0,
+                name: "按住".into(),
+                playback: Playback::Hold,
+                sequence: "M1".into(),
+            }),
+            None,
+        )
+        .unwrap();
+    let mut board = device_core::buttons::Board::default();
+    board.local_macros.insert(98, 1);
+    assert_eq!(
+        lib.linked_macro(&board, Action::OnboardMacro(98, Playback::Hold))
+            .unwrap()
+            .id,
+        1
+    );
+    assert!(
+        lib.linked_macro(&board, Action::OnboardMacro(98, Playback::Once))
+            .is_none()
+    );
+    assert!(
+        lib.linked_macro(&board, Action::OnboardMacro(99, Playback::Hold))
+            .is_none()
+    );
+}
+
+#[test]
+fn incomplete_device_readings_do_not_erase_a_saved_profile() {
+    let mut lib = save(&Library::default(), "个人");
+    let mut preset = lib.profiles[0].preset.clone();
+    preset.bindings.insert(Button::Back, Action::DpiDown);
+    preset.lighting = Some(Default::default());
+    let edit = Edit::Capture {
+        id: Some(1),
+        name: "个人".into(),
+    };
+    lib = lib.edited(edit.clone(), Some(preset.clone())).unwrap();
+    for i in 0..3 {
+        let mut partial = preset.clone();
+        match i {
+            0 => partial.settings.clear(),
+            1 => partial.bindings.clear(),
+            _ => partial.lighting = None,
+        }
+        assert!(lib.edited(edit.clone(), Some(partial)).is_err());
+    }
+    assert_eq!(lib.profile(1).unwrap().preset, preset);
+    preset.settings[0] = Setting::Polling(125);
+    assert!(lib.edited(edit, Some(preset)).is_ok());
+}
+
+#[test]
+fn a_scroll_binding_cannot_turn_into_a_hold_macro() {
+    let mut m = Macro {
+        id: 0,
+        name: "滚动".into(),
+        playback: Playback::Once,
+        sequence: "M1".into(),
+    };
+    let lib = Library::default()
+        .edited(Edit::SaveMacro(m.clone()), None)
+        .unwrap();
+    let mut preset = Preset::default();
+    preset.bindings.insert(Button::WheelUp, Action::Macro(1));
+    let lib = lib
+        .edited(
+            Edit::Capture {
+                id: None,
+                name: "滚轮".into(),
+            },
+            Some(preset),
+        )
+        .unwrap();
+    m.id = 1;
+    m.playback = Playback::Hold;
+    assert!(lib.edited(Edit::SaveMacro(m), None).is_err());
+    assert_eq!(lib.macros[0].playback, Playback::Once);
+    assert!(
+        Action::OnboardMacro(8, Playback::Hold)
+            .validate(Button::WheelDown)
+            .is_err()
+    );
 }

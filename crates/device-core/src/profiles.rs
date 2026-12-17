@@ -1,6 +1,6 @@
 use crate::{
     DisabledStage, Preferences, Readings, Setting,
-    buttons::{Action, Bindings, Button},
+    buttons::{Action, Bindings, Board, Button},
     lighting::Lighting,
     macros::{Macro, parse_sequence},
 };
@@ -40,6 +40,25 @@ impl Readings {
 }
 
 impl Preset {
+    fn check_replacement(&self, next: &Self) -> Result<()> {
+        for button in self.bindings.keys() {
+            ensure!(
+                next.bindings.contains_key(button),
+                "未能读取{}的映射，已保留原配置",
+                button.label()
+            );
+        }
+        ensure!(
+            self.settings.iter().all(|old| next
+                .settings
+                .iter()
+                .any(|new| std::mem::discriminant(old) == std::mem::discriminant(new)))
+                && (self.lighting.is_none() || next.lighting.is_some()),
+            "部分设置未读到，已保留原配置，请刷新后重试"
+        );
+        Ok(())
+    }
+
     pub fn validate(&self, macros: &[Macro]) -> Result<()> {
         ensure!(
             !self.settings.is_empty() || !self.bindings.is_empty() || self.lighting.is_some(),
@@ -70,7 +89,11 @@ impl Preset {
         for (&button, &action) in &self.bindings {
             action.validate(button)?;
             if let Action::Macro(id) = action {
-                ensure!(macros.iter().any(|m| m.id == id), "配置引用的宏不存在");
+                let m = macros
+                    .iter()
+                    .find(|m| m.id == id)
+                    .context("配置引用的宏不存在")?;
+                button.validate_playback(m.playback)?;
             }
         }
         Ok(())
@@ -91,13 +114,14 @@ pub struct Library {
     pub profiles: Vec<Profile>,
     pub macros: Vec<Macro>,
     pub manual: Option<u32>,
-    pub automatic: bool,
+    pub automatic_slot: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Edit {
     SaveMacro(Macro),
     DeleteMacro(u32),
+    CleanMacros,
     Capture {
         id: Option<u32>,
         name: String,
@@ -115,7 +139,7 @@ pub enum Edit {
         programs: Vec<String>,
     },
     Delete(u32),
-    Automatic(bool),
+    Automatic(Option<u8>),
     Activate(u32),
     Assign {
         slot: u8,
@@ -124,6 +148,11 @@ pub enum Edit {
         action: Action,
     },
     SelectSlot(u8),
+    CreateSlot {
+        id: u32,
+        slot: u8,
+    },
+    RemoveSlot(u8),
     StoreSlot {
         id: u32,
         slot: u8,
@@ -158,6 +187,16 @@ impl Library {
             .iter()
             .find(|m| m.id == id)
             .context("宏不存在，请刷新")
+    }
+
+    pub fn linked_macro(&self, board: &Board, action: Action) -> Option<&Macro> {
+        let Action::OnboardMacro(id, mode) = action else {
+            return None;
+        };
+        let local = board.local_macros.get(&id)?;
+        self.macros
+            .iter()
+            .find(|m| m.id == *local && m.playback == mode)
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -207,18 +246,18 @@ impl Library {
         }
         if let Some(id) = self.manual {
             self.profile(id)?;
+        } else {
+            ensure!(self.profiles.is_empty(), "缺少手动配置");
         }
-        ensure!(
-            !self.automatic || self.manual.is_some(),
-            "请先选择一个手动配置"
-        );
+        if let Some(slot) = self.automatic_slot {
+            ensure!(self.manual.is_some(), "请先选择一个手动配置");
+            ensure!(slot != 0, "自动切换的板载槽位无效");
+        }
         Ok(())
     }
 
     pub fn for_program(&self, path: &str) -> Option<u32> {
-        if !self.automatic {
-            return None;
-        }
+        self.automatic_slot?;
         let full = normalized(path);
         let exe = full.rsplit('\\').next()?;
         [full.as_str(), exe]
@@ -269,6 +308,7 @@ impl Library {
                         .iter_mut()
                         .find(|p| p.id == id)
                         .context("要更新的配置不存在")?;
+                    p.preset.check_replacement(&preset)?;
                     p.name = name;
                     p.preset = preset;
                 } else {
@@ -313,10 +353,10 @@ impl Library {
                 next.profiles.retain(|p| p.id != id);
                 if next.profiles.is_empty() {
                     next.manual = None;
-                    next.automatic = false;
+                    next.automatic_slot = None;
                 }
             }
-            Edit::Automatic(enabled) => next.automatic = enabled,
+            Edit::Automatic(slot) => next.automatic_slot = slot,
             Edit::Activate(id) => {
                 self.profile(id)?;
                 next.manual = Some(id);
