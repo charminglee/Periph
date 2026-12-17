@@ -33,6 +33,17 @@ impl Center {
         cx.notify();
     }
 
+    pub(super) fn program_entries(&self, cx: &App) -> Vec<String> {
+        self.programs
+            .read(cx)
+            .value()
+            .lines()
+            .map(|s| s.trim().trim_matches('"'))
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
     pub(super) fn profiles(&self, cx: &mut Context<Self>) -> Div {
         let library = &self.state.library;
         let online = self.state.connection == Connection::Online;
@@ -184,15 +195,7 @@ impl Center {
                                 .label("保存关联")
                                 .disabled(busy)
                                 .on_click(cx.listener(move |ui, _, _, cx| {
-                                    let programs = ui
-                                        .programs
-                                        .read(cx)
-                                        .value()
-                                        .lines()
-                                        .map(|s| s.trim().trim_matches('"'))
-                                        .filter(|s| !s.is_empty())
-                                        .map(str::to_owned)
-                                        .collect();
+                                    let programs = ui.program_entries(cx);
                                     ui.edit(Edit::Programs { id, programs }, cx)
                                 })),
                         )

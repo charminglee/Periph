@@ -257,27 +257,36 @@ impl Center {
         }
         self.connected = true;
         let prev = std::mem::replace(&mut self.state, state);
-        if reset || prev.library.revision != self.state.library.revision {
-            self.confirm = None;
-            let library = &self.state.library;
+        let library = &self.state.library;
+        let library_changed = reset || prev.library.revision != library.revision;
+        let current = self.state.current_profile;
+        let switched = current != prev.current_profile
+            || (library.manual != prev.library.manual && current == library.manual);
+        if library_changed || switched {
+            if library_changed || self.page == 7 {
+                self.confirm = None;
+            }
             let profile = if !reset && library.profiles.len() > prev.library.profiles.len() {
                 library.profiles.last().map(|p| p.id)
-            } else if library.manual != prev.library.manual
-                && self.state.current_profile == library.manual
+            } else if switched
+                && current.is_some()
                 && let Some(id) = self.profile_id
                 && let Ok(p) = prev.library.profile(id)
-                && self.profile_name.read(cx).value().as_ref() == p.name
-                && self.programs.read(cx).value().as_ref() == p.programs.join("\n")
+                && self.profile_name.read(cx).value().trim() == p.name
+                && self.program_entries(cx) == p.programs
             {
-                library.manual
+                current
             } else {
                 self.profile_id
                     .filter(|&id| library.profile(id).is_ok())
+                    .or(current)
                     .or(library.manual)
             };
             if profile != self.profile_id {
                 self.load_profile(profile, window, cx);
             }
+        }
+        if library_changed {
             let library = &self.state.library;
             if !reset
                 && library.macros.len() > prev.library.macros.len()
