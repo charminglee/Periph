@@ -160,6 +160,26 @@ fn list(data: &[u8]) -> Result<&[u8]> {
 }
 
 impl Mouse {
+    // 普通模式能读回 RazerKey 映射，但只有驱动模式会上报按键。
+    pub fn set_profile_key_mode(&self, enabled: bool) -> Result<bool> {
+        ensure!(!enabled || self.0.has_keys(), "接收器的功能键接口不可用");
+        let mode = self.0.read(0, 0x84, &[0; 2])?;
+        let target = if enabled { [3, 0] } else { [0, 0] };
+        if mode == target {
+            return Ok(false);
+        }
+        ensure!(
+            matches!(mode.as_slice(), [0 | 3, 0]),
+            "鼠标当前模式不支持切换功能键"
+        );
+        let sent = self.0.write(0, 4, &target);
+        if self.0.read(0, 0x84, &[0; 2])? != target {
+            sent?;
+            bail!("功能键工作模式读回不一致");
+        }
+        Ok(true)
+    }
+
     pub fn profile_key_down(&self) -> Result<Option<bool>> {
         Ok(self
             .0

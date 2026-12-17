@@ -25,6 +25,7 @@ struct Device {
 
 impl Device {
     fn disconnect(&mut self, status: Connection, error: Option<String>) {
+        self.release_profile_key();
         self.mouse = None;
         if self.state.connection == Connection::Online {
             self.state.generation += 1;
@@ -409,6 +410,7 @@ pub fn start(
         {
             tracing::warn!("退出时恢复灯光失败 {e:#}")
         }
+        device.release_profile_key();
     });
     (tx, watcher, handle)
 }

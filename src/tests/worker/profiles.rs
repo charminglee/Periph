@@ -13,6 +13,42 @@ fn profile_key_switches_only_on_release() {
 }
 
 #[test]
+fn profile_key_owns_only_the_mode_it_enabled() {
+    let mut switching = Switching::default();
+    let mut driver = false;
+    let mut changes = Vec::new();
+    let mut set_mode = |on| {
+        if driver == on {
+            return Ok(false);
+        }
+        driver = on;
+        changes.push(on);
+        Ok(true)
+    };
+    switching.sync_key_mode(true, &mut set_mode).unwrap();
+    switching.reset_program();
+    switching.sync_key_mode(true, &mut set_mode).unwrap();
+    switching.sync_key_mode(false, &mut set_mode).unwrap();
+    assert_eq!(changes, [true, false]);
+
+    switching.sync_key_mode(true, |_| Ok(false)).unwrap();
+    switching
+        .sync_key_mode(false, |_| panic!("不应恢复其他程序设置的模式"))
+        .unwrap();
+}
+
+#[test]
+fn entering_key_mode_ignores_the_receivers_empty_report() {
+    let mut switching = Switching::default();
+    assert!(!switching.released(true));
+    switching.sync_key_mode(true, |_| Ok(true)).unwrap();
+    assert!(!switching.released(false));
+    assert!(!switching.released(true));
+    switching.sync_key_mode(true, |_| Ok(false)).unwrap();
+    assert!(switching.released(false));
+}
+
+#[test]
 fn foreground_must_be_stable_and_switches_only_once() {
     let lib = Library {
         automatic_slot: Some(1),

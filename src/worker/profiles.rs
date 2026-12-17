@@ -13,9 +13,34 @@ pub(super) struct Switching {
     foreground: String,
     pending: bool,
     key_down: bool,
+    check_mode: bool,
+    owns_mode: bool,
 }
 
 impl Switching {
+    fn reset_program(&mut self) {
+        self.foreground.clear();
+        self.pending = false;
+    }
+
+    fn sync_key_mode(
+        &mut self,
+        enabled: bool,
+        set_mode: impl FnOnce(bool) -> Result<bool>,
+    ) -> Result<()> {
+        if !enabled {
+            self.key_down = false;
+            if self.owns_mode {
+                set_mode(false)?;
+                self.owns_mode = false;
+            }
+        } else if set_mode(true)? {
+            self.owns_mode = true;
+            self.key_down = false;
+        }
+        Ok(())
+    }
+
     fn released(&mut self, down: bool) -> bool {
         std::mem::replace(&mut self.key_down, down) && !down
     }
@@ -134,7 +159,7 @@ impl Device {
         {
             self.state.generation += 1;
             self.state.current_profile = None;
-            self.switching = Switching::default();
+            self.switching.reset_program();
             self.lamps = Default::default();
             self.state.lights_hidden = false;
             self.state.preview_zone = None;
@@ -152,15 +177,31 @@ impl Device {
                 }
             }
         }
+        self.switching.check_mode = true;
         self.state.board = board;
+    }
+
+    pub(super) fn release_profile_key(&mut self) {
+        if let Some(mouse) = &self.mouse
+            && let Err(e) = self
+                .switching
+                .sync_key_mode(false, |on| mouse.set_profile_key_mode(on))
+        {
+            tracing::warn!("恢复鼠标工作模式失败 {e:#}");
+        }
     }
 
     pub(super) fn check_profile_key(&mut self) -> Result<()> {
         let Some(mouse) = &self.mouse else {
             return Ok(());
         };
-        if self.state.board.bindings.get(&Button::ScrollMode) != Some(&Action::CycleLocalBack) {
-            self.switching.key_down = false;
+        let enabled =
+            self.state.board.bindings.get(&Button::ScrollMode) == Some(&Action::CycleLocalBack);
+        if std::mem::take(&mut self.switching.check_mode) && self.state.board.error.is_none() {
+            self.switching
+                .sync_key_mode(enabled, |on| mouse.set_profile_key_mode(on))?;
+        }
+        if !enabled {
             return Ok(());
         }
         while let Some(down) = mouse.profile_key_down()? {
@@ -495,7 +536,7 @@ impl Device {
             edit,
             Edit::Programs { .. } | Edit::Automatic(_) | Edit::Delete(_)
         ) {
-            self.switching = Switching::default();
+            self.switching.reset_program();
         }
         if matches!(edit, Edit::SaveMacro(_) | Edit::DeleteMacro(_))
             && self
