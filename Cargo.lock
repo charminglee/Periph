@@ -5044,6 +5044,7 @@ dependencies = [
  "device-core",
  "gpui-kit",
  "jiff 1.1.1",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "tokio",

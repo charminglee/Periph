@@ -27,6 +27,9 @@ use windows_sys::{
 };
 use winreg::{RegKey, enums::*};
 
+#[cfg(feature = "desktop")]
+pub mod window;
+
 pub static DISPLAY_OFF: AtomicBool = AtomicBool::new(false);
 pub static CLICKED: AtomicBool = AtomicBool::new(false);
 pub static TOPOLOGY: AtomicU64 = AtomicU64::new(0);
@@ -285,7 +288,7 @@ pub fn load() -> Result<Preferences> {
 
 pub fn save(prefs: &Preferences) -> Result<()> {
     prefs.validate()?;
-    save_json("settings.json", prefs)
+    save_json(settings_path("settings.json")?, prefs)
 }
 
 const MAX_CONFIG_BYTES: usize = 768 * 1024;
@@ -306,11 +309,10 @@ pub fn load_library() -> Result<Library> {
 
 pub fn save_library(library: &Library) -> Result<()> {
     library.validate()?;
-    save_json("profiles.json", library)
+    save_json(settings_path("profiles.json")?, library)
 }
 
-fn save_json(file: &str, data: &impl serde::Serialize) -> Result<()> {
-    let path = settings_path(file)?;
+fn save_json(path: PathBuf, data: &impl serde::Serialize) -> Result<()> {
     let body = serde_json::to_string_pretty(data)?.replace('\n', "\r\n");
     ensure!(
         body.len() <= MAX_CONFIG_BYTES,

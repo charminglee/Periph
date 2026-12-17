@@ -137,6 +137,7 @@ impl Center {
                     .update_in(cx, |ui, window, cx| {
                         match event {
                             Update::Quit => {
+                                crate::placement::save(window, cx);
                                 cx.quit();
                                 return;
                             }

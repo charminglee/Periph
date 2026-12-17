@@ -6,7 +6,7 @@ use gpui_kit::{
     component::{Theme, ThemeMode},
     *,
 };
-use peripheral_center::{ipc::Client, launch, single_instance};
+use peripheral_center::{ipc::Client, launch, platform::window as placement, single_instance};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use windows_sys::{Win32::UI::WindowsAndMessaging::*, core::w};
@@ -170,20 +170,28 @@ fn main() {
                 }
             })
             .detach();
+            let saved = placement::load(cx);
             let options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some("外设中心".into()),
                     ..Default::default()
                 }),
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1040.), px(732.)),
-                    cx,
+                display_id: saved.as_ref().map(|state| state.display_id),
+                window_bounds: Some(WindowBounds::Windowed(saved.as_ref().map_or_else(
+                    || Bounds::centered(None, size(px(1040.), px(732.)), cx),
+                    |state| state.bounds,
                 ))),
-                window_min_size: Some(size(px(870.), px(610.))),
+                window_min_size: Some(placement::MIN_SIZE),
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, |window, cx| {
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                if let Some(state) = saved {
+                    state.restore(window, cx);
+                }
+                window.on_window_should_close(cx, |window, cx| {
+                    placement::save(window, cx);
+                    true
+                });
                 cx.new(|cx| Center::new(window, cx))
             })
             .detach_and_log_err(cx);
