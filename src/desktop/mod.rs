@@ -262,6 +262,14 @@ impl Center {
             let library = &self.state.library;
             let profile = if !reset && library.profiles.len() > prev.library.profiles.len() {
                 library.profiles.last().map(|p| p.id)
+            } else if library.manual != prev.library.manual
+                && self.state.current_profile == library.manual
+                && let Some(id) = self.profile_id
+                && let Ok(p) = prev.library.profile(id)
+                && self.profile_name.read(cx).value().as_ref() == p.name
+                && self.programs.read(cx).value().as_ref() == p.programs.join("\n")
+            {
+                library.manual
             } else {
                 self.profile_id
                     .filter(|&id| library.profile(id).is_ok())
