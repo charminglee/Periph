@@ -108,19 +108,10 @@ impl Transport {
         ensure!(candidates.next().is_none(), "存在多个相同的控制接口");
         let api = HidApi::new()?;
         let control = api.open_path(&selected.path)?;
-        // 接收器 MI_01 有多个相同用途的集合，只有报告 4 是雷蛇功能键。
         let keys = devices
             .iter()
-            .filter(|d| d.number == 1 && d.page == 1 && d.usage == 0)
-            .find_map(|d| {
-                let device = api.open_path(&d.path).ok()?;
-                let mut desc = [0; 128];
-                let n = device.get_report_descriptor(&mut desc).ok()?;
-                desc[..n]
-                    .windows(2)
-                    .any(|pair| pair == [0x85, 4])
-                    .then_some(device)
-            });
+            .find(|d| d.number == 1 && d.page == 0x0c && d.usage == 1)
+            .and_then(|d| api.open_path(&d.path).ok());
         Ok(Some(Self { control, keys }))
     }
 
@@ -128,15 +119,15 @@ impl Transport {
         self.keys.is_some()
     }
 
-    pub fn read_keys(&self) -> Result<Option<[u8; 16]>> {
+    pub fn read_keys(&self) -> Result<Option<u16>> {
         let keys = self.keys.as_ref().context("未找到接收器的功能键接口")?;
         let mut report = [0; 16];
         let n = keys.read_timeout(&mut report, 0)?;
         if n == 0 {
             return Ok(None);
         }
-        ensure!(n == report.len() && report[0] == 4, "功能键报告无效");
-        Ok(Some(report))
+        ensure!(n == report.len() && report[0] == 2, "功能键报告无效");
+        Ok(Some(u16::from_le_bytes([report[1], report[2]])))
     }
 
     fn exchange(&self, req: &Report) -> Result<Vec<u8>> {

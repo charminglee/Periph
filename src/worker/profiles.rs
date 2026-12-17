@@ -13,32 +13,13 @@ pub(super) struct Switching {
     foreground: String,
     pending: bool,
     key_down: bool,
-    check_mode: bool,
-    owns_mode: bool,
+    check_profile_binding: bool,
 }
 
 impl Switching {
     fn reset_program(&mut self) {
         self.foreground.clear();
         self.pending = false;
-    }
-
-    fn sync_key_mode(
-        &mut self,
-        enabled: bool,
-        set_mode: impl FnOnce(bool) -> Result<bool>,
-    ) -> Result<()> {
-        if !enabled {
-            self.key_down = false;
-            if self.owns_mode {
-                set_mode(false)?;
-                self.owns_mode = false;
-            }
-        } else if set_mode(true)? {
-            self.owns_mode = true;
-            self.key_down = false;
-        }
-        Ok(())
     }
 
     fn released(&mut self, down: bool) -> bool {
@@ -177,18 +158,8 @@ impl Device {
                 }
             }
         }
-        self.switching.check_mode = true;
+        self.switching.check_profile_binding = true;
         self.state.board = board;
-    }
-
-    pub(super) fn release_profile_key(&mut self) {
-        if let Some(mouse) = &self.mouse
-            && let Err(e) = self
-                .switching
-                .sync_key_mode(false, |on| mouse.set_profile_key_mode(on))
-        {
-            tracing::warn!("恢复鼠标工作模式失败 {e:#}");
-        }
     }
 
     pub(super) fn check_profile_key(&mut self) -> Result<()> {
@@ -197,12 +168,12 @@ impl Device {
         };
         let enabled =
             self.state.board.bindings.get(&Button::ScrollMode) == Some(&Action::CycleLocalBack);
-        if std::mem::take(&mut self.switching.check_mode) && self.state.board.error.is_none() {
-            self.switching
-                .sync_key_mode(enabled, |on| mouse.set_profile_key_mode(on))?;
-        }
         if !enabled {
             return Ok(());
+        }
+        if std::mem::take(&mut self.switching.check_profile_binding) {
+            let slot = self.state.board.active.context("无法取得当前板载槽位")?;
+            mouse.ensure_profile_key(slot)?;
         }
         while let Some(down) = mouse.profile_key_down()? {
             if !self.switching.released(down) {

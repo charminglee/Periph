@@ -7,7 +7,8 @@ use device_core::{
 };
 
 type Report = [u8; 10];
-const SCROLL_MODE_KEY: u8 = 84;
+// 驱动模式会屏蔽板载按键。普通模式下用接收器 MI_01 的 Consumer Control 报告传递切换信号。
+const PROFILE_USAGE: u16 = 0x03ff;
 
 fn input(button: Button) -> u8 {
     use Button::*;
@@ -63,7 +64,10 @@ fn encode(slot: u8, button: Button, action: Action) -> Result<Report> {
         }
         ScrollMode => [18, 1, 1, 0, 0, 0, 0],
         CycleProfile => [7, 1, 4, 0, 0, 0, 0],
-        CycleLocalBack => [17, 1, SCROLL_MODE_KEY, 0, 0, 0, 0],
+        CycleLocalBack => {
+            let [hi, lo] = PROFILE_USAGE.to_be_bytes();
+            [10, 2, hi, lo, 0, 0, 0]
+        }
         VolumeUp => [10, 2, 0, 0xe9, 0, 0, 0],
         VolumeDown => [10, 2, 0, 0xea, 0, 0, 0],
         Mute => [10, 2, 0, 0xe2, 0, 0, 0],
@@ -121,7 +125,13 @@ fn decode(data: &Report) -> Action {
         }),
         (18, 1, 1) => ScrollMode,
         (7, 1, 4) => CycleProfile,
-        (17, 1, SCROLL_MODE_KEY) if data[1] == input(Button::ScrollMode) => return CycleLocalBack,
+        (17, 1, 84) if data[1] == input(Button::ScrollMode) => return CycleLocalBack,
+        (10, 2, _)
+            if data[1] == input(Button::ScrollMode)
+                && u16::from_be_bytes([a, b]) == PROFILE_USAGE =>
+        {
+            return CycleLocalBack;
+        }
         (10, 2, 0) => match b {
             0xe9 => VolumeUp,
             0xea => VolumeDown,
@@ -160,31 +170,35 @@ fn list(data: &[u8]) -> Result<&[u8]> {
 }
 
 impl Mouse {
-    // 普通模式能读回 RazerKey 映射，但只有驱动模式会上报按键。
-    pub fn set_profile_key_mode(&self, enabled: bool) -> Result<bool> {
-        ensure!(!enabled || self.0.has_keys(), "接收器的功能键接口不可用");
-        let mode = self.0.read(0, 0x84, &[0; 2])?;
-        let target = if enabled { [3, 0] } else { [0, 0] };
-        if mode == target {
-            return Ok(false);
-        }
+    pub fn ensure_profile_key(&self, slot: u8) -> Result<()> {
+        ensure!(self.0.has_keys(), "接收器的功能键接口不可用");
+        let button = Button::ScrollMode;
+        let raw = self.mapping(slot, button, 0)?;
         ensure!(
-            matches!(mode.as_slice(), [0 | 3, 0]),
-            "鼠标当前模式不支持切换功能键"
+            decode(&raw) == Action::CycleLocalBack,
+            "滚轮模式键已改变，请刷新"
         );
-        let sent = self.0.write(0, 4, &target);
-        if self.0.read(0, 0x84, &[0; 2])? != target {
-            sent?;
-            bail!("功能键工作模式读回不一致");
+        if raw[3] == 17 {
+            let target = encode(slot, button, Action::CycleLocalBack)?;
+            ensure!(self.active_slot()? == slot, "板载槽已切换，请刷新");
+            if let Err(e) = self.write_mapping(button, &target) {
+                self.write_mapping(button, &raw)
+                    .context("恢复滚轮模式键失败")?;
+                return Err(e);
+            }
         }
-        Ok(true)
+        Ok(())
     }
 
     pub fn profile_key_down(&self) -> Result<Option<bool>> {
-        Ok(self
-            .0
-            .read_keys()?
-            .map(|report| report[1..].contains(&SCROLL_MODE_KEY)))
+        while let Some(usage) = self.0.read_keys()? {
+            match usage {
+                PROFILE_USAGE => return Ok(Some(true)),
+                0 => return Ok(Some(false)),
+                _ => continue,
+            }
+        }
+        Ok(None)
     }
 
     fn mapping(&self, slot: u8, button: Button, layer: u8) -> Result<Report> {

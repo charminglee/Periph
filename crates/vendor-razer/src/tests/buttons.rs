@@ -31,9 +31,14 @@ fn preserves_modifier_and_tilt_reports_from_the_receiver() {
 }
 
 #[test]
-fn local_cycle_uses_the_scroll_mode_razer_key() {
+fn local_cycle_uses_consumer_control_and_recognizes_legacy_bindings() {
     let raw = encode(1, Button::ScrollMode, Action::CycleLocalBack).unwrap();
-    assert_eq!(raw, [1, 106, 0, 17, 1, 84, 0, 0, 0, 0]);
+    assert_eq!(raw, [1, 106, 0, 10, 2, 3, 255, 0, 0, 0]);
+    assert_eq!(
+        decode(&[1, 106, 0, 17, 1, 84, 0, 0, 0, 0]),
+        Action::CycleLocalBack
+    );
+    assert_eq!(decode(&[1, 15, 0, 10, 2, 3, 255, 0, 0, 0]), Action::Unknown);
     assert_eq!(decode(&raw), Action::CycleLocalBack);
     assert_eq!(
         decode(&[1, 106, 0, 18, 1, 1, 0, 0, 0, 0]),
