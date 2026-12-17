@@ -52,8 +52,9 @@ fn foreground_must_be_stable_and_switches_only_once() {
         ("edit.exe", None),
         ("edit.exe", Some(2)),
         ("calc.exe", None),
-        ("calc.exe", Some(1)),
         ("calc.exe", None),
+        ("edit.exe", None),
+        ("edit.exe", Some(2)),
     ] {
         assert_eq!(switch.update(app.into(), &lib), want);
     }
@@ -79,8 +80,8 @@ fn deferred_switch_follows_the_latest_foreground() {
     assert_eq!(switch.update("game.exe".into(), &lib), Some(2));
     switch.pending = true;
     assert_eq!(switch.update("desktop.exe".into(), &lib), None);
-    assert_eq!(switch.update("desktop.exe".into(), &lib), Some(1));
     assert_eq!(switch.update("desktop.exe".into(), &lib), None);
+    assert!(!switch.pending);
 }
 
 #[test]

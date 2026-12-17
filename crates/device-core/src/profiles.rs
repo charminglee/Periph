@@ -327,7 +327,7 @@ impl Library {
         self.automatic_slot?;
         let path = program_path(path);
         let full = path.to_lowercase();
-        let exe = full.rsplit('\\').next()?;
+        let exe = full.rsplit('\\').next().filter(|name| !name.is_empty())?;
         let mut filename = None;
         for p in &self.profiles {
             for entry in &p.programs {
@@ -353,7 +353,6 @@ impl Library {
             })
             .map(|p| p.id)
             .or(filename)
-            .or(self.manual)
     }
 
     pub fn edited(&self, edit: Edit, capture: Option<Preset>) -> Result<Self> {

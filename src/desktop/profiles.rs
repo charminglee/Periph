@@ -152,8 +152,8 @@ impl Center {
         let active = self.state.board.active;
         let status = match library.automatic_slot {
             Some(slot) if Some(slot) != active => format!("已暂停，切回槽位 {slot} 后恢复"),
-            Some(slot) => format!("仅在槽位 {slot} 生效，离开关联程序后恢复手动配置"),
-            None => "开启后仅更改当前槽，离开关联程序后恢复手动配置".into(),
+            Some(slot) => format!("仅在槽位 {slot} 生效，未匹配时保持当前配置"),
+            None => "开启后仅更改当前槽，未匹配时保持当前配置".into(),
         };
         let mut automatic = group().child(pair(
             "按前台程序切换",

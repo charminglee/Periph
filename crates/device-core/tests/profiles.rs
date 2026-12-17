@@ -78,7 +78,7 @@ fn only_meaningful_settings_are_saved() {
 }
 
 #[test]
-fn full_path_precedes_exe_and_unmatched_programs_restore_manual_choice() {
+fn full_path_precedes_exe_and_unmatched_programs_ignore_manual_choice() {
     let mut lib = save(
         &save(&save(&Library::default(), "手动"), "按名称"),
         "按路径",
@@ -119,9 +119,9 @@ fn full_path_precedes_exe_and_unmatched_programs_restore_manual_choice() {
     lib = lib.edited(Edit::Automatic(Some(1)), None).unwrap();
     assert_eq!(lib.for_program("e:/games/GAME.EXE"), Some(3));
     assert_eq!(lib.for_program(r"C:\game.exe"), Some(2));
-    assert_eq!(lib.for_program(r"C:\mygame.exe"), Some(1));
+    assert_eq!(lib.for_program(r"C:\mygame.exe"), None);
     lib = lib.edited(Edit::Activate(3), None).unwrap();
-    assert_eq!(lib.for_program(r"C:\explorer.exe"), Some(3));
+    assert_eq!(lib.for_program(r"C:\explorer.exe"), None);
 }
 
 #[test]
@@ -180,12 +180,12 @@ fn versioned_windows_apps_match_without_claiming_other_executables() {
         format!("{current}.exe"),
         r"C:\Other\ChatGPT.exe".to_owned(),
     ] {
-        assert_eq!(lib.for_program(&path), Some(1), "{path}");
+        assert_eq!(lib.for_program(&path), None, "{path}");
     }
 }
 
 #[test]
-fn full_path_then_regex_in_profile_order_then_filename_then_manual() {
+fn full_path_then_regex_in_profile_order_then_filename() {
     let mut lib = Library::default();
     for name in ["手动", "文件名", "正则一", "正则二", "完整路径"] {
         lib = save(&lib, name);
@@ -212,10 +212,11 @@ fn full_path_then_regex_in_profile_order_then_filename_then_manual() {
         (r"e:\games\v2\GAME.EXE", 3),
         (r"E:\Games\Test\game.exe", 4),
         (r"E:\Other\game.exe", 2),
-        (r"E:\Other\app.exe", 1),
     ] {
         assert_eq!(lib.for_program(path), Some(id));
     }
+    assert_eq!(lib.for_program(r"E:\Other\app.exe"), None);
+    assert_eq!(lib.for_program(r"E:\Games\"), None);
 }
 
 #[test]
@@ -252,7 +253,7 @@ fn invalid_or_duplicate_patterns_leave_saved_associations_intact() {
         assert!(err.to_string().contains("第 2 行"), "{err}");
     }
     assert_eq!(lib.for_program(r"C:\Vbeta\edit.exe"), Some(2));
-    assert_eq!(lib.for_program(r"C:\V99\edit.exe"), Some(1));
+    assert_eq!(lib.for_program(r"C:\V99\edit.exe"), None);
     assert!(lib.profile(1).unwrap().programs.is_empty());
 }
 
