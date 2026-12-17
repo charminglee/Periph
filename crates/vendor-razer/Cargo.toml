@@ -8,4 +8,4 @@ publish = false
 device-core.workspace = true
 anyhow.workspace = true
 hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }
-windows-sys = { workspace = true, features = ["Win32_Devices_HumanInterfaceDevice", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security"] }
+windows-sys = { workspace = true, features = ["Win32_Devices_HumanInterfaceDevice", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security", "Win32_UI_Input_KeyboardAndMouse"] }

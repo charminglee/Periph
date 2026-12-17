@@ -1,10 +1,122 @@
-use crate::Mouse;
+use std::fmt;
+
 use anyhow::{Context, Result, bail, ensure};
 use device_core::{
     Dpi,
     buttons::{Action, Bindings, Board, Button},
     macros::{Playback, Shortcut},
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+
+use crate::Mouse;
+
+#[derive(Debug)]
+pub struct HeldButton(Button);
+
+impl fmt::Display for HeldButton {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "请先松开{}对应的按键再切换映射", self.0.label())
+    }
+}
+
+impl std::error::Error for HeldButton {}
+
+fn virtual_key(usage: u8) -> VIRTUAL_KEY {
+    match usage {
+        4..=29 => VK_A + u16::from(usage - 4),
+        30..=38 => VK_1 + u16::from(usage - 30),
+        39 => VK_0,
+        40 => VK_RETURN,
+        41 => VK_ESCAPE,
+        42 => VK_BACK,
+        43 => VK_TAB,
+        44 => VK_SPACE,
+        45 => VK_OEM_MINUS,
+        46 => VK_OEM_PLUS,
+        47 => VK_OEM_4,
+        48 => VK_OEM_6,
+        49 | 50 => VK_OEM_5,
+        51 => VK_OEM_1,
+        52 => VK_OEM_7,
+        53 => VK_OEM_3,
+        54 => VK_OEM_COMMA,
+        55 => VK_OEM_PERIOD,
+        56 => VK_OEM_2,
+        57 => VK_CAPITAL,
+        58..=69 => VK_F1 + u16::from(usage - 58),
+        70 => VK_SNAPSHOT,
+        71 => VK_SCROLL,
+        72 => VK_PAUSE,
+        73 => VK_INSERT,
+        74 => VK_HOME,
+        75 => VK_PRIOR,
+        76 => VK_DELETE,
+        77 => VK_END,
+        78 => VK_NEXT,
+        79 => VK_RIGHT,
+        80 => VK_LEFT,
+        81 => VK_DOWN,
+        82 => VK_UP,
+        83 => VK_NUMLOCK,
+        84 => VK_DIVIDE,
+        85 => VK_MULTIPLY,
+        86 => VK_SUBTRACT,
+        87 => VK_ADD,
+        88 => VK_RETURN,
+        89..=97 => VK_NUMPAD1 + u16::from(usage - 89),
+        98 => VK_NUMPAD0,
+        99 => VK_DECIMAL,
+        100 => VK_OEM_102,
+        101 => VK_APPS,
+        103 => VK_OEM_NEC_EQUAL,
+        104..=115 => VK_F13 + u16::from(usage - 104),
+        _ => 0,
+    }
+}
+
+fn held(action: Action, down: impl Fn(VIRTUAL_KEY) -> bool) -> bool {
+    match action {
+        Action::Mouse(Button::Left) => down(VK_LBUTTON),
+        Action::Mouse(Button::Right) => down(VK_RBUTTON),
+        Action::Mouse(Button::Middle) => down(VK_MBUTTON),
+        Action::Mouse(Button::Back) => down(VK_XBUTTON1),
+        Action::Mouse(Button::Forward) => down(VK_XBUTTON2),
+        Action::Keyboard(shortcut) => {
+            let key = virtual_key(shortcut.key);
+            let modifiers = [
+                VK_LCONTROL,
+                VK_LSHIFT,
+                VK_LMENU,
+                VK_LWIN,
+                VK_RCONTROL,
+                VK_RSHIFT,
+                VK_RMENU,
+                VK_RWIN,
+            ];
+            (key != 0 && down(key))
+                || modifiers
+                    .iter()
+                    .enumerate()
+                    .any(|(i, &vk)| shortcut.modifiers & (1 << i) != 0 && down(vk))
+        },
+        _ => false,
+    }
+}
+
+fn key_down(vk: VIRTUAL_KEY) -> bool {
+    unsafe { GetAsyncKeyState(i32::from(vk)) < 0 }
+}
+
+pub fn check_released(current: &Bindings, target: &Bindings) -> Result<()> {
+    for (button, next) in target {
+        if let Some(&old) = current.get(button)
+            && old != *next
+        {
+            ensure!(!held(old, key_down), HeldButton(*button));
+        }
+    }
+    Ok(())
+}
 
 type Report = [u8; 10];
 // 驱动模式会屏蔽板载按键。普通模式下用接收器 MI_01 的 Consumer Control 报告传递切换信号。
@@ -325,22 +437,43 @@ impl Mouse {
             );
             changes.push((button, raw, new));
         }
-        for (index, (button, _, new)) in changes.iter().enumerate() {
-            if let Err(e) = self.write_mapping(*button, new) {
-                let mut failed = false;
-                for (b, old, _) in changes[..=index].iter().rev() {
-                    if self.write_mapping(*b, old).is_err() {
-                        failed = true
-                    }
-                }
-                if failed {
-                    return Err(e.context("恢复按键映射失败，请刷新核对"));
-                }
-                return Err(e);
-            }
-        }
-        Ok(())
+        let active = slot == self.1.get();
+        apply_mappings(
+            &changes,
+            |vk| active && key_down(vk),
+            |button, data| self.write_mapping(button, data),
+        )
     }
+}
+
+fn apply_mappings(
+    changes: &[(Button, Report, Report)],
+    down: impl Fn(VIRTUAL_KEY) -> bool,
+    mut write: impl FnMut(Button, &Report) -> Result<()>,
+) -> Result<()> {
+    let mut attempted = 0;
+    for (button, old, new) in changes {
+        // 松开报告依赖原映射。检查到按住时，这一项既不能写入，也不能回写。
+        let result = if held(decode(old), &down) {
+            Err(HeldButton(*button).into())
+        } else {
+            attempted += 1;
+            write(*button, new)
+        };
+        if let Err(e) = result {
+            let mut failed = false;
+            for (b, old, new) in changes[..attempted].iter().rev() {
+                if held(decode(new), &down) || write(*b, old).is_err() {
+                    failed = true;
+                }
+            }
+            if failed {
+                bail!("恢复按键映射失败，请刷新核对。{e:#}");
+            }
+            return Err(e);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

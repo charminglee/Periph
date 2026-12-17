@@ -32,11 +32,16 @@ impl Mouse {
 
     pub fn select_slot(&self, id: u8) -> Result<()> {
         ensure!(self.slots()?.contains(&id), "板载槽不存在");
-        if self.active_slot()? != id {
+        let active = self.active_slot()?;
+        if active != id {
+            let target = self.bindings(id)?;
             ensure!(
-                self.bindings(id)?.get(&Button::Left) == Some(&Action::Mouse(Button::Left)),
+                target.get(&Button::Left) == Some(&Action::Mouse(Button::Left)),
                 "目标配置未保留主点击"
             );
+            let current = self.bindings(active)?;
+            ensure!(self.active_slot()? == active, "板载槽已变化，请刷新");
+            crate::check_released(&current, &target)?;
             let sent = self.0.write(5, 4, &[id]);
             if self.active_slot()? != id {
                 sent?;

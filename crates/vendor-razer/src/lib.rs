@@ -8,6 +8,8 @@ use device_core::{
     lighting::{Effect, Lighting},
     timestamp,
 };
+
+pub use buttons::{HeldButton, check_released};
 use protocol::Transport;
 pub use protocol::{Interface, inspect};
 

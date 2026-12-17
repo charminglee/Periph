@@ -1,4 +1,100 @@
 use super::*;
+
+#[test]
+fn right_button_uses_the_current_output_until_release() {
+    let right = Button::Right;
+    let esc = encode(1, right, Action::Keyboard(Shortcut::parse("Esc").unwrap())).unwrap();
+    let click = encode(1, right, right.standard()).unwrap();
+
+    for (old, new, key) in [(esc, click, VK_ESCAPE), (click, esc, VK_RBUTTON)] {
+        let changes = [(right, old, new)];
+        let mut writes = Vec::new();
+        let mut write = |button, report: &Report| {
+            writes.push((button, *report));
+            Ok(())
+        };
+        for _ in 0..3 {
+            let err = apply_mappings(&changes, |vk| vk == key, &mut write).unwrap_err();
+            assert!(err.is::<HeldButton>());
+        }
+        apply_mappings(&changes, |vk| vk == VK_LBUTTON, write).unwrap();
+        assert_eq!(writes, [(right, new)]);
+    }
+}
+
+#[test]
+fn late_press_restores_only_previously_written_buttons() {
+    use std::cell::Cell;
+
+    let right = Button::Right;
+    let back = Button::Back;
+    let click = encode(1, right, right.standard()).unwrap();
+    let forward = encode(1, right, Action::Mouse(Button::Forward)).unwrap();
+    let esc = encode(1, back, Action::Keyboard(Shortcut::parse("Esc").unwrap())).unwrap();
+    let changes = [
+        (right, click, forward),
+        (back, esc, encode(1, back, back.standard()).unwrap()),
+    ];
+    let pressed = Cell::new(false);
+    let mut writes = Vec::new();
+    let err = apply_mappings(
+        &changes,
+        |vk| pressed.get() && vk == VK_ESCAPE,
+        |button, report| {
+            writes.push((button, *report));
+            pressed.set(true);
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert!(err.is::<HeldButton>());
+    assert_eq!(writes, [(right, forward), (right, click)]);
+}
+
+#[test]
+fn rollback_does_not_overwrite_a_newly_held_output() {
+    let right = Button::Right;
+    let back = Button::Back;
+    let esc = encode(1, right, Action::Keyboard(Shortcut::parse("Esc").unwrap())).unwrap();
+    let changes = [
+        (right, encode(1, right, right.standard()).unwrap(), esc),
+        (
+            back,
+            encode(1, back, back.standard()).unwrap(),
+            encode(1, back, Action::Disabled).unwrap(),
+        ),
+    ];
+    let mut writes = Vec::new();
+    let err = apply_mappings(
+        &changes,
+        |vk| matches!(vk, VK_ESCAPE | VK_XBUTTON1),
+        |button, report| {
+            writes.push((button, *report));
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert!(!err.is::<HeldButton>());
+    assert!(err.to_string().contains("恢复按键映射失败"));
+    assert_eq!(writes, [(right, esc)]);
+}
+
+#[test]
+fn keyboard_bindings_check_modifiers_and_key() {
+    for (name, key) in [
+        ("Win", VK_LWIN),
+        ("RCtrl+M", VK_RCONTROL),
+        ("RCtrl+M", VK_M),
+        ("G", VK_G),
+        ("H", VK_H),
+        ("F24", VK_F24),
+    ] {
+        let action = Action::Keyboard(Shortcut::parse(name).unwrap());
+        assert!(held(action, |vk| vk == key));
+        assert!(!held(action, |vk| vk == VK_ESCAPE));
+    }
+}
+
 #[test]
 fn every_default_mapping_round_trips() {
     for button in Button::ALL {
