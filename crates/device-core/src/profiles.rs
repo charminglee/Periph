@@ -5,8 +5,9 @@ use crate::{
     macros::{Macro, parse_sequence},
 };
 use anyhow::{Context, Result, ensure};
+use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Preset {
@@ -170,8 +171,65 @@ fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn normalized(s: &str) -> String {
-    s.trim().trim_matches('"').replace('/', "\\").to_lowercase()
+fn program_path(s: &str) -> String {
+    s.trim().trim_matches('"').replace('/', "\\")
+}
+
+fn program_regex(pattern: &str) -> Result<Regex> {
+    let pattern = pattern.trim();
+    ensure!(!pattern.is_empty(), "请在 re: 后填写正则表达式");
+    ensure!(
+        pattern.len() <= 1024 && !pattern.chars().any(char::is_control),
+        "正则表达式过长或含有控制字符"
+    );
+    RegexBuilder::new(pattern)
+        .case_insensitive(true)
+        .size_limit(1024 * 1024)
+        .build()
+        .map_err(|e| {
+            let detail = e.to_string();
+            anyhow::anyhow!(
+                "正则表达式无效（{}）",
+                detail
+                    .lines()
+                    .last()
+                    .unwrap_or_default()
+                    .trim_start_matches("error: ")
+            )
+        })
+}
+
+fn program_key(entry: &str) -> Result<String> {
+    if let Some(pattern) = entry.strip_prefix("re:") {
+        program_regex(pattern)?;
+        return Ok(format!("re:{}", pattern.trim()));
+    }
+    let name = program_path(entry).to_lowercase();
+    ensure!(
+        name.len() <= 1024
+            && name.ends_with(".exe")
+            && name.rsplit('\\').next().is_some_and(|n| n.len() > 4)
+            && !name.contains(['*', '?', '"'])
+            && !name.chars().any(char::is_control)
+            && (!name.contains('\\') || std::path::Path::new(&name).is_absolute()),
+        "请填写 .exe 文件名、完整路径或以 re: 开头的正则表达式"
+    );
+    Ok(name)
+}
+
+pub fn parse_programs(text: &str) -> Result<Vec<String>> {
+    let mut programs = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let mut entry = line.trim();
+        if !entry.starts_with("re:") {
+            entry = entry.trim_matches('"');
+        }
+        if !entry.is_empty() {
+            program_key(entry).map_err(|e| anyhow::anyhow!("第 {} 行，{e}", i + 1))?;
+            programs.push(entry.to_owned());
+        }
+    }
+    Ok(programs)
 }
 
 impl Library {
@@ -206,7 +264,7 @@ impl Library {
         );
         let mut ids = HashSet::new();
         let mut names = HashSet::new();
-        let mut programs = HashSet::new();
+        let mut programs = HashMap::new();
         for m in &self.macros {
             ensure!(
                 m.id != 0 && m.id <= self.revision && ids.insert(m.id),
@@ -226,18 +284,16 @@ impl Library {
             check_name(&profile.name)?;
             ensure!(names.insert(profile.name.to_lowercase()), "配置名称重复");
             ensure!(profile.programs.len() <= 32, "每个配置最多关联 32 个程序");
-            for path in &profile.programs {
-                let name = normalized(path);
-                ensure!(
-                    name.len() <= 1024
-                        && name.ends_with(".exe")
-                        && name.rsplit('\\').next().is_some_and(|n| n.len() > 4)
-                        && !name.contains(['*', '?', '"'])
-                        && !name.chars().any(char::is_control)
-                        && (!name.contains('\\') || std::path::Path::new(&name).is_absolute()),
-                    "请填写 .exe 文件名或完整路径"
-                );
-                ensure!(programs.insert(name), "程序已关联，请先取消原关联");
+            for (i, entry) in profile.programs.iter().enumerate() {
+                let line = i + 1;
+                let key = program_key(entry)
+                    .map_err(|e| anyhow::anyhow!("「{}」第 {line} 行，{e}", profile.name))?;
+                if let Some((other, row)) = programs.insert(key, (&profile.name, line)) {
+                    anyhow::bail!(
+                        "「{other}」第 {row} 行与「{}」第 {line} 行重复",
+                        profile.name
+                    );
+                }
             }
             profile
                 .preset
@@ -268,16 +324,34 @@ impl Library {
 
     pub fn for_program(&self, path: &str) -> Option<u32> {
         self.automatic_slot?;
-        let full = normalized(path);
+        let path = program_path(path);
+        let full = path.to_lowercase();
         let exe = full.rsplit('\\').next()?;
-        [full.as_str(), exe]
-            .into_iter()
-            .find_map(|target| {
-                self.profiles
+        let mut filename = None;
+        for p in &self.profiles {
+            for entry in &p.programs {
+                if entry.starts_with("re:") {
+                    continue;
+                }
+                let name = program_path(entry).to_lowercase();
+                if name == full {
+                    return Some(p.id);
+                }
+                if name == exe {
+                    filename = Some(p.id);
+                }
+            }
+        }
+        self.profiles
+            .iter()
+            .find(|p| {
+                p.programs
                     .iter()
-                    .find(|p| p.programs.iter().any(|s| normalized(s) == target))
-                    .map(|p| p.id)
+                    .filter_map(|s| s.strip_prefix("re:"))
+                    .any(|pattern| program_regex(pattern).is_ok_and(|re| re.is_match(&path)))
             })
+            .map(|p| p.id)
+            .or(filename)
             .or(self.manual)
     }
 

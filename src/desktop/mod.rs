@@ -8,6 +8,7 @@ use controls::*;
 use device_core::{
     Command, Connection, Setting, Snapshot,
     lighting::{Effect, Lighting, Zone},
+    profiles::parse_programs,
 };
 use gpui_kit::{
     component::{
@@ -235,7 +236,7 @@ impl Center {
             programs: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .rows(2)
-                    .placeholder("每行一个 .exe 文件名或完整路径")
+                    .placeholder("每行一个 .exe 文件名、完整路径或 re: 正则表达式")
             }),
             confirm: None,
         }
@@ -273,7 +274,8 @@ impl Center {
                 && let Some(id) = self.profile_id
                 && let Ok(p) = prev.library.profile(id)
                 && self.profile_name.read(cx).value().trim() == p.name
-                && self.program_entries(cx) == p.programs
+                && parse_programs(&self.programs.read(cx).value())
+                    .is_ok_and(|entries| entries == p.programs)
             {
                 current
             } else {

@@ -33,17 +33,6 @@ impl Center {
         cx.notify();
     }
 
-    pub(super) fn program_entries(&self, cx: &App) -> Vec<String> {
-        self.programs
-            .read(cx)
-            .value()
-            .lines()
-            .map(|s| s.trim().trim_matches('"'))
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect()
-    }
-
     pub(super) fn profiles(&self, cx: &mut Context<Self>) -> Div {
         let library = &self.state.library;
         let online = self.state.connection == Connection::Online;
@@ -183,7 +172,7 @@ impl Center {
             let id = p.id;
             automatic = automatic
                 .child(hint(format!(
-                    "关联到「{}」 · 每行填写一个程序名或完整路径，例如 game.exe",
+                    "关联到「{}」 · 每行填写文件名、完整路径或以 re: 开头的正则表达式",
                     p.name
                 )))
                 .child(Textarea::new(&self.programs).h(px(72.)))
@@ -195,11 +184,20 @@ impl Center {
                                 .label("保存关联")
                                 .disabled(busy)
                                 .on_click(cx.listener(move |ui, _, _, cx| {
-                                    let programs = ui.program_entries(cx);
-                                    ui.edit(Edit::Programs { id, programs }, cx)
+                                    match parse_programs(&ui.programs.read(cx).value()) {
+                                        Ok(programs) => {
+                                            ui.edit(Edit::Programs { id, programs }, cx)
+                                        }
+                                        Err(e) => {
+                                            ui.message = Err(e.to_string());
+                                            cx.notify();
+                                        }
+                                    }
                                 })),
                         )
-                        .child(hint("留空保存可解除关联。")),
+                        .child(hint(
+                            r"正则示例  re:\\Games\\v\d+\\game\.exe$  ·  留空保存可解除关联",
+                        )),
                 );
         }
         let mut page = column().gap_4().child(local).child(automatic);

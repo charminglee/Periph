@@ -2,7 +2,7 @@ use device_core::{
     Readings, Setting,
     buttons::{Action, Button},
     macros::{Macro, Playback},
-    profiles::{Edit, Library, Preset},
+    profiles::{Edit, Library, Preset, parse_programs},
 };
 
 fn save(lib: &Library, name: &str) -> Library {
@@ -91,6 +91,138 @@ fn full_path_precedes_exe_and_unmatched_programs_restore_manual_choice() {
     assert_eq!(lib.for_program(r"C:\mygame.exe"), Some(1));
     lib = lib.edited(Edit::Activate(3), None).unwrap();
     assert_eq!(lib.for_program(r"C:\explorer.exe"), Some(3));
+}
+
+#[test]
+fn editor_parses_mixed_program_lines_and_keeps_the_input_line_number() {
+    let input =
+        "  \"C:\\Games\\a.b.exe\" \r\n\r\n  re:\\\\Games\\\\v\\d+\\\\game\\.exe$  \r\nfoo.exe";
+    assert_eq!(
+        parse_programs(input).unwrap(),
+        [
+            r"C:\Games\a.b.exe",
+            r"re:\\Games\\v\d+\\game\.exe$",
+            "foo.exe"
+        ]
+    );
+    assert!(parse_programs("   \r\n  ").unwrap().is_empty());
+    let err = parse_programs("foo.exe\n\nre:[").unwrap_err().to_string();
+    assert!(
+        err.contains("第 3 行") && err.contains("正则表达式"),
+        "{err}"
+    );
+}
+
+#[test]
+fn versioned_windows_apps_match_without_claiming_other_executables() {
+    let mut lib = save(&save(&Library::default(), "手动"), "工作");
+    let pattern = r"re:^C:\\Program Files\\WindowsApps\\OpenAI\.Codex_[0-9]+(?:\.[0-9]+){3}_x64__publisher\\app\\ChatGPT\.exe$";
+    lib = lib
+        .edited(
+            Edit::Programs {
+                id: 2,
+                programs: vec![pattern.into()],
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(lib.profile(2).unwrap().programs, [pattern]);
+    let current =
+        r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1212.5555.0_x64__publisher\app\ChatGPT.exe";
+    assert_eq!(lib.for_program(current), None);
+    lib = lib.edited(Edit::Automatic(Some(1)), None).unwrap();
+    for path in [
+        current.to_owned(),
+        current
+            .replace("26.1212.5555.0", "27.1.23.0")
+            .to_uppercase()
+            .replace('\\', "/"),
+    ] {
+        assert_eq!(lib.for_program(&path), Some(2));
+    }
+    for path in [
+        current.replace("publisher", "other"),
+        current.replace("Codex", "CodexExtra"),
+        current.replace("ChatGPT", "helper"),
+        current.replace("OpenAI.", "OpenAI-"),
+        current.replace("26.1212", "beta"),
+        format!("{current}.exe"),
+        r"C:\Other\ChatGPT.exe".to_owned(),
+    ] {
+        assert_eq!(lib.for_program(&path), Some(1), "{path}");
+    }
+}
+
+#[test]
+fn full_path_then_regex_in_profile_order_then_filename_then_manual() {
+    let mut lib = Library::default();
+    for name in ["手动", "文件名", "正则一", "正则二", "完整路径"] {
+        lib = save(&lib, name);
+    }
+    for (id, rule) in [
+        (2, "game.exe"),
+        (3, r"re:\\Games\\v\d+\\game\.exe$"),
+        (4, r"re:^E:\\Games\\"),
+        (5, r"E:\Games\v1\game.exe"),
+    ] {
+        lib = lib
+            .edited(
+                Edit::Programs {
+                    id,
+                    programs: vec![rule.into()],
+                },
+                None,
+            )
+            .unwrap();
+    }
+    lib = lib.edited(Edit::Automatic(Some(1)), None).unwrap();
+    for (path, id) in [
+        (r"e:\games\v1\game.exe", 5),
+        (r"e:\games\v2\GAME.EXE", 3),
+        (r"E:\Games\Test\game.exe", 4),
+        (r"E:\Other\game.exe", 2),
+        (r"E:\Other\app.exe", 1),
+    ] {
+        assert_eq!(lib.for_program(path), Some(id));
+    }
+}
+
+#[test]
+fn invalid_or_duplicate_patterns_leave_saved_associations_intact() {
+    let mut lib = save(&save(&Library::default(), "手动"), "编辑器");
+    let original = r"re:\\V\D+\\edit\.exe$";
+    lib = lib
+        .edited(
+            Edit::Programs {
+                id: 2,
+                programs: vec![original.into()],
+            },
+            None,
+        )
+        .unwrap();
+    lib = lib.edited(Edit::Automatic(Some(1)), None).unwrap();
+    for rule in [
+        "re:",
+        "re:   ",
+        "re:[",
+        "re:(?=foo)",
+        "re:a{999999999}",
+        original,
+    ] {
+        let err = lib
+            .edited(
+                Edit::Programs {
+                    id: 1,
+                    programs: vec!["test.exe".into(), rule.into()],
+                },
+                None,
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("第 2 行"), "{err}");
+    }
+    assert_eq!(lib.for_program(r"C:\Vbeta\edit.exe"), Some(2));
+    assert_eq!(lib.for_program(r"C:\V99\edit.exe"), Some(1));
+    assert!(lib.profile(1).unwrap().programs.is_empty());
 }
 
 #[test]
