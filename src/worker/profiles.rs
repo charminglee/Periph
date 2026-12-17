@@ -1,16 +1,23 @@
-use super::{Device, platform};
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
 use anyhow::{Context, Result, bail, ensure};
 use device_core::{
     Connection, Setting,
     buttons::{Action, Bindings, Board, Button},
     profiles::{Edit, Library, Preset},
 };
-use std::{collections::BTreeMap, sync::Arc};
 use vendor_razer::{HeldButton, Mouse, check_released};
+
+use super::{Device, platform};
 
 #[derive(Default)]
 pub(super) struct Switching {
     foreground: String,
+    last_query: Option<(u32, Instant)>,
     pending: bool,
     key_down: bool,
     check_profile_binding: bool,
@@ -19,7 +26,20 @@ pub(super) struct Switching {
 impl Switching {
     fn reset_program(&mut self) {
         self.foreground.clear();
+        self.last_query = None;
         self.pending = false;
+    }
+
+    fn begin_query(&mut self, pid: u32, now: Instant) -> bool {
+        if let Some((previous, at)) = self.last_query {
+            // 前台稳定时仍定期核对路径，避免进程 ID 被复用后漏切。
+            let interval = if self.pending || previous != pid { 50 } else { 500 };
+            if now.duration_since(at) < Duration::from_millis(interval) {
+                return false;
+            }
+        }
+        self.last_query = Some((pid, now));
+        true
     }
 
     fn released(&mut self, down: bool) -> bool {
@@ -215,7 +235,9 @@ impl Device {
         {
             return;
         }
-        if let Some(path) = platform::foreground_program()
+        if let Some(pid) = platform::foreground_pid()
+            && self.switching.begin_query(pid, Instant::now())
+            && let Some(path) = platform::process_path(pid)
             && let Some(id) = self.switching.update(path, &self.state.library)
             && Some(id) != self.state.current_profile
             && let Err(err) = self.activate(id, None)

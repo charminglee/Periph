@@ -328,9 +328,6 @@ pub fn start(
                 device.state.idle = device.mouse.is_some()
                     && idle >= u32::from(device.state.values.sleep_minutes.unwrap_or(5)) * 60;
                 next_policy = now + Duration::from_millis(500);
-                if background {
-                    device.check_program();
-                }
                 if !device.state.idle
                     && let Some(m) = &device.mouse
                     && let Err(e) = device.lamps.visibility(m, &mut device.state, idle)
@@ -379,11 +376,11 @@ pub fn start(
                 }
                 next_frame = now + Duration::from_millis(50);
             }
-            if background
-                && !exit
-                && let Err(e) = device.check_profile_key()
-            {
-                device.state.error = Some(format!("滚轮模式键切换失败 {e:#}"));
+            if background && !exit {
+                device.check_program();
+                if let Err(e) = device.check_profile_key() {
+                    device.state.error = Some(format!("滚轮模式键切换失败 {e:#}"));
+                }
             }
             states.send_if_modified(|state| {
                 if *state == device.state {

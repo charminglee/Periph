@@ -13,6 +13,24 @@ fn profile_key_switches_only_on_release() {
 }
 
 #[test]
+fn foreground_changes_and_retries_use_the_fast_interval() {
+    let mut switch = Switching::default();
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    assert!(switch.begin_query(1, start));
+    assert!(!switch.begin_query(1, at(50)));
+    assert!(switch.begin_query(2, at(50)));
+    switch.pending = true;
+    assert!(!switch.begin_query(2, at(99)));
+    assert!(switch.begin_query(2, at(100)));
+    switch.pending = false;
+    assert!(!switch.begin_query(2, at(599)));
+    assert!(switch.begin_query(2, at(600)));
+    switch.reset_program();
+    assert!(switch.begin_query(2, at(610)));
+}
+
+#[test]
 fn foreground_must_be_stable_and_switches_only_once() {
     let lib = Library {
         automatic_slot: Some(1),

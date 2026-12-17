@@ -248,14 +248,17 @@ pub fn set_autostart(on: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn foreground_program() -> Option<String> {
-    use windows_sys::Win32::System::Threading::*;
+pub(crate) fn foreground_pid() -> Option<u32> {
     unsafe {
         let hwnd = GetForegroundWindow();
         let mut pid = 0;
-        if hwnd.is_null() || GetWindowThreadProcessId(hwnd, &mut pid) == 0 {
-            return None;
-        }
+        (!hwnd.is_null() && GetWindowThreadProcessId(hwnd, &mut pid) != 0).then_some(pid)
+    }
+}
+
+pub(crate) fn process_path(pid: u32) -> Option<String> {
+    use windows_sys::Win32::System::Threading::*;
+    unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if handle.is_null() {
             return None;
