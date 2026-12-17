@@ -61,6 +61,39 @@ fn foreground_must_be_stable_and_switches_only_once() {
 }
 
 #[test]
+fn stale_activation_is_cancelled_and_requires_fresh_samples() {
+    let lib = Library {
+        automatic_slot: Some(1),
+        profiles: vec![Profile {
+            id: 2,
+            name: "游戏".into(),
+            programs: vec!["game.exe".into()],
+            preset: Preset::default(),
+        }],
+        ..Default::default()
+    };
+    let game = r"C:\Games\game.exe";
+    for (pid, path) in [
+        (Some(42), Some(game)),
+        (None, Some(game)),
+        (Some(7), None),
+        (Some(7), Some(r"D:\Other\game.exe")),
+    ] {
+        let mut switch = Switching::default();
+        let now = Instant::now();
+        assert!(switch.begin_query(7, now));
+        assert_eq!(switch.update(game.into(), &lib), None);
+        assert!(switch.begin_query(7, now + Duration::from_millis(50)));
+        assert_eq!(switch.update(game.into(), &lib), Some(2));
+        assert!(switch.confirm_program(7, Some(7), Some(game)));
+        assert!(!switch.confirm_program(7, pid, path));
+        assert!(switch.begin_query(7, now + Duration::from_millis(60)));
+        assert_eq!(switch.update(game.into(), &lib), None);
+        assert_eq!(switch.update(game.into(), &lib), Some(2));
+    }
+}
+
+#[test]
 fn deferred_switch_follows_the_latest_foreground() {
     let lib = Library {
         automatic_slot: Some(1),

@@ -14,6 +14,12 @@ use vendor_razer::{HeldButton, Mouse, check_released};
 
 use super::{Device, platform};
 
+enum Activation {
+    Manual,
+    Automatic(u32),
+    Store(u8),
+}
+
 #[derive(Default)]
 pub(super) struct Switching {
     foreground: String,
@@ -44,6 +50,14 @@ impl Switching {
 
     fn released(&mut self, down: bool) -> bool {
         std::mem::replace(&mut self.key_down, down) && !down
+    }
+
+    fn confirm_program(&mut self, expected_pid: u32, current_pid: Option<u32>, path: Option<&str>) -> bool {
+        if current_pid == Some(expected_pid) && path == Some(self.foreground.as_str()) {
+            return true;
+        }
+        self.reset_program();
+        false
     }
 
     fn update(&mut self, path: String, library: &Library) -> Option<u32> {
@@ -240,7 +254,7 @@ impl Device {
             && let Some(path) = platform::process_path(pid)
             && let Some(id) = self.switching.update(path, &self.state.library)
             && Some(id) != self.state.current_profile
-            && let Err(err) = self.activate(id, None)
+            && let Err(err) = self.activate(id, Activation::Automatic(pid))
         {
             if err.is::<HeldButton>() {
                 self.switching.pending = true;
@@ -283,7 +297,11 @@ impl Device {
         })
     }
 
-    fn activate(&mut self, id: u32, store: Option<u8>) -> Result<()> {
+    fn activate(&mut self, id: u32, activation: Activation) -> Result<()> {
+        let store = match activation {
+            Activation::Store(slot) => Some(slot),
+            Activation::Manual | Activation::Automatic(_) => None,
+        };
         let library = self.state.library.clone();
         let preset = &library.profile(id)?.preset;
         preset.validate(&library.macros)?;
@@ -312,6 +330,18 @@ impl Device {
         if slot == active {
             check_released(&original, &preset.bindings)?;
         }
+        let mut still_current = || {
+            let Activation::Automatic(pid) = activation else {
+                return true;
+            };
+            let path = platform::process_path(pid);
+            self.switching
+                .confirm_program(pid, platform::foreground_pid(), path.as_deref())
+        };
+        // 准备按键时可能先安装板载宏，安装结束后还需在应用配置前再次确认。
+        if !still_current() {
+            return Ok(());
+        }
         let mapped = prepare_bindings(mouse, &library, &original, &preset.bindings)?;
         let mut prefs = self.state.preferences.clone();
         if store.is_none() {
@@ -326,6 +356,9 @@ impl Device {
             prefs.validate()?;
         }
         ensure!(mouse.active_slot()? == active, "板载槽已变化，请刷新");
+        if !still_current() {
+            return Ok(());
+        }
         let old_lighting = self.state.lighting.clone();
         let mut applied = 0;
         let mut rebound = false;
@@ -485,7 +518,7 @@ impl Device {
                 self.refresh()?;
                 return result;
             }
-            Edit::StoreSlot { id, slot } => return self.activate(*id, Some(*slot)),
+            Edit::StoreSlot { id, slot } => return self.activate(*id, Activation::Store(*slot)),
             Edit::CreateSlot { id, slot } => {
                 let mouse = self.mouse.as_ref().context("鼠标未连接")?;
                 let p = self.state.library.profile(*id)?;
@@ -496,7 +529,7 @@ impl Device {
                     "请先唤醒鼠标并等待灯光预览结束"
                 );
                 mouse.create_slot(*slot, p)?;
-                let result = self.activate(*id, Some(*slot));
+                let result = self.activate(*id, Activation::Store(*slot));
                 if result.is_err()
                     && let Some(mouse) = &self.mouse
                 {
@@ -534,14 +567,14 @@ impl Device {
         }
         let next = self.state.library.edited(edit.clone(), capture)?;
         if let Edit::Activate(id) = edit {
-            self.activate(id, None)?;
+            self.activate(id, Activation::Manual)?;
         } else if let Edit::Automatic(None) = edit
             && self.state.library.automatic_slot == self.state.board.active
             && let Some(id) = next.manual
             && self.state.connection == Connection::Online
             && self.state.current_profile != Some(id)
         {
-            self.activate(id, None)?;
+            self.activate(id, Activation::Manual)?;
         }
         platform::save_library(&next)?;
         if self.state.library.profiles.is_empty() && matches!(edit, Edit::Capture { .. }) {
