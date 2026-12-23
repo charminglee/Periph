@@ -1,4 +1,19 @@
+use std::cell::Cell;
+
 use super::*;
+
+fn apply_changes(
+    changes: &[(Button, Report, Report)],
+    down: impl Fn(VIRTUAL_KEY) -> bool,
+    write: impl FnMut(Button, &Report) -> Result<()>,
+) -> Result<()> {
+
+    let current = changes.iter().map(|(b, old, _)| (*b, decode(old))).collect();
+
+    let target = changes.iter().map(|(b, _, new)| (*b, decode(new))).collect();
+
+    apply_mappings(&current, &target, changes, down, || false, write)
+}
 
 #[test]
 fn right_button_uses_the_current_output_until_release() {
@@ -14,18 +29,16 @@ fn right_button_uses_the_current_output_until_release() {
             Ok(())
         };
         for _ in 0..3 {
-            let err = apply_mappings(&changes, |vk| vk == key, &mut write).unwrap_err();
+            let err = apply_changes(&changes, |vk| vk == key, &mut write).unwrap_err();
             assert!(err.is::<HeldButton>());
         }
-        apply_mappings(&changes, |vk| vk == VK_LBUTTON, write).unwrap();
+        apply_changes(&changes, |vk| vk == VK_LBUTTON, write).unwrap();
         assert_eq!(writes, [(right, new)]);
     }
 }
 
 #[test]
 fn late_press_restores_only_previously_written_buttons() {
-    use std::cell::Cell;
-
     let right = Button::Right;
     let back = Button::Back;
     let click = encode(1, right, right.standard()).unwrap();
@@ -37,7 +50,8 @@ fn late_press_restores_only_previously_written_buttons() {
     ];
     let pressed = Cell::new(false);
     let mut writes = Vec::new();
-    let err = apply_mappings(
+
+    let err = apply_changes(
         &changes,
         |vk| pressed.get() && vk == VK_ESCAPE,
         |button, report| {
@@ -52,7 +66,43 @@ fn late_press_restores_only_previously_written_buttons() {
 }
 
 #[test]
-fn rollback_does_not_overwrite_a_newly_held_output() {
+fn a_press_during_the_last_write_restores_the_mapping_that_sent_it() {
+
+    let right = Button::Right;
+
+    let esc = encode(1, right, Action::Keyboard(Shortcut::parse("Esc").unwrap())).unwrap();
+
+    let click = encode(1, right, right.standard()).unwrap();
+
+    for (old, new, key) in [(esc, click, VK_ESCAPE), (click, esc, VK_RBUTTON)] {
+
+        let pressed = Cell::new(false);
+
+        let mut writes = Vec::new();
+
+        let err = apply_changes(
+            &[(right, old, new)],
+            |vk| pressed.get() && vk == key,
+            |_, report| {
+
+                writes.push(*report);
+
+                pressed.set(true);
+
+                Ok(())
+            },
+        )
+        .unwrap_err();
+
+        assert!(err.is::<HeldButton>());
+
+        assert_eq!(writes, [new, old]);
+    }
+}
+
+#[test]
+
+fn a_press_on_the_new_mapping_defers_other_writes_and_never_overwrites_the_held_output() {
     let right = Button::Right;
     let back = Button::Back;
     let esc = encode(1, right, Action::Keyboard(Shortcut::parse("Esc").unwrap())).unwrap();
@@ -64,19 +114,229 @@ fn rollback_does_not_overwrite_a_newly_held_output() {
             encode(1, back, Action::Disabled).unwrap(),
         ),
     ];
+
+    let pressed = Cell::new(false);
     let mut writes = Vec::new();
-    let err = apply_mappings(
+
+    let err = apply_changes(
         &changes,
-        |vk| matches!(vk, VK_ESCAPE | VK_XBUTTON1),
+        |vk| pressed.get() && vk == VK_ESCAPE,
         |button, report| {
             writes.push((button, *report));
+            pressed.set(true);
+            Ok(())
+        },
+    )
+    .unwrap_err();
+
+    assert!(err.is::<HeldButton>());
+
+    assert_eq!(writes, [(right, esc)]);
+}
+
+#[test]
+
+fn a_held_destination_blocks_the_first_write() {
+
+    let right = Button::Right;
+
+    let esc = encode(1, right, Action::Keyboard(Shortcut::parse("Esc").unwrap())).unwrap();
+
+    let click = encode(1, right, right.standard()).unwrap();
+
+    let err = apply_changes(&[(right, click, esc)], |vk| vk == VK_ESCAPE, |_, _| panic!()).unwrap_err();
+
+    assert!(err.is::<HeldButton>());
+}
+
+#[test]
+
+fn unchanged_right_button_can_block_a_side_button_change() {
+
+    let esc = Action::Keyboard(Shortcut::parse("Esc").unwrap());
+
+    let back = Button::Back;
+
+    let old = encode(1, back, back.standard()).unwrap();
+
+    let new = encode(1, back, Action::Disabled).unwrap();
+
+    let current = Bindings::from([(Button::Right, esc), (back, back.standard())]);
+
+    let target = Bindings::from([(back, Action::Disabled)]);
+
+    let err = apply_mappings(
+        &current,
+        &target,
+        &[(back, old, new)],
+        |vk| vk == VK_ESCAPE,
+        || false,
+        |_, _| panic!(),
+    )
+    .unwrap_err();
+
+    assert!(matches!(
+        err.downcast_ref::<HeldButton>(),
+        Some(HeldButton(Button::Right))
+    ));
+}
+
+#[test]
+
+fn a_short_click_while_reading_the_board_defers_the_write_even_after_key_up() {
+
+    let right = Button::Right;
+
+    let esc = Action::Keyboard(Shortcut::parse("Esc").unwrap());
+
+    let old = encode(1, right, right.standard()).unwrap();
+
+    let new = encode(1, right, esc).unwrap();
+
+    let err = apply_mappings(
+        &Bindings::from([(right, right.standard())]),
+        &Bindings::from([(right, esc)]),
+        &[(right, old, new)],
+        |_| false,
+        || true,
+        |_, _| panic!(),
+    )
+    .unwrap_err();
+
+    assert!(err.is::<HeldButton>());
+}
+
+#[test]
+
+fn a_burst_of_clicks_pauses_the_batch_until_the_receiver_is_quiet() {
+
+    let right = Button::Right;
+
+    let back = Button::Back;
+
+    let esc = Action::Keyboard(Shortcut::parse("Esc").unwrap());
+
+    let current = Bindings::from([(right, right.standard()), (back, back.standard())]);
+
+    let target = Bindings::from([(right, esc), (back, Action::Disabled)]);
+
+    let changes = [right, back].map(|b| (b, encode(1, b, current[&b]).unwrap(), encode(1, b, target[&b]).unwrap()));
+
+    let busy = Cell::new(false);
+
+    let mut writes = Vec::new();
+
+    let err = apply_mappings(
+        &current,
+        &target,
+        &changes,
+        |_| false,
+        || busy.get(),
+        |button, data| {
+
+            writes.push((button, *data));
+
+            busy.set(true);
+
+            Ok(())
+        },
+    )
+    .unwrap_err();
+
+    assert!(err.is::<HeldButton>());
+
+    assert_eq!(writes, [(right, changes[0].2)]);
+
+    let partial = Bindings::from([(right, esc), (back, back.standard())]);
+
+    apply_mappings(
+        &partial,
+        &target,
+        &changes[1..],
+        |_| false,
+        || false,
+        |button, data| {
+
+            writes.push((button, *data));
+
+            Ok(())
+        },
+    )
+    .unwrap();
+
+    assert_eq!(writes, [(right, changes[0].2), (back, changes[1].2)]);
+}
+
+#[test]
+
+fn a_press_during_rollback_preserves_the_output_until_release() {
+
+    let right = Button::Right;
+
+    let back = Button::Back;
+
+    let click = encode(1, right, right.standard()).unwrap();
+
+    let esc = encode(1, right, Action::Keyboard(Shortcut::parse("Esc").unwrap())).unwrap();
+
+    let changes = [
+        (right, click, esc),
+        (
+            back,
+            encode(1, back, back.standard()).unwrap(),
+            encode(1, back, Action::Disabled).unwrap(),
+        ),
+    ];
+
+    let step = Cell::new(0);
+
+    let mut writes = Vec::new();
+
+    let err = apply_changes(
+        &changes,
+        |vk| matches!((step.get(), vk), (1, VK_XBUTTON1) | (2, VK_ESCAPE)),
+        |button, data| {
+
+            writes.push((button, *data));
+
+            step.set(step.get() + 1);
+
+            Ok(())
+        },
+    )
+    .unwrap_err();
+
+    assert!(err.is::<HeldButton>());
+
+    assert_eq!(writes, [(right, esc), (right, click), (right, esc)]);
+}
+
+#[test]
+
+fn failed_rollback_is_not_retried_as_a_held_button() {
+
+    let right = Button::Right;
+
+    let esc = encode(1, right, Action::Keyboard(Shortcut::parse("Esc").unwrap())).unwrap();
+
+    let click = encode(1, right, right.standard()).unwrap();
+
+    let pressed = Cell::new(false);
+
+    let err = apply_changes(
+        &[(right, esc, click)],
+        |vk| pressed.get() && vk == VK_ESCAPE,
+        |_, report| {
+
+            ensure!(*report == click, "写回失败");
+
+            pressed.set(true);
             Ok(())
         },
     )
     .unwrap_err();
     assert!(!err.is::<HeldButton>());
     assert!(err.to_string().contains("恢复按键映射失败"));
-    assert_eq!(writes, [(right, esc)]);
 }
 
 #[test]

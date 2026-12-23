@@ -116,7 +116,8 @@ fn start_menu_overrides_the_same_game_window_only_while_visible() {
     lib.profiles[0].programs.clear();
     assert_eq!(switch.update(menu.clone(), &lib), None);
     assert_eq!(switch.update(menu.clone(), &lib), None);
-    assert!(!switch.confirm_program(StartMenu, Some(Process(7)), Some(&menu)));
+
+    assert!(!switch.confirm_program(StartMenu, Some(Process(7)), Some(&menu), false));
 }
 
 #[test]
@@ -145,8 +146,8 @@ fn stale_activation_is_cancelled_and_requires_fresh_samples() {
         assert_eq!(switch.update(game.into(), &lib), None);
         assert!(switch.begin_query(Process(7), now + Duration::from_millis(50)));
         assert_eq!(switch.update(game.into(), &lib), Some(2));
-        assert!(switch.confirm_program(Process(7), Some(Process(7)), Some(game)));
-        assert!(!switch.confirm_program(Process(7), target, path));
+        assert!(switch.confirm_program(Process(7), Some(Process(7)), Some(game), false));
+        assert!(!switch.confirm_program(Process(7), target, path, false));
         assert!(switch.begin_query(Process(7), now + Duration::from_millis(60)));
         assert_eq!(switch.update(game.into(), &lib), None);
         assert_eq!(switch.update(game.into(), &lib), Some(2));
@@ -175,6 +176,87 @@ fn deferred_switch_follows_the_latest_foreground() {
     assert_eq!(switch.update("desktop.exe".into(), &lib), None);
     assert_eq!(switch.update("desktop.exe".into(), &lib), None);
     assert!(!switch.pending);
+}
+
+#[test]
+
+fn receiver_input_during_activation_rechecks_the_foreground_after_release() {
+
+    let lib = Library {
+        automatic_slot: Some(1),
+        profiles: vec![Profile {
+            id:       2,
+            name:     "游戏".into(),
+            programs: vec!["game.exe".into()],
+            preset:   Preset::default(),
+        }],
+        ..Default::default()
+    };
+
+    let mut switch = Switching::default();
+
+    let game = "game.exe";
+
+    assert_eq!(switch.update(game.into(), &lib), None);
+
+    assert_eq!(switch.update(game.into(), &lib), Some(2));
+
+    assert!(!switch.confirm_program(Process(7), Some(Process(7)), Some(game), true));
+
+    assert_eq!(switch.update(game.into(), &lib), Some(2));
+
+    assert!(!switch.confirm_program(Process(7), Some(Process(7)), Some(game), true));
+
+    assert_eq!(switch.update("desktop.exe".into(), &lib), None);
+
+    assert_eq!(switch.update("desktop.exe".into(), &lib), None);
+
+    assert!(!switch.pending);
+}
+
+#[test]
+
+fn interrupted_mapping_prefers_the_new_foreground_and_recovers_only_a_known_profile() {
+
+    let mut lib = Library {
+        automatic_slot: Some(1),
+        profiles: vec![
+            Profile {
+                id:       1,
+                name:     "原配置".into(),
+                programs: vec![],
+                preset:   Preset::default(),
+            },
+            Profile {
+                id:       2,
+                name:     "游戏".into(),
+                programs: vec!["game.exe".into()],
+                preset:   Preset::default(),
+            },
+        ],
+        ..Default::default()
+    };
+
+    let mut switch = Switching {
+        interrupted_profile: Some(1),
+        ..Default::default()
+    };
+
+    assert_eq!(switch.update("game.exe".into(), &lib), None);
+
+    assert_eq!(switch.update("game.exe".into(), &lib), Some(2));
+
+    assert_eq!(switch.update("unmatched.exe".into(), &lib), None);
+
+    assert_eq!(switch.update("unmatched.exe".into(), &lib), Some(1));
+
+    assert_eq!(switch.update("unmatched.exe".into(), &lib), None);
+
+    lib.profiles.remove(0);
+
+    switch.pending = true;
+
+    assert_eq!(switch.update("unmatched.exe".into(), &lib), None);
 }
 
 #[test]

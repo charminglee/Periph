@@ -99,6 +99,12 @@ fn held(action: Action, down: impl Fn(VIRTUAL_KEY) -> bool) -> bool {
                     .enumerate()
                     .any(|(i, &vk)| shortcut.modifiers & (1 << i) != 0 && down(vk))
         },
+        Action::VolumeUp => down(VK_VOLUME_UP),
+        Action::VolumeDown => down(VK_VOLUME_DOWN),
+        Action::Mute => down(VK_VOLUME_MUTE),
+        Action::PlayPause => down(VK_MEDIA_PLAY_PAUSE),
+        Action::Previous => down(VK_MEDIA_PREV_TRACK),
+        Action::Next => down(VK_MEDIA_NEXT_TRACK),
         _ => false,
     }
 }
@@ -108,12 +114,24 @@ fn key_down(vk: VIRTUAL_KEY) -> bool {
 }
 
 pub fn check_released(current: &Bindings, target: &Bindings) -> Result<()> {
-    for (button, next) in target {
-        if let Some(&old) = current.get(button)
-            && old != *next
-        {
-            ensure!(!held(old, key_down), HeldButton(*button));
-        }
+
+    if target
+        .iter()
+        .any(|(button, action)| current.get(button) != Some(action))
+    {
+
+        check_outputs(current, target, key_down)?;
+    }
+
+    Ok(())
+}
+
+fn check_outputs(current: &Bindings, target: &Bindings, down: impl Fn(VIRTUAL_KEY) -> bool) -> Result<()> {
+
+    // 切换期间，未改绑的按键和已写入的新映射也可能被按下。
+    for (&button, &action) in current.iter().chain(target) {
+
+        ensure!(!held(action, &down), HeldButton(button));
     }
     Ok(())
 }
@@ -417,7 +435,13 @@ impl Mouse {
         Ok(())
     }
 
-    pub fn set_bindings(&self, slot: u8, expected: &Bindings, bindings: &Bindings) -> Result<()> {
+    pub fn set_bindings(
+        &self,
+        slot: u8,
+        expected: &Bindings,
+        bindings: &Bindings,
+        recent_input: impl Fn() -> bool,
+    ) -> Result<()> {
         let mut changes = Vec::new();
         for (&button, &action) in bindings {
             let old = expected.get(&button).context("设备没有该按键")?;
@@ -438,37 +462,56 @@ impl Mouse {
             changes.push((button, raw, new));
         }
         let active = slot == self.1.get();
+
         apply_mappings(
+            expected,
+            bindings,
             &changes,
             |vk| active && key_down(vk),
+            || active && recent_input(),
             |button, data| self.write_mapping(button, data),
         )
     }
 }
 
 fn apply_mappings(
+    current: &Bindings,
+    target: &Bindings,
     changes: &[(Button, Report, Report)],
     down: impl Fn(VIRTUAL_KEY) -> bool,
+    recent_input: impl Fn() -> bool,
     mut write: impl FnMut(Button, &Report) -> Result<()>,
 ) -> Result<()> {
     let mut attempted = 0;
+
     for (button, old, new) in changes {
-        // 松开报告依赖原映射。检查到按住时，这一项既不能写入，也不能回写。
-        let result = if held(decode(old), &down) {
-            Err(HeldButton(*button).into())
-        } else {
+        let result = check_outputs(current, target, &down).and_then(|()| {
+            ensure!(!recent_input(), HeldButton(*button));
             attempted += 1;
-            write(*button, new)
-        };
+            write(*button, new)?;
+            // 在检查和设备确认之间按下了旧功能，需恢复原映射让接收器能发出对应的松开报告。
+            ensure!(!held(decode(old), &down), HeldButton(*button));
+            Ok(())
+        });
         if let Err(e) = result {
+            let mut deferred = false;
             let mut failed = false;
             for (b, old, new) in changes[..attempted].iter().rev() {
-                if held(decode(new), &down) || write(*b, old).is_err() {
+                if held(decode(new), &down) || (e.is::<HeldButton>() && recent_input() && !held(decode(old), &down)) {
+                    deferred = true;
+                } else if write(*b, old).is_err() {
                     failed = true;
+                } else if held(decode(new), &down) && !held(decode(old), &down) {
+                    // 回写途中才按下新功能，同样保留发出按下报告的映射。
+                    deferred = true;
+                    failed |= write(*b, new).is_err();
                 }
             }
             if failed {
                 bail!("恢复按键映射失败，请刷新核对。{e:#}");
+            }
+            if deferred {
+                return Err(e.context("检测到按键输入，部分映射暂未还原"));
             }
             return Err(e);
         }

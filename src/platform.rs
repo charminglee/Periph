@@ -38,8 +38,10 @@ pub static TOPOLOGY: AtomicU64 = AtomicU64::new(0);
 
 static LAST_INPUT: AtomicU64 = AtomicU64::new(0);
 
+static LAST_BUTTON: AtomicU64 = AtomicU64::new(0);
+
 thread_local! {
-    static MICE:RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
+    static RECEIVER_INPUTS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn mark_input() {
@@ -54,9 +56,22 @@ pub fn idle_secs() -> u32 {
     (unsafe { GetTickCount64() }.saturating_sub(tick) / 1000) as u32
 }
 
-fn track_mouse(handle: HANDLE, arrival: bool) -> bool {
+pub(crate) fn recent_button_input() -> bool {
+
+    let last = LAST_BUTTON.load(Relaxed);
+
+    let now = unsafe {
+
+        GetTickCount64()
+    };
+
+    last != 0 && now.saturating_sub(last) < 80
+}
+
+fn track_receiver(handle: HANDLE, arrival: bool) -> bool {
     let id = handle as isize;
-    let known = MICE.with_borrow(|m| m.contains(&id));
+
+    let known = RECEIVER_INPUTS.with_borrow(|m| m.contains(&id));
     if known == arrival {
         return false;
     }
@@ -72,10 +87,10 @@ fn track_mouse(handle: HANDLE, arrival: bool) -> bool {
         {
             return false;
         }
-        MICE.with_borrow_mut(|m| m.push(id));
+        RECEIVER_INPUTS.with_borrow_mut(|m| m.push(id));
         mark_input();
     } else {
-        MICE.with_borrow_mut(|m| m.retain(|&h| h != id));
+        RECEIVER_INPUTS.with_borrow_mut(|m| m.retain(|&h| h != id));
     }
     true
 }
@@ -113,25 +128,52 @@ impl Drop for Audio {
     }
 }
 
+fn record_button_input() {
+
+    let now = unsafe {
+
+        GetTickCount64()
+    };
+
+    LAST_INPUT.store(now, Relaxed);
+
+    LAST_BUTTON.store(now, Relaxed);
+}
+
 fn record_mouse_input(dx: i32, dy: i32, buttons: u32) {
     if dx == 0 && dy == 0 && buttons == 0 {
         return;
     }
-    mark_input();
     let down = RI_MOUSE_LEFT_BUTTON_DOWN
         | RI_MOUSE_RIGHT_BUTTON_DOWN
         | RI_MOUSE_MIDDLE_BUTTON_DOWN
         | RI_MOUSE_BUTTON_4_DOWN
         | RI_MOUSE_BUTTON_5_DOWN;
+
+    let up = RI_MOUSE_LEFT_BUTTON_UP
+        | RI_MOUSE_RIGHT_BUTTON_UP
+        | RI_MOUSE_MIDDLE_BUTTON_UP
+        | RI_MOUSE_BUTTON_4_UP
+        | RI_MOUSE_BUTTON_5_UP;
+
+    if buttons & (down | up) != 0 {
+
+        record_button_input();
+    } else {
+
+        mark_input();
+    }
     if buttons & down != 0 {
         CLICKED.store(true, Relaxed);
     }
 }
 
 unsafe extern "system" fn events(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+
     unsafe {
+
         match msg {
-            WM_INPUT_DEVICE_CHANGE if track_mouse(l as HANDLE, w == GIDC_ARRIVAL as usize) => {
+            WM_INPUT_DEVICE_CHANGE if track_receiver(l as HANDLE, w == GIDC_ARRIVAL as usize) => {
                 TOPOLOGY.fetch_add(1, Relaxed);
             }
             WM_POWERBROADCAST if w == PBT_POWERSETTINGCHANGE as usize && l != 0 => {
@@ -150,15 +192,21 @@ unsafe extern "system" fn events(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     &mut size,
                     size_of::<RAWINPUTHEADER>() as u32,
                 ) != u32::MAX
-                    && raw.header.dwType == RIM_TYPEMOUSE
-                    && MICE.with_borrow(|m| m.contains(&(raw.header.hDevice as isize)))
+                    && RECEIVER_INPUTS.with_borrow(|m| m.contains(&(raw.header.hDevice as isize)))
                 {
-                    let mouse = raw.data.mouse;
-                    record_mouse_input(
-                        mouse.lLastX,
-                        mouse.lLastY,
-                        mouse.Anonymous.Anonymous.usButtonFlags.into(),
-                    );
+                    match raw.header.dwType {
+                        RIM_TYPEMOUSE => {
+                            let mouse = raw.data.mouse;
+                            record_mouse_input(
+                                mouse.lLastX,
+                                mouse.lLastY,
+                                mouse.Anonymous.Anonymous.usButtonFlags.into(),
+                            );
+                        }
+                        // 鼠标改绑的 Esc 等走接收器的键盘接口，只需要事件时间。
+                        RIM_TYPEKEYBOARD => record_button_input(),
+                        _ => {}
+                    }
                 }
             }
             _ => {}
@@ -191,14 +239,18 @@ pub fn register_events() -> Result<()> {
             null(),
         );
         ensure!(!window.is_null(), "创建事件窗口失败");
-        let input = RAWINPUTDEVICE {
+
+        let mouse = RAWINPUTDEVICE {
             usUsagePage: 1,
-            usUsage: 2,
-            dwFlags: RIDEV_INPUTSINK | RIDEV_DEVNOTIFY,
-            hwndTarget: window,
+            usUsage:     2,
+            dwFlags:     RIDEV_INPUTSINK | RIDEV_DEVNOTIFY,
+            hwndTarget:  window,
         };
+
+        let inputs = [mouse, RAWINPUTDEVICE { usUsage: 6, ..mouse }];
+
         ensure!(
-            RegisterRawInputDevices(&input, 1, size_of::<RAWINPUTDEVICE>() as u32) != 0,
+            RegisterRawInputDevices(inputs.as_ptr(), inputs.len() as u32, size_of::<RAWINPUTDEVICE>() as u32) != 0,
             "注册设备通知失败"
         );
         let mut count = 0;
@@ -210,9 +262,9 @@ pub fn register_events() -> Result<()> {
                 for dev in devices
                     .iter()
                     .take(n as usize)
-                    .filter(|d| d.dwType == RIM_TYPEMOUSE)
+                    .filter(|d| matches!(d.dwType, RIM_TYPEMOUSE | RIM_TYPEKEYBOARD))
                 {
-                    track_mouse(dev.hDevice, true);
+                    track_receiver(dev.hDevice, true);
                 }
             }
         }
