@@ -38,16 +38,29 @@ impl Switching {
         self.pending = false;
     }
 
-    fn begin_query(&mut self, target: Foreground, now: Instant) -> bool {
+    fn query_path(
+        &mut self,
+        target: Foreground,
+        now: Instant,
+        read: impl FnOnce(Foreground) -> Option<String>,
+    ) -> Option<String> {
+
         if let Some((previous, at)) = self.last_query {
+
             // 前台稳定时仍定期核对路径，避免进程 ID 被复用后漏切。
             let interval = if self.pending || previous != target { 50 } else { 500 };
+
             if now.duration_since(at) < Duration::from_millis(interval) {
-                return false;
+
+                return None;
             }
         }
+
+        let path = read(target)?;
+
         self.last_query = Some((target, now));
-        true
+
+        Some(path)
     }
 
     fn released(&mut self, down: bool) -> bool {
@@ -263,9 +276,9 @@ impl Device {
         {
             return;
         }
+
         if let Some(target) = Foreground::detect()
-            && self.switching.begin_query(target, Instant::now())
-            && let Some(path) = target.path()
+            && let Some(path) = self.switching.query_path(target, Instant::now(), Foreground::path)
             && let Some(id) = self.switching.update(path, &self.state.library)
             && Some(id) != self.state.current_profile
             && let Err(err) = self.activate(id, Activation::Automatic(target))

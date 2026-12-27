@@ -14,21 +14,99 @@ fn profile_key_switches_only_on_release() {
 }
 
 #[test]
+
 fn foreground_changes_and_retries_use_the_fast_interval() {
+
     let mut switch = Switching::default();
+
     let start = Instant::now();
+
     let at = |ms| start + Duration::from_millis(ms);
-    assert!(switch.begin_query(Process(1), start));
-    assert!(!switch.begin_query(Process(1), at(50)));
-    assert!(switch.begin_query(Process(2), at(50)));
+
+    let read = |_| Some("app.exe".into());
+
+    assert!(switch.query_path(Process(1), start, read).is_some());
+
+    assert!(switch.query_path(Process(1), at(50), read).is_none());
+
+    assert!(switch.query_path(Process(2), at(50), read).is_some());
+
     switch.pending = true;
-    assert!(!switch.begin_query(Process(2), at(99)));
-    assert!(switch.begin_query(Process(2), at(100)));
+
+    assert!(switch.query_path(Process(2), at(99), read).is_none());
+
+    assert!(switch.query_path(Process(2), at(100), read).is_some());
+
     switch.pending = false;
-    assert!(!switch.begin_query(Process(2), at(599)));
-    assert!(switch.begin_query(Process(2), at(600)));
+
+    assert!(switch.query_path(Process(2), at(599), read).is_none());
+
+    assert!(switch.query_path(Process(2), at(600), read).is_some());
+
     switch.reset_program();
-    assert!(switch.begin_query(Process(2), at(610)));
+
+    assert!(switch.query_path(Process(2), at(610), read).is_some());
+}
+
+#[test]
+
+fn failed_path_read_retries_on_the_next_tick_and_requires_two_successful_samples() {
+
+    let lib = switching_library();
+
+    let mut switch = Switching::default();
+
+    let start = Instant::now();
+
+    let at = |ms| start + Duration::from_millis(ms);
+
+    let read = |_| Some("game.exe".into());
+
+    assert!(switch.query_path(Process(7), start, |_| None).is_none());
+
+    let first = switch.query_path(Process(7), at(50), read).unwrap();
+
+    assert_eq!(switch.update(first, &lib), None);
+
+    let second = switch.query_path(Process(7), at(100), read).unwrap();
+
+    assert_eq!(switch.update(second, &lib), Some(2));
+
+    assert!(switch.query_path(Process(7), at(599), |_| unreachable!()).is_none());
+
+    assert!(switch.query_path(Process(7), at(600), read).is_some());
+}
+
+#[test]
+
+fn failed_refresh_of_the_same_program_does_not_undo_manual_activation() {
+
+    let mut device = offline_device();
+
+    let lib = device.state.library.clone();
+
+    let start = Instant::now();
+
+    let at = |ms| start + Duration::from_millis(ms);
+
+    let read = |_| Some("game.exe".into());
+
+    let first = device.switching.query_path(Process(7), start, read).unwrap();
+
+    assert_eq!(device.switching.update(first, &lib), None);
+
+    device.finish_activation(1, Activation::Manual);
+
+    let switch = &mut device.switching;
+
+    assert!(switch.query_path(Process(7), at(500), |_| None).is_none());
+
+    for ms in [550, 1050] {
+
+        let path = switch.query_path(Process(7), at(ms), read).unwrap();
+
+        assert_eq!(switch.update(path, &lib), None);
+    }
 }
 
 #[test]
@@ -102,12 +180,13 @@ fn start_menu_overrides_the_same_game_window_only_while_visible() {
     .enumerate()
     {
         let target = Foreground::from_window(7, visible).unwrap();
-        assert!(switch.begin_query(target, now + Duration::from_millis(50 * i as u64)));
-        let path = match target {
-            StartMenu => menu.clone(),
-            Process(7) => r"C:\Games\game.exe".into(),
+        let at = now + Duration::from_millis(50 * i as u64);
+        let read = |target| match target {
+            StartMenu => Some(menu.clone()),
+            Process(7) => Some(r"C:\Games\game.exe".into()),
             _ => unreachable!(),
         };
+        let path = switch.query_path(target, at, read).unwrap();
         assert_eq!(switch.update(path, &lib), want);
     }
 
@@ -142,14 +221,16 @@ fn stale_activation_is_cancelled_and_requires_fresh_samples() {
     ] {
         let mut switch = Switching::default();
         let now = Instant::now();
-        assert!(switch.begin_query(Process(7), now));
-        assert_eq!(switch.update(game.into(), &lib), None);
-        assert!(switch.begin_query(Process(7), now + Duration::from_millis(50)));
-        assert_eq!(switch.update(game.into(), &lib), Some(2));
+        let at = |ms| now + Duration::from_millis(ms);
+        let read = |_| Some(game.into());
+        let first = switch.query_path(Process(7), now, read).unwrap();
+        assert_eq!(switch.update(first, &lib), None);
+        let second = switch.query_path(Process(7), at(50), read).unwrap();
+        assert_eq!(switch.update(second, &lib), Some(2));
         assert!(switch.confirm_program(Process(7), Some(Process(7)), Some(game), false));
         assert!(!switch.confirm_program(Process(7), target, path, false));
-        assert!(switch.begin_query(Process(7), now + Duration::from_millis(60)));
-        assert_eq!(switch.update(game.into(), &lib), None);
+        let fresh = switch.query_path(Process(7), at(60), read).unwrap();
+        assert_eq!(switch.update(fresh, &lib), None);
         assert_eq!(switch.update(game.into(), &lib), Some(2));
     }
 }
