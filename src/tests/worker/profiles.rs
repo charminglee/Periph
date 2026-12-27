@@ -154,6 +154,102 @@ fn stale_activation_is_cancelled_and_requires_fresh_samples() {
     }
 }
 
+fn switching_library() -> Library {
+
+    let preset = Preset {
+        settings: vec![Setting::Brightness(40)],
+        ..Default::default()
+    };
+
+    Library {
+        revision: 2,
+        manual: Some(1),
+        automatic_slot: Some(1),
+        profiles: vec![
+            Profile {
+                id:       1,
+                name:     "默认".into(),
+                programs: vec![],
+                preset:   preset.clone(),
+            },
+            Profile {
+                id: 2,
+                name: "游戏".into(),
+                programs: vec!["game.exe".into()],
+                preset,
+            },
+        ],
+        ..Default::default()
+    }
+}
+
+fn offline_device() -> Device {
+
+    Device {
+        mouse:     None,
+        state:     device_core::Snapshot {
+            library: Arc::new(switching_library()),
+            ..Default::default()
+        },
+        lamps:     Default::default(),
+        switching: Default::default(),
+    }
+}
+
+#[test]
+
+fn manual_activation_overrides_pending_switch_until_the_foreground_changes() {
+
+    let mut device = offline_device();
+
+    let lib = device.state.library.clone();
+
+    let game = "game.exe";
+
+    assert_eq!(device.switching.update(game.into(), &lib), None);
+
+    device.finish_activation(1, Activation::Manual);
+
+    assert_eq!(device.state.current_profile, Some(1));
+
+    assert_eq!(device.switching.update(game.into(), &lib), None);
+
+    assert_eq!(device.switching.update(game.into(), &lib), None);
+
+    assert_eq!(device.switching.update("desktop.exe".into(), &lib), None);
+
+    assert_eq!(device.switching.update(game.into(), &lib), None);
+
+    assert_eq!(device.switching.update(game.into(), &lib), Some(2));
+
+    assert!(
+        !device
+            .switching
+            .confirm_program(Process(7), Some(Process(7)), Some(game), true)
+    );
+
+    device.finish_activation(1, Activation::Manual);
+
+    assert_eq!(device.switching.update(game.into(), &lib), None);
+}
+
+#[test]
+
+fn failed_manual_activation_keeps_the_pending_switch() {
+
+    let mut device = offline_device();
+
+    let lib = device.state.library.clone();
+
+    assert_eq!(device.switching.update("game.exe".into(), &lib), None);
+
+    let error = device.edit(lib.revision, Edit::Activate(1)).unwrap_err();
+
+    assert!(error.to_string().contains("鼠标未连接"));
+
+    assert_eq!(device.switching.update("game.exe".into(), &lib), Some(2));
+}
+
 #[test]
 fn deferred_switch_follows_the_latest_foreground() {
     let lib = Library {

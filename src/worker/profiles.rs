@@ -247,7 +247,6 @@ impl Device {
                 let mouse = self.mouse.as_ref().context("鼠标未连接")?;
                 self.lamps.visibility(mouse, &mut self.state, 0)?;
             }
-            self.switching.pending = false;
             return self.edit(self.state.library.revision, Edit::Activate(id));
         }
         Ok(())
@@ -459,11 +458,26 @@ impl Device {
 
         if slot == active {
 
-            self.state.current_profile = store.is_none().then_some(id);
-
-            self.switching.interrupted_profile = None;
+            self.finish_activation(id, activation);
         }
+
         Ok(())
+    }
+
+    fn finish_activation(&mut self, id: u32, activation: Activation) {
+
+        self.state.current_profile = match activation {
+            Activation::Manual => {
+
+                self.switching.pending = false;
+
+                Some(id)
+            },
+            Activation::Automatic(_) => Some(id),
+            Activation::Store(_) => None,
+        };
+
+        self.switching.interrupted_profile = None;
     }
 
     pub(super) fn edit(&mut self, revision: u32, edit: Edit) -> Result<()> {
