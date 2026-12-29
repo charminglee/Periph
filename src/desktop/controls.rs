@@ -570,7 +570,15 @@ impl Center {
                                 .on_click(cx.listener(|ui, _, _, cx| ui.commit_number(TempX, cx))),
                         ),
                     )
-                });
+                })
+                .child(hint(
+                    if values.stages.is_some() {
+                        "不修改档位设置，关闭后恢复当前档位的 DPI。"
+                    } else {
+                        "仅调整当前灵敏度，不修改档位设置。"
+                    },
+                    cx,
+                ));
             lower = lower.child(temp);
         }
         if let Some(hz) = values.polling {
@@ -604,7 +612,10 @@ impl Center {
                 .full_width(true)
                 .disabled(self.pending)
                 .on_change(cx.listener(|ui, &on, _, cx| ui.submit(Command::Apply(Setting::FreeSpin(on)), cx)));
-            page = page.child(section("滚轮模式").child(modes));
+            page = page.child(section("滚轮模式").child(modes).child(hint(
+                "触觉滚动有段落感，方便逐格操作。自由滚动阻力小，适合快速浏览长页面。",
+                cx,
+            )));
         }
         let mut levels = row().items_stretch().gap(px(14.));
         for (smart, name, enabled, level) in [
