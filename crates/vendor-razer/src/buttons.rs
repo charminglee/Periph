@@ -466,7 +466,7 @@ impl Mouse {
         apply_mappings(
             expected,
             bindings,
-            &changes,
+            changes,
             |vk| active && key_down(vk),
             || active && recent_input(),
             |button, data| self.write_mapping(button, data),
@@ -477,14 +477,26 @@ impl Mouse {
 fn apply_mappings(
     current: &Bindings,
     target: &Bindings,
-    changes: &[(Button, Report, Report)],
+    mut changes: Vec<(Button, Report, Report)>,
     down: impl Fn(VIRTUAL_KEY) -> bool,
     recent_input: impl Fn() -> bool,
     mut write: impl FnMut(Button, &Report) -> Result<()>,
 ) -> Result<()> {
-    let mut attempted = 0;
+    // 右击等功能换到另一颗键时，先移走旧映射。互换形成环时保留剩余顺序。
+    for i in 0..changes.len() {
+        let pending = &mut changes[i..];
+        let Some(next) = pending.iter().position(|(button, ..)| {
+            let action = target[button];
+            !matches!(action, Action::Mouse(_) | Action::Keyboard(_))
+                || !pending.iter().any(|(owner, ..)| current[owner] == action)
+        }) else {
+            break;
+        };
+        pending[..=next].rotate_right(1);
+    }
 
-    for (button, old, new) in changes {
+    let mut attempted = 0;
+    for (button, old, new) in &changes {
         let result = check_outputs(current, target, &down).and_then(|()| {
             ensure!(!recent_input(), HeldButton(*button));
             attempted += 1;
@@ -498,13 +510,16 @@ fn apply_mappings(
             let mut failed = false;
             for (b, old, new) in changes[..attempted].iter().rev() {
                 if held(decode(new), &down) || (e.is::<HeldButton>() && recent_input() && !held(decode(old), &down)) {
+                    // 新映射仍在使用，继续回滚可能让之前的按键也发出同一功能。
                     deferred = true;
+                    break;
                 } else if write(*b, old).is_err() {
                     failed = true;
                 } else if held(decode(new), &down) && !held(decode(old), &down) {
                     // 回写途中才按下新功能，同样保留发出按下报告的映射。
                     deferred = true;
                     failed |= write(*b, new).is_err();
+                    break;
                 }
             }
             if failed {

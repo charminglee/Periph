@@ -7,12 +7,66 @@ fn apply_changes(
     down: impl Fn(VIRTUAL_KEY) -> bool,
     write: impl FnMut(Button, &Report) -> Result<()>,
 ) -> Result<()> {
-
     let current = changes.iter().map(|(b, old, _)| (*b, decode(old))).collect();
 
     let target = changes.iter().map(|(b, _, new)| (*b, decode(new))).collect();
 
-    apply_mappings(&current, &target, changes, down, || false, write)
+    apply_mappings(&current, &target, changes.to_vec(), down, || false, write)
+}
+
+#[test]
+fn moving_right_click_between_buttons_never_gives_it_two_owners() {
+    let right = Button::Right;
+    let forward = Button::Forward;
+    let game = Bindings::from([
+        (right, Action::Keyboard(Shortcut::parse("Esc").unwrap())),
+        (forward, right.standard()),
+    ]);
+    let desktop = Bindings::from([(right, right.standard()), (forward, forward.standard())]);
+
+    for (from, to) in [(&game, &desktop), (&desktop, &game)] {
+        let changes = [right, forward].map(|b| (b, encode(1, b, from[&b]).unwrap(), encode(1, b, to[&b]).unwrap()));
+        let mut board = from.clone();
+        apply_changes(
+            &changes,
+            |_| false,
+            |button, report| {
+                board.insert(button, decode(report));
+                assert!(board.values().filter(|&&a| a == right.standard()).count() <= 1);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(&board, to);
+    }
+}
+
+#[test]
+fn a_held_right_click_on_the_new_owner_blocks_restoring_the_old_owner() {
+    let right = Button::Right;
+    let forward = Button::Forward;
+    let back = Button::Back;
+    let esc = Action::Keyboard(Shortcut::parse("Esc").unwrap());
+    let changes = [
+        (forward, right.standard(), forward.standard()),
+        (right, esc, right.standard()),
+        (back, Action::Disabled, back.standard()),
+    ]
+    .map(|(b, old, new)| (b, encode(1, b, old).unwrap(), encode(1, b, new).unwrap()));
+    let pressed = Cell::new(false);
+    let mut writes = Vec::new();
+    let err = apply_changes(
+        &changes,
+        |vk| pressed.get() && vk == VK_RBUTTON,
+        |button, report| {
+            writes.push((button, decode(report)));
+            pressed.set(button == right);
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert!(err.is::<HeldButton>());
+    assert_eq!(writes, [(forward, forward.standard()), (right, right.standard())]);
 }
 
 #[test]
@@ -152,7 +206,6 @@ fn a_held_destination_blocks_the_first_write() {
 #[test]
 
 fn unchanged_right_button_can_block_a_side_button_change() {
-
     let esc = Action::Keyboard(Shortcut::parse("Esc").unwrap());
 
     let back = Button::Back;
@@ -168,7 +221,7 @@ fn unchanged_right_button_can_block_a_side_button_change() {
     let err = apply_mappings(
         &current,
         &target,
-        &[(back, old, new)],
+        vec![(back, old, new)],
         |vk| vk == VK_ESCAPE,
         || false,
         |_, _| panic!(),
@@ -184,7 +237,6 @@ fn unchanged_right_button_can_block_a_side_button_change() {
 #[test]
 
 fn a_short_click_while_reading_the_board_defers_the_write_even_after_key_up() {
-
     let right = Button::Right;
 
     let esc = Action::Keyboard(Shortcut::parse("Esc").unwrap());
@@ -196,7 +248,7 @@ fn a_short_click_while_reading_the_board_defers_the_write_even_after_key_up() {
     let err = apply_mappings(
         &Bindings::from([(right, right.standard())]),
         &Bindings::from([(right, esc)]),
-        &[(right, old, new)],
+        vec![(right, old, new)],
         |_| false,
         || true,
         |_, _| panic!(),
@@ -209,7 +261,6 @@ fn a_short_click_while_reading_the_board_defers_the_write_even_after_key_up() {
 #[test]
 
 fn a_burst_of_clicks_pauses_the_batch_until_the_receiver_is_quiet() {
-
     let right = Button::Right;
 
     let back = Button::Back;
@@ -229,7 +280,7 @@ fn a_burst_of_clicks_pauses_the_batch_until_the_receiver_is_quiet() {
     let err = apply_mappings(
         &current,
         &target,
-        &changes,
+        changes.to_vec(),
         |_| false,
         || busy.get(),
         |button, data| {
@@ -252,7 +303,7 @@ fn a_burst_of_clicks_pauses_the_batch_until_the_receiver_is_quiet() {
     apply_mappings(
         &partial,
         &target,
-        &changes[1..],
+        changes[1..].to_vec(),
         |_| false,
         || false,
         |button, data| {
