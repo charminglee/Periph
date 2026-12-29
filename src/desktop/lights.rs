@@ -156,40 +156,30 @@ impl Center {
                 Audio => "强度",
                 _ => "速度",
             };
-            settings = settings.child(
-                row()
-                    .gap(px(14.))
-                    .child(
-                        slider_row(
-                            caption,
-                            div()
-                                .font_family(theme.typography.mono_family.clone())
-                                .child(format!("档 {}", self.lamp.speed)),
-                            Slider::new(&self.light_speed, caption),
-                            cx,
-                        )
-                        .flex_1(),
-                    )
-                    .child(
-                        row()
-                            .flex_1()
-                            .min_w_0()
-                            .justify_between()
-                            .text_color(theme.colors.text_muted)
-                            .when(matches!(effect, Wave | Tide), |el| {
-                                el.child("反转方向").child(switch(
-                                    "reverse",
-                                    "反转方向",
-                                    self.lamp.reverse,
-                                    false,
-                                    cx.listener(|ui, &reverse, _, cx| {
-                                        ui.lamp.reverse = reverse;
-                                        cx.notify();
-                                    }),
-                                ))
-                            }),
-                    ),
-            );
+            settings = settings.child(slider_row(
+                caption,
+                div()
+                    .font_family(theme.typography.mono_family.clone())
+                    .child(format!("档 {}", self.lamp.speed)),
+                Slider::new(&self.light_speed, caption),
+                cx,
+            ));
+        }
+        if matches!(effect, Wave | Tide) {
+            settings = settings.child(switch_line(
+                "反转方向",
+                switch(
+                    "reverse",
+                    "反转方向",
+                    self.lamp.reverse,
+                    false,
+                    cx.listener(|ui, &reverse, _, cx| {
+                        ui.lamp.reverse = reverse;
+                        cx.notify();
+                    }),
+                ),
+                cx,
+            ));
         }
         let draft = self.draft(cx);
         let status = match &draft {

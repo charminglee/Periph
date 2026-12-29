@@ -132,7 +132,7 @@ impl Field {
     }
 }
 
-fn switch_line(name: &'static str, toggle: gpui::base::Switch, cx: &App) -> Div {
+pub(super) fn switch_line(name: &'static str, toggle: gpui::base::Switch, cx: &App) -> Div {
     row()
         .justify_between()
         .py(px(6.))
