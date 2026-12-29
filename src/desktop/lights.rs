@@ -263,7 +263,7 @@ impl Center {
                 .on_change(cx.listener(|ui, value: &Dimming, _, cx| {
                     ui.submit(Command::Apply(Setting::Dimming(value.clone())), cx)
                 }));
-            body = body.child(card().child(SettingRow::new("无线智能调光", choices)).child(hint(
+            body = body.child(section("无线智能调光").action(choices).child(hint(
                 "无线使用时，灯光自动降至所选亮度。0% 表示暂时熄灯，「关闭」表示不调光。",
                 cx,
             )));
