@@ -145,14 +145,27 @@ fn multiline_editors_accept_keyboard_input_and_preserve_drafts_across_pages(cx: 
     w.simulate_input("Ctrl+V");
     click(w, "配置文件");
     click(w, "关联程序");
-    w.simulate_input("game.exe");
+    let path = format!(r"C:\Program Files\{}game.exe", r"Long Directory Name\".repeat(9));
+    w.simulate_input(&path);
+    w.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(view.read(cx).programs.read(cx).scroll_offset().x < px(0.));
+    });
     w.simulate_keystrokes("enter");
     w.simulate_input("edit.exe");
+    w.update(|window, cx| {
+        window.render_frame(cx);
+        let programs = view.read(cx).programs.read(cx);
+        assert_eq!(
+            programs.row_bounds(0).unwrap().size.height,
+            programs.row_bounds(1).unwrap().size.height
+        );
+    });
     click(w, "宏");
     w.update(|_, cx| {
         let ui = view.read(cx);
         assert_eq!(ui.sequence.read(cx).value(), "Ctrl+C\nCtrl+V");
-        assert_eq!(ui.programs.read(cx).value(), "game.exe\nedit.exe");
+        assert_eq!(ui.programs.read(cx).value().as_str(), format!("{path}\nedit.exe"));
     });
     assert!(commands.try_recv().is_err());
 }

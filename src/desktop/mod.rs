@@ -193,7 +193,9 @@ impl Center {
             profile_id: None,
             profile_name: cx.new(|cx| InputState::new(window, cx).placeholder("配置名称")),
             programs: cx.new(|cx| {
-                TextareaState::new(window, cx).placeholder("每行一个 .exe 文件名、完整路径或 re: 正则表达式")
+                TextareaState::new(window, cx)
+                    .soft_wrap(false)
+                    .placeholder("每行一个 .exe 文件名、完整路径或 re: 正则表达式")
             }),
         }
     }
