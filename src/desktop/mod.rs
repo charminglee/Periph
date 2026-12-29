@@ -2,135 +2,99 @@ mod buttons;
 mod controls;
 mod lights;
 mod macros;
+mod navigation;
+mod overview;
 mod profiles;
-use crate::Update;
-use controls::*;
-use device_core::{
-    Command, Connection, Setting, Snapshot,
-    lighting::{Effect, Lighting, Zone},
-    profiles::parse_programs,
-};
-use gpui_kit::{
-    component::{
-        Disableable, Icon, IconName, Sizable,
-        button::*,
-        input::{Input, InputEvent, InputState, Textarea, TextareaState},
-        scroll::ScrollableElement,
-        slider::*,
-        switch::Switch,
-    },
-    prelude::FluentBuilder,
-    *,
-};
+mod theme;
+
 use std::sync::Arc;
+
+use controls::*;
+use device_core::lighting::{Effect, Lighting, Zone};
+use device_core::profiles::parse_programs;
+use device_core::{Command, Connection, Setting, Snapshot};
+use nyui::components::{InputEvent, Surface, *};
+use nyui::gpui::assets::IconName;
+use nyui::gpui::prelude::FluentBuilder;
+use nyui::gpui::{self, *};
+use nyui::theme::ThemeManager;
+pub use theme::config;
 use tokio::sync::mpsc;
 
-pub const ACCENT: u32 = 0x087c68;
-const INK: u32 = 0x182c31;
-const MUTED: u32 = 0x596e73;
-const LINE: u32 = 0xdfe7e8;
-const TINT: u32 = 0xe2f4ee;
-const CANVAS: u32 = 0xf5f8f8;
-const WHITE: u32 = 0xffffff;
-const ERROR: u32 = 0xa23c27;
-const PAGES: [&str; 8] = [
-    "设备概览",
-    "性能",
-    "滚轮",
-    "灯光",
-    "电源",
-    "按键映射",
-    "宏",
-    "配置文件",
-];
+use crate::Update;
+
+const PAGES: [&str; 8] = ["设备概览", "性能", "滚轮", "按键映射", "灯光", "宏", "配置文件", "电源"];
 
 fn row() -> Div {
     div().flex().items_center()
 }
+
 fn column() -> Div {
     div().flex().flex_col()
 }
-fn hint(text: impl Into<SharedString>) -> Div {
+
+fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
+    let theme = ThemeManager::current(cx);
+    let style = theme.typography.caption;
     div()
-        .text_size(px(13.))
-        .text_color(rgb(MUTED))
+        .text_size(style.size)
+        .line_height(style.line_height)
+        .text_color(theme.colors.text_muted)
         .child(text.into())
 }
-fn title(text: impl Into<SharedString>) -> Div {
+
+fn title(text: impl Into<SharedString>, cx: &App) -> Div {
+    let style = ThemeManager::current(cx).typography.subtitle;
     div()
-        .text_size(px(17.))
-        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(style.size)
+        .line_height(style.line_height)
+        .font_weight(style.weight)
         .child(text.into())
-}
-fn group() -> Div {
-    column()
-        .bg(rgb(WHITE))
-        .border_1()
-        .border_color(rgb(LINE))
-        .rounded(px(12.))
-        .px_5()
-        .py_4()
-        .gap_4()
-}
-fn rule() -> Div {
-    div().h_px().w_full().bg(rgb(LINE))
-}
-fn label(name: &'static str, note: impl Into<SharedString>) -> Div {
-    column()
-        .gap_1()
-        .child(div().font_weight(FontWeight::MEDIUM).child(name))
-        .child(hint(note))
-}
-fn pair(name: &'static str, note: impl Into<SharedString>, element: impl IntoElement) -> Div {
-    row()
-        .justify_between()
-        .gap_4()
-        .child(label(name, note))
-        .child(element)
-}
-fn option(id: impl Into<ElementId>, name: impl Into<SharedString>, selected: bool) -> Button {
-    let b = Button::new(id).label(name);
-    if selected { b.primary() } else { b }
 }
 
 pub struct Center {
-    state: Snapshot,
-    page: usize,
-    connected: bool,
-    pending: bool,
-    message: Result<String, String>,
-    send: mpsc::Sender<(u64, Command)>,
-    mouse: Arc<Image>,
-    icon: Arc<Image>,
-    fields: Vec<Number>,
-    linked: bool,
-    edit_stage: Option<usize>,
-    selected: u16,
-    multiple: bool,
-    lamp: Zone,
+    state:         Snapshot,
+    page:          usize,
+    connected:     bool,
+    pending:       bool,
+    message:       Result<String, String>,
+    send:          mpsc::Sender<(u64, Command)>,
+    mouse:         Arc<Image>,
+    thumbnail:     Arc<Image>,
+    devices_open:  bool,
+    fields:        Vec<Entity<NumberSliderState>>,
+    linked:        bool,
+    temporary_dpi: bool,
+    selected:      u16,
+    multiple:      bool,
+    lamp:          Zone,
+    light_speed:   Entity<SliderState>,
     effect_edited: bool,
-    level_edited: bool,
-    first_color: Entity<InputState>,
-    second_color: Entity<InputState>,
-    edit_button: device_core::buttons::Button,
-    keyboard: Entity<InputState>,
-    clutch_dpi: Entity<InputState>,
-    macro_id: u32,
-    macro_name: Entity<InputState>,
-    sequence: Entity<TextareaState>,
-    mode: device_core::macros::Playback,
-    repetitions: Entity<InputState>,
+    level_edited:  bool,
+    first_color:   Entity<InputState>,
+    second_color:  Entity<InputState>,
+    edit_button:   device_core::buttons::Button,
+    keyboard:      Entity<InputState>,
+    clutch_dpi:    Entity<InputState>,
+    macro_id:      u32,
+    macro_name:    Entity<InputState>,
+    sequence:      Entity<TextareaState>,
+    mode:          device_core::macros::Playback,
+    repetitions:   Entity<InputState>,
     capture_focus: FocusHandle,
-    recording: Option<macros::Recording>,
-    profile_id: Option<u32>,
-    profile_name: Entity<InputState>,
-    programs: Entity<TextareaState>,
-    confirm: Option<(String, device_core::profiles::Edit)>,
+    recording:     Option<macros::Recording>,
+    profile_id:    Option<u32>,
+    profile_name:  Entity<InputState>,
+    programs:      Entity<TextareaState>,
 }
 
 impl Center {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (send, updates) = crate::background();
+    pub fn new(
+        send: mpsc::Sender<(u64, Command)>,
+        updates: async_channel::Receiver<Update>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(event) = updates.recv().await {
                 if this
@@ -140,19 +104,22 @@ impl Center {
                                 crate::placement::save(window, cx);
                                 cx.quit();
                                 return;
-                            }
+                            },
                             Update::Disconnected(reason) => {
+                                nyui::close_dialog(window, cx);
+                                ui.stop_recording(window, cx);
+                                ui.devices_open = false;
                                 ui.connected = false;
                                 ui.pending = false;
                                 ui.state = Snapshot::default();
                                 ui.message = Err(reason)
-                            }
+                            },
                             Update::State(state) => ui.sync(state, false, window, cx),
                             Update::Result(state, message, refresh) => {
                                 ui.pending = false;
                                 ui.sync(state, refresh || message.is_err(), window, cx);
                                 ui.message = message;
-                            }
+                            },
                         }
                         cx.notify();
                     })
@@ -164,13 +131,9 @@ impl Center {
         })
         .detach();
 
-        let fields = Field::ALL
-            .into_iter()
-            .map(|field| Number::new(field, window, cx))
-            .collect();
-        let mut color = |v: &str, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).default_value(v.to_owned()))
-        };
+        let fields = Field::ALL.into_iter().map(|field| field.create(window, cx)).collect();
+        let mut color =
+            |v: &str, cx: &mut Context<Self>| cx.new(|cx| InputState::new(window, cx).default_value(v.to_owned()));
         let first_color = color("35D6A0", cx);
         let second_color = color("3870EB", cx);
         for input in [&first_color, &second_color] {
@@ -183,10 +146,8 @@ impl Center {
             .detach();
         }
         let capture_focus = cx.focus_handle();
-        cx.on_blur(&capture_focus, window, |ui, window, cx| {
-            ui.stop_recording(window, cx)
-        })
-        .detach();
+        cx.on_blur(&capture_focus, window, |ui, window, cx| ui.stop_recording(window, cx))
+            .detach();
         cx.observe_window_activation(window, |ui, window, cx| {
             if !window.is_window_active() {
                 ui.stop_recording(window, cx)
@@ -200,20 +161,22 @@ impl Center {
             pending: false,
             message: Ok("正在连接后台…".into()),
             send,
-            icon: Arc::new(Image::from_bytes(
-                ImageFormat::Svg,
-                include_bytes!("../../assets/center.svg").to_vec(),
+            devices_open: false,
+            thumbnail: Arc::new(Image::from_bytes(
+                ImageFormat::Png,
+                include_bytes!("../../assets/phantom-w-500.png").to_vec(),
             )),
             mouse: Arc::new(Image::from_bytes(
-                ImageFormat::Svg,
-                include_bytes!("../../assets/basilisk.svg").to_vec(),
+                ImageFormat::Jpeg,
+                include_bytes!("../../assets/phantom-w-4.jpg").to_vec(),
             )),
             fields,
             linked: true,
-            edit_stage: None,
+            temporary_dpi: false,
             selected: 4095,
             multiple: false,
             lamp: Zone::default(),
+            light_speed: Self::light_speed(cx),
             effect_edited: false,
             level_edited: false,
             first_color,
@@ -223,11 +186,7 @@ impl Center {
             clutch_dpi: cx.new(|cx| InputState::new(window, cx).default_value("400")),
             macro_id: 0,
             macro_name: cx.new(|cx| InputState::new(window, cx).placeholder("宏名称")),
-            sequence: cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .rows(4)
-                    .placeholder("Ctrl+C 150ms Ctrl+V")
-            }),
+            sequence: cx.new(|cx| TextareaState::new(window, cx).placeholder("Ctrl+C 150ms Ctrl+V")),
             mode: Default::default(),
             repetitions: cx.new(|cx| InputState::new(window, cx).default_value("3")),
             capture_focus,
@@ -235,26 +194,17 @@ impl Center {
             profile_id: None,
             profile_name: cx.new(|cx| InputState::new(window, cx).placeholder("配置名称")),
             programs: cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .rows(2)
-                    .placeholder("每行一个 .exe 文件名、完整路径或 re: 正则表达式")
+                TextareaState::new(window, cx).placeholder("每行一个 .exe 文件名、完整路径或 re: 正则表达式")
             }),
-            confirm: None,
         }
     }
 
-    fn sync(
-        &mut self,
-        state: Snapshot,
-        reconcile: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn sync(&mut self, state: Snapshot, reconcile: bool, window: &mut Window, cx: &mut Context<Self>) {
         let reset = !self.connected || state.generation != self.state.generation;
         if reset {
             self.pending = false;
             self.message = Ok("".into());
-            self.edit_stage = None;
+            self.temporary_dpi = false;
             self.selected = 4095;
         }
         self.connected = true;
@@ -262,11 +212,11 @@ impl Center {
         let library = &self.state.library;
         let library_changed = reset || prev.library.revision != library.revision;
         let current = self.state.current_profile;
-        let switched = current != prev.current_profile
-            || (library.manual != prev.library.manual && current == library.manual);
+        let switched =
+            current != prev.current_profile || (library.manual != prev.library.manual && current == library.manual);
         if library_changed || switched {
-            if library_changed || self.page == 7 {
-                self.confirm = None;
+            if library_changed || self.page == 6 {
+                nyui::close_dialog(window, cx);
             }
             let profile = if !reset && library.profiles.len() > prev.library.profiles.len() {
                 library.profiles.last().map(|p| p.id)
@@ -275,8 +225,7 @@ impl Center {
                 && let Some(id) = self.profile_id
                 && let Ok(p) = prev.library.profile(id)
                 && self.profile_name.read(cx).value().trim() == p.name
-                && parse_programs(&self.programs.read(cx).value())
-                    .is_ok_and(|entries| entries == p.programs)
+                && parse_programs(&self.programs.read(cx).value()).is_ok_and(|entries| entries == p.programs)
             {
                 current
             } else {
@@ -291,7 +240,14 @@ impl Center {
         }
         if library_changed {
             let library = &self.state.library;
-            if !reset
+            if reset
+                && self.macro_id == 0
+                && self.macro_name.read(cx).value().is_empty()
+                && self.sequence.read(cx).value().is_empty()
+                && let Some(m) = library.macros.first()
+            {
+                self.load_macro(m.id, window, cx);
+            } else if !reset
                 && library.macros.len() > prev.library.macros.len()
                 && self.macro_id == 0
                 && let Some(m) = library.macros.last()
@@ -302,27 +258,14 @@ impl Center {
             }
         }
         let v = &self.state.values;
-        if v.stages.as_ref().map(|s| s.active) != prev.values.stages.as_ref().map(|s| s.active) {
-            self.edit_stage = None;
-        }
-        if reset
-            || reconcile
-            || (v.dpi != prev.values.dpi && self.edit_stage.is_none())
-            || v.stages != prev.values.stages
-        {
-            if self
-                .edit_stage
-                .is_some_and(|i| v.stages.as_ref().is_none_or(|s| i >= s.values.len()))
-            {
-                self.edit_stage = None
-            }
+        if reset || reconcile || v.dpi != prev.values.dpi || v.stages != prev.values.stages {
             self.load_dpi(window, cx);
         }
         for field in Field::ALL {
             if let Some(value) = field.get(&self.state)
                 && (reset || reconcile || field.get(&prev) != Some(value))
             {
-                self.fields[field as usize].set(value, window, cx);
+                self.set_number(field, value, window, cx);
             }
         }
         if reset || reconcile || prev.lighting != self.state.lighting {
@@ -349,341 +292,202 @@ impl Center {
         cx.notify()
     }
 
-    fn navigation(&self, cx: &mut Context<Self>) -> Div {
-        let mut menu = column()
-            .w(px(186.))
-            .h_full()
-            .flex_shrink_0()
-            .px_3()
-            .py_5()
-            .gap_1()
-            .bg(rgb(WHITE))
-            .border_r_1()
-            .border_color(rgb(LINE))
-            .child(
-                row()
-                    .gap_3()
-                    .pl_2()
-                    .mb_6()
-                    .child(img(self.icon.clone()).size(px(36.)))
-                    .child(title("外设中心")),
-            );
-        for (i, icon) in [
-            IconName::LayoutDashboard,
-            IconName::Settings2,
-            IconName::ChevronsUpDown,
-            IconName::Palette,
-            IconName::BatteryMedium,
-            IconName::SquareTerminal,
-            IconName::Play,
-            IconName::Folder,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let active = i == self.page;
-            menu = menu.child(
-                Button::new(("page", i))
-                    .ghost()
-                    .justify_start()
-                    .gap_3()
-                    .w_full()
-                    .h(px(42.))
-                    .px_4()
-                    .accessibility_label(PAGES[i])
-                    .child(
-                        row()
-                            .w(px(122.))
-                            .gap_3()
-                            .child(Icon::new(icon).size(px(17.)))
-                            .child(PAGES[i]),
-                    )
-                    .when(active, |b| b.bg(rgb(TINT)).text_color(rgb(ACCENT)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.stop_recording(window, cx);
-                        this.confirm = None;
-                        this.page = i;
-                        cx.notify()
-                    })),
-            );
-        }
-        menu.child(div().flex_1())
-            .child(hint("关闭窗口后驻留托盘").pl_2().mb_2())
-            .child(rule())
-            .child(
-                row()
-                    .justify_between()
-                    .p_2()
-                    .mt_1()
-                    .child(hint("登录时启动"))
-                    .child(
-                        Switch::new("auto")
-                            .accessibility_label("登录时启动")
-                            .small()
-                            .checked(self.state.autostart)
-                            .disabled(!self.connected || self.pending)
-                            .on_click(cx.listener(|ui, on: &bool, _, cx| {
-                                ui.submit(Command::Autostart(*on), cx)
-                            })),
-                    ),
-            )
+    fn navigate(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_recording(window, cx);
+        nyui::close_dialog(window, cx);
+        self.devices_open = false;
+        self.page = page;
+        cx.notify();
     }
 
-    fn overview(&self, cx: &mut Context<Self>) -> Div {
-        let v = &self.state.values;
-        let percent = v.battery.map_or("—".into(), |p| format!("{p}%"));
-        let charging = match v.charging {
-            Some(true) => "充电中",
-            Some(false) => "未充电",
-            None => "充电状态未知",
-        };
-        let hero = row()
-            .bg(rgb(0xe6f2ef))
-            .rounded(px(14.))
-            .overflow_hidden()
-            .px_8()
-            .justify_between()
-            .gap_3()
-            .child(
-                column()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_color(rgb(ACCENT))
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("RAZER   /   幻影白"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(28.))
-                            .font_weight(FontWeight::BOLD)
-                            .child(self.state.model.clone()),
-                    )
-                    .child(hint("HyperSpeed   ·   2.4 GHz"))
-                    .child(
-                        row()
-                            .mt_5()
-                            .gap_2()
-                            .child(
-                                Icon::new(if v.charging == Some(true) {
-                                    IconName::BatteryCharging
-                                } else {
-                                    IconName::BatteryMedium
-                                })
-                                .size(px(23.))
-                                .text_color(rgb(ACCENT)),
-                            )
-                            .child(title(percent))
-                            .child(hint(charging)),
-                    )
-                    .child(
-                        div()
-                            .w(px(208.))
-                            .h(px(6.))
-                            .rounded_full()
-                            .bg(rgb(0xc9dfd9))
-                            .child(
-                                div()
-                                    .rounded_full()
-                                    .h_full()
-                                    .w(relative(v.battery.unwrap_or(0) as f32 / 100.))
-                                    .bg(rgb(ACCENT)),
-                            ),
-                    ),
-            )
-            .child(img(self.mouse.clone()).w(px(192.)).h(px(269.)).mr_6());
-        let mut rows = group().child(title("当前设置"));
-        let mode = if v.smart == Some(true) {
-            "智能滚动"
-        } else if v.free_spin == Some(true) {
-            "自由滚动"
-        } else if v.free_spin == Some(false) {
-            "触觉滚动"
+    fn profile_label(&self) -> &str {
+        self.state
+            .current_profile
+            .and_then(|id| self.state.library.profile(id).ok())
+            .map_or("未启用配置", |profile| profile.name.as_str())
+    }
+
+    fn device_name(&self) -> String {
+        if self.state.model.is_empty() {
+            "暂无设备".into()
         } else {
-            "—"
-        };
-        for (i, (name, value, page)) in [
-            (
-                "灵敏度",
-                v.dpi.map_or("—".into(), |d| format!("{d} DPI")),
-                1,
-            ),
-            (
-                "轮询率",
-                v.polling.map_or("—".into(), |r| format!("{r} Hz")),
-                1,
-            ),
-            ("滚轮模式", mode.into(), 2),
-            (
-                "灯光亮度",
-                v.brightness.map_or("—".into(), |b| format!("{b}%")),
-                3,
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            rows = rows.child(
-                row().justify_between().child(name).child(
-                    Button::new(("go", i))
-                        .ghost()
-                        .label(value)
-                        .child(Icon::new(IconName::ChevronRight).small())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.page = page;
-                            cx.notify()
-                        })),
-                ),
-            );
+            format!("{} 幻影白", self.state.model)
         }
-        column().gap_4().child(hero).child(rows)
+    }
+
+    fn battery(&self) -> String {
+        self.state.values.battery.map_or("—".into(), |v| format!("{v}%"))
+    }
+
+    fn battery_icon(&self, width: Pixels, color: Hsla) -> Canvas<()> {
+        let level = f32::from(self.state.values.battery.unwrap_or_default().min(100)) / 100.;
+        let unit = width / 22.;
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let pixel = px(1.) / window.scale_factor() / unit;
+                let rect = |x: f32, y: f32, w: f32, h: f32| {
+                    Bounds::new(bounds.origin + point(unit * x, unit * y), size(unit * w, unit * h))
+                };
+                window.paint_quad(
+                    outline(rect(0.1, 0.35, 18.8, 11.3), color, BorderStyle::default())
+                        .border_widths(unit * 1.3)
+                        .corner_radii(unit * 2.85),
+                );
+                if level > 0. {
+                    window.paint_quad(fill(rect(2.6, 2.8, (13.8 * level).max(pixel), 6.4), color).corner_radii(unit));
+                }
+                let terminal = rect(18.9 + pixel.max(0.6), 4., 1.8, 4.);
+                window.paint_quad(fill(terminal, color).corner_radii(unit * 0.8));
+            },
+        )
+        .flex_shrink_0()
+        .w(width)
+        .h(unit * 12.)
+    }
+
+    fn status(&self) -> &'static str {
+        if !self.connected {
+            return "等待后台连接";
+        }
+        match self.state.connection {
+            Connection::Online if self.state.idle => "闲置 · 等待唤醒",
+            Connection::Online => "已连接",
+            Connection::Missing => "未检测到接收器",
+            Connection::Unresponsive => "等待鼠标响应",
+        }
     }
 }
 
 impl Render for Center {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = ThemeManager::current(cx);
+        let colors = theme.colors;
+        let ty = &theme.typography;
         let online = self.state.connection == Connection::Online;
-        let status = if !self.connected {
-            "等待后台连接"
-        } else {
-            match self.state.connection {
-                Connection::Online if self.state.idle => "闲置 · 等待唤醒",
-                Connection::Online => "已连接",
-                Connection::Missing => "未检测到接收器",
-                Connection::Unresponsive => "等待鼠标响应",
-            }
-        };
-        let head = row()
-            .justify_between()
-            .child(
-                div()
-                    .text_size(px(23.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(PAGES[self.page]),
-            )
-            .child(
-                row()
-                    .gap_3()
-                    .child(div().size(px(8.)).rounded_full().bg(rgb(if online {
-                        ACCENT
-                    } else {
-                        MUTED
-                    })))
-                    .child(hint(status))
-                    .child(
-                        Button::new("refresh")
-                            .ghost()
-                            .icon(IconName::RefreshCw)
+        let available = online || (self.connected && matches!(self.page, 5 | 6));
+        let compact = window.viewport_size().width < px(980.);
+        let mut head = row().justify_between().gap_2().child(
+            div()
+                .text_size(ty.heading.size)
+                .line_height(ty.heading.line_height)
+                .font_weight(ty.heading.weight)
+                .child(PAGES[self.page]),
+        );
+        let content = if !available {
+            column().mt(px(60.)).child(
+                EmptyState::new(self.status())
+                    .image(
+                        img(self.thumbnail.clone())
+                            .size(px(152.))
+                            .object_fit(ObjectFit::Contain),
+                    )
+                    .description(
+                        if !self.connected {
+                            "可点击刷新重新连接"
+                        } else if self.state.connection == Connection::Missing {
+                            "请插入鼠标的 HyperSpeed 2.4 GHz 接收器"
+                        } else {
+                            "接收器已插入，请移动鼠标唤醒设备"
+                        },
+                    )
+                    .action(
+                        Button::new("reconnect")
                             .label("刷新")
                             .disabled(self.pending)
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.submit(Command::Refresh, cx)),
-                            ),
+                            .on_click(cx.listener(|ui, _, _, cx| ui.submit(Command::Refresh, cx))),
                     ),
-            );
-        let content = if !online && !(self.connected && self.page >= 6) {
-            column()
-                .gap_4()
-                .items_center()
-                .mt_12()
-                .child(img(self.mouse.clone()).w(px(140.)).h(px(196.)))
-                .child(title(status))
-                .child(hint(if !self.connected {
-                    "可点击刷新重新连接"
-                } else if self.state.connection == Connection::Missing {
-                    "请插入鼠标的 HyperSpeed 2.4 GHz 接收器"
-                } else {
-                    "接收器已插入，请移动鼠标唤醒设备"
-                }))
+            )
         } else {
             match self.page {
-                0 => self.overview(cx),
+                0 => self.overview(compact, cx),
                 1 => self.performance(cx),
                 2 => self.scroll(cx),
-                3 => self.lights(cx),
-                4 => self.power(cx),
-                5 => self.buttons(cx),
-                6 => self.macros(cx),
-                _ => self.profiles(cx),
+                3 => self.buttons(cx),
+                4 => {
+                    head = head.child(self.light_switch(cx));
+                    self.lights(cx)
+                },
+                5 => {
+                    head = head.child(self.macro_actions(cx));
+                    self.macros(cx)
+                },
+                6 => {
+                    head = head.child(self.profile_actions(cx));
+                    self.profiles(cx)
+                },
+                _ => {
+                    let stamp = self
+                        .state
+                        .values
+                        .updated
+                        .map_or(String::new(), |s| format!("更新于 {}", local_time(s)));
+                    head = head.child(
+                        row().gap_3().child(hint(stamp, cx)).child(
+                            div()
+                                .text_color(colors.success)
+                                .child(format!("电量 {}", self.battery())),
+                        ),
+                    );
+                    self.power(cx)
+                },
             }
         };
-        let content = if let Some((label, edit)) = &self.confirm {
-            let edit = edit.clone();
-            column().gap_4().child(
-                group().child(title("确认操作")).child(label.clone()).child(
-                    row()
-                        .gap_2()
-                        .child(Button::new("confirm").primary().label("确认").on_click(
-                            cx.listener(move |ui, _, _, cx| {
-                                ui.confirm = None;
-                                ui.edit(edit.clone(), cx)
-                            }),
-                        ))
-                        .child(Button::new("cancel").label("取消").on_click(cx.listener(
-                            |ui, _, _, cx| {
-                                ui.confirm = None;
-                                cx.notify()
-                            },
-                        ))),
-                ),
-            )
-        } else {
-            content
-        };
-        let (message, color) = match (
+        let (message, error) = match (
             &self.message,
-            self.state
-                .library_error
-                .as_ref()
-                .or(self.state.error.as_ref()),
+            self.state.library_error.as_ref().or(self.state.error.as_ref()),
         ) {
-            _ if self.page < 5
-                && self.connected
-                && self.state.connection == Connection::Unresponsive =>
-            {
-                ("接收器已连接，正在等待鼠标唤醒".into(), MUTED)
-            }
-            (Err(msg), _) | (_, Some(msg)) => (msg.clone(), ERROR),
-            (Ok(msg), _) => (msg.clone(), ACCENT),
+            (Err(msg), _) | (_, Some(msg)) => (msg, true),
+            (Ok(msg), _) => (msg, false),
         };
+        let notice = !message.is_empty() && !error && self.connected && !self.pending;
+        let main = column()
+            .w_full()
+            .min_w_0()
+            .px(px(if compact { 18. } else { 26. }))
+            .pt(px(22.))
+            .pb(px(32.))
+            .gap(px(18.))
+            .child(head)
+            .child(content);
         row()
+            .relative()
             .size_full()
-            .font_family("Microsoft YaHei UI")
-            .text_size(px(14.))
-            .text_color(rgb(INK))
-            .child(self.navigation(cx))
+            .bg(colors.canvas)
+            .font_family(ty.family.clone())
+            .text_size(ty.body.size)
+            .line_height(ty.body.line_height)
+            .text_color(colors.text)
+            .child(self.navigation(compact, cx))
             .child(
                 column()
-                    .flex_1()
                     .min_w_0()
+                    .flex_1()
                     .h_full()
-                    .bg(rgb(CANVAS))
-                    .px_7()
-                    .pt_5()
-                    .gap_4()
-                    .child(head)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scrollbar()
-                            .id(("content", self.page))
-                            .child(content),
-                    )
-                    .child(
-                        row()
-                            .justify_between()
-                            .pb_4()
-                            .gap_2()
-                            .child(hint(message).text_color(rgb(color)))
-                            .child(hint(
-                                self.state.values.updated.map_or(String::new(), |stamp| {
-                                    format!("电量更新于 {}", local_time(stamp))
-                                }),
-                            )),
-                    ),
+                    .child(ScrollArea::new(("content", self.page)).flex_1().child(main))
+                    .when(!notice && !message.is_empty(), |el| {
+                        let color = if error { colors.danger } else { colors.text_muted };
+                        el.child(hint(message.clone(), cx).text_color(color).py_2().px_5())
+                    }),
             )
+            .when(notice, |el| {
+                let view = cx.weak_entity();
+                let text = message.clone();
+                el.child(
+                    div().absolute().right(px(22.)).bottom(px(20.)).child(
+                        Toast::new("result", ToastKind::Success, text.clone())
+                            .duration(Some(std::time::Duration::from_millis(2200)))
+                            .on_dismiss(move |_, cx| {
+                                let _ = view.update(cx, |ui, cx| {
+                                    if matches!(&ui.message, Ok(msg) if msg == &text) {
+                                        ui.message = Ok(String::new());
+                                        cx.notify();
+                                    }
+                                });
+                            }),
+                    ),
+                )
+            })
     }
 }
 
@@ -696,3 +500,7 @@ fn local_time(stamp: u64) -> String {
         })
         .unwrap_or_else(|_| "—".into())
 }
+
+#[cfg(test)]
+#[path = "../tests/desktop/mod.rs"]
+mod tests;

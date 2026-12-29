@@ -1,8 +1,9 @@
-use super::*;
 use Effect::*;
 use device_core::Dimming;
 
-const ALL: u16 = 0x0fff;
+use super::*;
+
+const ALL: u16 = 0x0FFF;
 const EFFECTS: [(Effect, &str); 9] = [
     (Static, "静态"),
     (Spectrum, "光谱循环"),
@@ -27,25 +28,46 @@ fn color(input: &Entity<InputState>, cx: &App) -> Result<u32, String> {
 }
 
 impl Center {
+    pub(super) fn light_speed(cx: &mut Context<Self>) -> Entity<SliderState> {
+        let speed = cx.new(|_| SliderState::new().min(1.).max(5.).step(1.).default_value(3.));
+        cx.subscribe(&speed, |ui, _, event, cx| {
+            if let SliderEvent::Change(value) = event {
+                ui.lamp.speed = value.end() as u8;
+                ui.effect_edited = true;
+                cx.notify();
+            }
+        })
+        .detach();
+        speed
+    }
+
+    pub(super) fn light_switch(&self, cx: &mut Context<Self>) -> Toggle {
+        let on = self.state.values.brightness.is_some_and(|b| b > 0);
+        let target = if on { 0 } else { self.state.preferences.last_brightness };
+        self.toggle("灯光总开关", on, Command::Apply(Setting::Brightness(target)), cx)
+            .disabled(self.pending || self.state.values.brightness.is_none())
+    }
+
     pub(super) fn load_zone(&mut self, z: Zone, win: &mut Window, cx: &mut App) {
         self.lamp = z;
         self.effect_edited = false;
         self.level_edited = false;
-        self.fields[Field::ZonePower as usize].set(z.brightness as u16, win, cx);
+        self.set_number(Field::ZonePower, z.brightness as u16, win, cx);
+        self.light_speed
+            .update(cx, |speed, cx| speed.set_value(z.speed as f32, win, cx));
         self.first_color
             .update(cx, |i, cx| i.set_value(format!("{:06X}", z.color), win, cx));
         self.second_color.update(cx, |i, cx| {
-            i.set_value(format!("{:06X}", z.second.unwrap_or(0x3870eb)), win, cx)
+            i.set_value(format!("{:06X}", z.second.unwrap_or(0x3870EB)), win, cx)
         });
     }
 
     fn select(&mut self, mask: u16, win: &mut Window, cx: &mut Context<Self>) {
-        self.selected =
-            if self.multiple && mask != ALL && self.selected != ALL && self.selected != mask {
-                self.selected ^ mask
-            } else {
-                mask
-            };
+        self.selected = if self.multiple && mask != ALL && self.selected != ALL && self.selected != mask {
+            self.selected ^ mask
+        } else {
+            mask
+        };
         if let Some(l) = &self.state.lighting {
             let zone = l.zones[self.selected.trailing_zeros() as usize];
             self.load_zone(zone, win, cx);
@@ -60,11 +82,7 @@ impl Center {
         let mut lights = self.state.lighting.clone().unwrap_or_default();
         let mut zone = self.lamp;
         zone.brightness = self.read(Field::ZonePower, cx)? as u8;
-        if matches!(
-            zone.effect,
-            Static | Tide | Reactive | Breathing | Starlight
-        ) && !zone.random
-        {
+        if matches!(zone.effect, Static | Tide | Reactive | Breathing | Starlight) && !zone.random {
             zone.color = color(&self.first_color, cx)?;
             if zone.second.is_some() || zone.effect == Tide {
                 zone.second = Some(color(&self.second_color, cx)?);
@@ -86,388 +104,358 @@ impl Center {
         Ok(lights)
     }
 
-    fn zones(&self, cx: &mut Context<Self>) -> Div {
-        let preview = self.draft(cx).ok().map(|l| l.frame(0.6, 0., 0.8));
-        let single = self.selected.count_ones() == 1;
-        let index = self.selected.trailing_zeros() as usize;
-        let mut area = div().relative().w(px(196.)).h(px(266.)).child(
-            img(self.mouse.clone())
-                .absolute()
-                .left(px(13.))
-                .top(px(14.))
-                .w(px(170.))
-                .h(px(238.)),
-        );
+    fn zone_map(&self, frame: Option<[[u8; 3]; 12]>, cx: &mut Context<Self>) -> Div {
+        let theme = ThemeManager::current(cx);
+        let c = theme.colors;
+        let m = &theme.metrics;
+        let ty = &theme.typography;
+        let mut area = div()
+            .relative()
+            .size(px(300.))
+            .flex_shrink_0()
+            .rounded(m.radius.md)
+            .bg(c.inverse_surface)
+            .overflow_hidden()
+            .child(img(self.mouse.clone()).size_full().object_fit(ObjectFit::Cover));
         let coords = [
-            (101, 58),
-            (39, 38),
-            (35, 87),
-            (15, 142),
-            (13, 190),
-            (45, 230),
-            (94, 251),
-            (144, 234),
-            (176, 197),
-            (180, 144),
-            (168, 89),
-            (161, 38),
+            (150, 94),
+            (104, 66),
+            (94, 109),
+            (78, 149),
+            (76, 190),
+            (107, 231),
+            (150, 253),
+            (189, 234),
+            (201, 194),
+            (198, 151),
+            (198, 109),
+            (191, 66),
         ];
         for (i, (x, y)) in coords.into_iter().enumerate() {
             let selected = self.selected & (1 << i) != 0;
-            let label = if i == 0 {
-                "滚轮".into()
+            let name = if i == 0 {
+                "滚轮".to_owned()
             } else {
                 format!("底灯 {i}")
             };
-            let button = Button::new(("zone", i))
-                .accessibility_label(label)
-                .small()
-                .compact()
-                .w(px(29.))
-                .h(px(29.))
-                .rounded_full()
-                .child(div().text_size(px(12.)).child(if i == 0 {
-                    "滚".into()
-                } else {
-                    i.to_string()
-                }));
-            let button = if selected { button.primary() } else { button };
-            let mut marker = div()
-                .absolute()
-                .left(px((x - 17) as f32))
-                .top(px((y - 17) as f32))
-                .rounded_full()
-                .size(px(35.))
-                .flex()
-                .items_center()
-                .justify_center();
-            if let Some(frame) = &preview {
-                let [r, g, b] = frame[i];
-                marker = marker.bg(rgb(u32::from_be_bytes([0, r, g, b])));
-            }
-            area = area.child(marker.child(
-                button.on_click(cx.listener(move |ui, _, win, cx| ui.select(1 << i, win, cx))),
-            ));
+            let [r, g, b] = frame.map_or([0; 3], |f| f[i]);
+            let bg = Hsla::from(rgb(u32::from_be_bytes([0, r, g, b])));
+            let light = u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114 > 145_000;
+            let radius = px(12.) + if selected { m.border * 3. } else { px(0.) };
+            area = area.child(
+                gpui::base::Button::new(("zone", i))
+                    .debug_selector(|| format!("zone-{i}"))
+                    .accessibility_label(name)
+                    .aria_toggled(selected.into())
+                    .absolute()
+                    .left(px(x as f32) - radius)
+                    .top(px(y as f32) - radius)
+                    .size(radius * 2.)
+                    .rounded_full()
+                    .bg(bg)
+                    .border(m.border * if selected { 5. } else { 2. })
+                    .border_color(c.accent.opacity(if selected { 1. } else { 0.86 }))
+                    .shadow(vec![gpui::base::box_shadow(0., 0., 24., 9., bg.opacity(0.60))])
+                    .font_family(ty.mono_family.clone())
+                    .font_weight(ty.bold)
+                    .text_size(ty.hint.size)
+                    .text_color(if light { c.on_accent } else { c.accent })
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(c.accent))
+                    .focus_visible(|s| s.shadow(m.focus_ring(c.focus)))
+                    .child(if i == 0 { "滚".to_owned() } else { i.to_string() })
+                    .on_click(cx.listener(move |ui, _, win, cx| ui.select(1 << i, win, cx))),
+            );
         }
-        column()
-            .gap_3()
-            .items_center()
-            .child(area)
+        area
+    }
+
+    fn zones(&self, draft: Result<Lighting, String>, mixed: bool, cx: &mut Context<Self>) -> Section {
+        let theme = ThemeManager::current(cx);
+        let m = &theme.metrics;
+        let frame = draft.as_ref().ok().map(|lights| lights.frame(0.6, 0., 0.8));
+        let count = self.selected.count_ones();
+        let index = self.selected.trailing_zeros() as usize;
+        let note = match &draft {
+            Err(message) => message.clone(),
+            Ok(lights) if !lights.native() => "由后台驱动，退出后恢复设备灯效".to_owned(),
+            Ok(_) => "由设备运行".to_owned(),
+        };
+        let settings = column()
+            .flex_1()
+            .min_w_0()
+            .gap(m.spacing.lg)
             .child(
                 row()
-                    .gap_2()
+                    .gap(m.spacing.md)
+                    .flex_wrap()
                     .child(
-                        option("all", "全选", self.selected == ALL)
-                            .small()
-                            .on_click(cx.listener(|ui, _, w, cx| ui.select(ALL, w, cx))),
+                        Button::new("all")
+                            .size(ButtonSize::Small)
+                            .label("全选")
+                            .toggled(count == 12)
+                            .on_click(cx.listener(|ui, _, win, cx| ui.select(ALL, win, cx))),
                     )
                     .child(
-                        option("multi", "多选", self.multiple)
-                            .small()
-                            .on_click(cx.listener(|ui, _, _, cx| {
-                                ui.multiple = !ui.multiple;
-                                cx.notify()
+                        Toggle::checkbox("multi", "多选")
+                            .inline_label(true)
+                            .checked(self.multiple)
+                            .on_change(cx.listener(|ui, &multiple, _, cx| {
+                                ui.multiple = multiple;
+                                cx.notify();
                             })),
                     ),
             )
-            .child(hint(format!("已选 {} / 12 区", self.selected.count_ones())))
-            .when(single, |panel| {
-                panel.child(
+            .child(self.number(Field::ZonePower, "分区亮度", "%"))
+            .when(mixed, |el| {
+                el.child(hint("选区设置不同，仅调整亮度会保留各区灯效。", cx))
+            })
+            .when(count == 1, |el| {
+                el.child(
                     Button::new("preview")
-                        .small()
-                        .label(if self.state.preview_zone == Some(index) {
-                            "预览中…"
-                        } else {
-                            "单区预览 3 秒"
-                        })
+                        .size(ButtonSize::Small)
+                        .label(
+                            if self.state.preview_zone == Some(index) {
+                                "预览中…"
+                            } else {
+                                "单区预览 3 秒"
+                            },
+                        )
                         .disabled(
                             self.pending
-                                || preview.is_none()
+                                || frame.is_none()
                                 || self.state.lights_hidden
                                 || !self.state.values.brightness.is_some_and(|v| v > 0),
                         )
                         .on_click(cx.listener(move |ui, _, _, cx| {
-                            if let Some(frame) = preview {
+                            if let Some(frame) = frame {
                                 ui.submit(
                                     Command::Preview {
                                         index,
                                         color: frame[index],
                                     },
                                     cx,
-                                )
+                                );
                             }
                         })),
                 )
             })
-            .when(!single, |panel| panel.child(hint("选择一个灯区可预览")))
+            .when(count != 1, |el| el.child(hint("选择一个灯区可预览", cx)))
+            .child(hint(note, cx).when(draft.is_err(), |el| el.text_color(theme.colors.danger)));
+        Section::new(format!("灯光分区 · 已选 {count} / 12 区"))
+            .action(
+                Button::new("apply-lights")
+                    .variant(ButtonVariant::Primary)
+                    .label("应用到选区")
+                    .disabled(
+                        self.pending
+                            || draft.is_err()
+                            || self.state.lights_hidden
+                            || self.state.values.brightness == Some(0),
+                    )
+                    .on_click(cx.listener(|ui, _, _, cx| match ui.draft(cx) {
+                        Ok(lights) => ui.submit(Command::Lights(Box::new(lights)), cx),
+                        Err(e) => {
+                            ui.message = Err(e);
+                            cx.notify();
+                        },
+                    })),
+            )
+            .child(row().gap(m.spacing.xl).child(self.zone_map(frame, cx)).child(settings))
     }
 
-    fn presets(&self, cx: &mut Context<Self>) -> Div {
-        let mut options = row().gap_2().flex_wrap();
-        for (i, (effect, name)) in EFFECTS.into_iter().enumerate() {
-            options = options.child(
-                option(("preset", i), name, self.lamp.effect == effect).on_click(cx.listener(
-                    move |ui, _, _, cx| {
+    fn palette(&self, cx: &mut Context<Self>) -> Div {
+        let theme = ThemeManager::current(cx);
+        let c = theme.colors;
+        let m = &theme.metrics;
+        let first = color(&self.first_color, cx);
+        let mut colors = row().gap(m.spacing.md).flex_wrap();
+        for (i, hex) in [
+            0xFF0000u32,
+            0xFF962E,
+            0xFFFF00,
+            0x35D6A0,
+            0x47CFFF,
+            0x0000FF,
+            0x994BEF,
+            0xFFFFFF,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let selected = first == Ok(hex);
+            colors = colors.child(
+                gpui::base::Button::new(("swatch", i))
+                    .debug_selector(|| format!("swatch-{i}"))
+                    .accessibility_label(format!("主色 {hex:06X}"))
+                    .aria_toggled(selected.into())
+                    .size(px(24.))
+                    .rounded_full()
+                    .bg(rgb(hex))
+                    .border(if selected { m.border * 2. } else { m.border })
+                    .border_color(if selected { c.accent } else { c.border })
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(c.accent))
+                    .focus_visible(|s| s.shadow(m.focus_ring(c.focus)))
+                    .on_click(cx.listener(move |ui, _, w, cx| {
                         ui.effect_edited = true;
-                        ui.lamp.effect = effect;
-                        ui.lamp.random = false;
-                        ui.lamp.second = (effect == Tide).then_some(0x3870eb);
-                        ui.lamp.speed = 3;
-                        ui.lamp.reverse = false;
-                        cx.notify()
-                    },
-                )),
+                        ui.first_color
+                            .update(cx, |v, cx| v.set_value(format!("{hex:06X}"), w, cx));
+                        cx.notify();
+                    })),
             );
         }
-        let mut editor = column().flex_1().min_w_0().gap_3().child(options);
+        for (i, input) in [&self.first_color, &self.second_color].into_iter().enumerate() {
+            if i == 1 && self.lamp.second.is_none() {
+                continue;
+            }
+            let value = color(input, cx);
+            colors = colors.child(
+                row()
+                    .gap(m.spacing.sm)
+                    .when(i == 1, |el| el.child(hint("副色", cx)))
+                    .child(
+                        div()
+                            .size(px(22.))
+                            .rounded(m.radius.sm)
+                            .border(m.border)
+                            .border_color(c.border)
+                            .bg(rgb(*value.as_ref().unwrap_or(&0))),
+                    )
+                    .child(hint("#", cx))
+                    .child(div().w(px(108.)).child(TextInput::new(input).invalid(value.is_err()))),
+            );
+        }
+        colors
+    }
+
+    fn light_settings(&self, cx: &mut Context<Self>) -> Section {
+        let theme = ThemeManager::current(cx);
+        let m = &theme.metrics;
         let effect = self.lamp.effect;
+        let mut settings = Section::new("亮度与色彩");
+        if self.state.values.brightness.is_some() {
+            settings = settings.child(self.number(Field::Brightness, "总亮度", "%"));
+        }
         if matches!(effect, Breathing | Starlight | Tide) {
             let selected = if self.lamp.random {
                 2
             } else {
                 usize::from(effect == Tide || self.lamp.second.is_some())
             };
-            editor = editor.child(
-                row().gap_2().children(
-                    ["单色", "双色", "随机"]
-                        .into_iter()
-                        .enumerate()
-                        .skip(usize::from(effect == Tide))
-                        .map(|(i, name)| {
-                            option(("mode", i), name, i == selected)
-                                .small()
-                                .on_click(cx.listener(move |ui, _, _, cx| {
-                                    ui.effect_edited = true;
-                                    ui.lamp.random = i == 2;
-                                    if effect != Tide {
-                                        ui.lamp.second = (i == 1).then_some(0x3870eb);
-                                    }
-                                    cx.notify()
-                                }))
-                        }),
-                ),
-            );
-        }
-        if matches!(effect, Static | Reactive | Tide | Breathing | Starlight) && !self.lamp.random {
-            let mut swatches = row().gap_2().flex_wrap();
-            for (i, hex) in [
-                0xff0000u32,
-                0xff962e,
-                0xffff00,
-                0x35d6a0,
-                0x47cfff,
-                0x0000ff,
-                0x994bef,
-                0xffffff,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                swatches = swatches.child(
-                    Button::new(("swatch", i))
-                        .ghost()
-                        .accessibility_label(format!("主色 {hex:06X}"))
-                        .small()
-                        .compact()
-                        .w(px(32.))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .rounded_full()
-                                .size(px(20.))
-                                .bg(rgb(hex))
-                                .border_1()
-                                .border_color(rgb(LINE)),
-                        )
-                        .on_click(cx.listener(move |ui, _, w, cx| {
-                            ui.effect_edited = true;
-                            ui.first_color
-                                .update(cx, |v, cx| v.set_value(format!("{hex:06X}"), w, cx));
-                            cx.notify()
-                        })),
-                );
-            }
-            let mut colors = row().gap_3().flex_wrap();
-            for (i, input) in [&self.first_color, &self.second_color]
+            let choices = ["单色", "双色", "随机"]
                 .into_iter()
                 .enumerate()
-            {
-                if i == 1 && self.lamp.second.is_none() {
-                    continue;
-                }
-                colors = colors.child(
-                    row()
-                        .gap_2()
-                        .child(
-                            div()
-                                .size(px(22.))
-                                .rounded(px(5.))
-                                .border_1()
-                                .border_color(rgb(LINE))
-                                .bg(rgb(color(input, cx).unwrap_or(0))),
-                        )
-                        .child(hint("#"))
-                        .child(div().w(px(108.)).child(Input::new(input))),
-                );
-            }
-            editor = editor.child(swatches).child(colors);
-        }
-        if matches!(effect, Wave | Tide) {
-            editor = editor.child(row().gap_2().children(
-                ["正向", "反向"].into_iter().enumerate().map(|(i, text)| {
-                    option(("direction", i), text, self.lamp.reverse == (i == 1))
-                        .small()
-                        .on_click(cx.listener(move |ui, _, _, cx| {
-                            ui.effect_edited = true;
-                            ui.lamp.reverse = i == 1;
-                            cx.notify()
-                        }))
-                }),
+                .skip(usize::from(effect == Tide))
+                .map(|(i, name)| (name, i));
+            settings = settings.child(SettingRow::new(
+                "色彩模式",
+                Segmented::new("color-mode", selected)
+                    .label("色彩模式")
+                    .options(choices)
+                    .on_change(cx.listener(move |ui, &mode, _, cx| {
+                        ui.effect_edited = true;
+                        ui.lamp.random = mode == 2;
+                        if effect != Tide {
+                            ui.lamp.second = (mode == 1).then_some(0x3870EB);
+                        }
+                        cx.notify();
+                    })),
             ));
+        }
+        if matches!(effect, Static | Reactive | Tide | Breathing | Starlight) && !self.lamp.random {
+            settings = settings.child(self.palette(cx));
         }
         if effect != Static {
             let caption = match effect {
-                Reactive => "持续时间",
+                Reactive | Starlight => "持续时间",
                 Audio => "强度",
-                Starlight => "持续时间",
                 _ => "速度",
             };
-            editor = editor.child(
+            settings = settings.child(
                 row()
-                    .gap_2()
-                    .child(hint(caption))
-                    .children((1usize..=5).map(|i| {
-                        option(("speed", i), i.to_string(), self.lamp.speed == i as u8)
-                            .small()
-                            .on_click(cx.listener(move |ui, _, _, cx| {
-                                ui.effect_edited = true;
-                                ui.lamp.speed = i as u8;
-                                cx.notify()
-                            }))
-                    })),
+                    .gap(m.spacing.xl)
+                    .child(
+                        column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(m.spacing.sm)
+                            .child(
+                                row().justify_between().child(caption).child(
+                                    hint(format!("档 {}", self.lamp.speed), cx)
+                                        .font_family(theme.typography.mono_family.clone()),
+                                ),
+                            )
+                            .child(Slider::new(&self.light_speed, caption)),
+                    )
+                    .when(matches!(effect, Wave | Tide), |el| {
+                        el.child(
+                            Toggle::switch("reverse", "反转方向")
+                                .checked(self.lamp.reverse)
+                                .inline_label(true)
+                                .on_change(cx.listener(|ui, &reverse, _, cx| {
+                                    ui.effect_edited = true;
+                                    ui.lamp.reverse = reverse;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
             );
         }
+        settings
+    }
+
+    pub(super) fn lights(&self, cx: &mut Context<Self>) -> Div {
         let draft = self.draft(cx);
-        let mixed = draft.as_ref().is_ok_and(|l| {
-            let first = l.zones[self.selected.trailing_zeros() as usize];
-            l.zones
+        let mixed = draft.as_ref().is_ok_and(|lights| {
+            let first = lights.zones[self.selected.trailing_zeros() as usize];
+            lights
+                .zones
                 .iter()
                 .enumerate()
                 .any(|(i, z)| self.selected & (1 << i) != 0 && *z != first)
         });
-        let background = draft.as_ref().is_ok_and(|l| !l.native());
-        let note = if let Err(e) = &draft {
-            e.as_str()
-        } else if background {
-            "由后台驱动，退出后恢复设备灯效"
-        } else {
-            "由设备运行"
-        };
-        editor
-            .child(self.number(Field::ZonePower, "分区亮度", "%"))
-            .when(mixed, |v| {
-                v.child(hint("选区设置不同，仅调整亮度会保留各区灯效。"))
+        let effect = (!mixed || self.effect_edited).then_some(self.lamp.effect);
+        let effects = Segmented::new("lamp-effect", effect)
+            .label("灯效")
+            .chips(true)
+            .wrap(true)
+            .options(EFFECTS.map(|(effect, name)| (name, Some(effect))))
+            .on_change(cx.listener(|ui, &effect, win, cx| {
+                if let Some(effect) = effect {
+                    ui.effect_edited = true;
+                    ui.lamp.effect = effect;
+                    ui.lamp.random = false;
+                    ui.lamp.second = (effect == Tide).then_some(0x3870EB);
+                    ui.lamp.speed = 3;
+                    ui.lamp.reverse = false;
+                    ui.light_speed.update(cx, |speed, cx| speed.set_value(3., win, cx));
+                    cx.notify();
+                }
+            }));
+        let mut body = column()
+            .gap(ThemeManager::current(cx).metrics.padding)
+            .when(self.state.lights_hidden, |el| {
+                el.child(InlineNotice::new("lights-hidden", "自动熄灯中，唤醒后恢复当前设置。"))
             })
-            .child(
-                row()
-                    .justify_between()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(hint(note.to_owned()))
-                    .child(
-                        Button::new("apply-lights")
-                            .primary()
-                            .label("应用到选区")
-                            .disabled(
-                                self.pending
-                                    || draft.is_err()
-                                    || self.state.lights_hidden
-                                    || self.state.values.brightness == Some(0),
-                            )
-                            .on_click(cx.listener(move |ui, _, _, cx| match ui.draft(cx) {
-                                Ok(l) => ui.submit(Command::Lights(Box::new(l)), cx),
-                                Err(e) => {
-                                    ui.message = Err(e);
-                                    cx.notify()
-                                }
-                            })),
-                    ),
-            )
-    }
-
-    pub(super) fn lights(&self, cx: &mut Context<Self>) -> Div {
-        let on = self.state.values.brightness.is_some_and(|b| b > 0);
-        let mut body = column().gap_4().when(self.state.lights_hidden, |v| {
-            v.child(hint("自动熄灯中，唤醒后恢复当前设置。"))
-        });
-        if self.state.values.brightness.is_some() {
-            let target = if on {
-                0
-            } else {
-                self.state.preferences.last_brightness
-            };
-            body = body.child(
-                group()
-                    .child(
-                        row()
-                            .justify_between()
-                            .child(title("鼠标灯光"))
-                            .child(self.toggle(
-                                "灯光开关",
-                                on,
-                                Command::Apply(Setting::Brightness(target)),
-                                cx,
-                            )),
-                    )
-                    .child(self.number(Field::Brightness, "总亮度", "%")),
-            );
-        }
-        body = body.child(
-            group().child(
-                row()
-                    .items_start()
-                    .gap_6()
-                    .child(self.zones(cx))
-                    .child(self.presets(cx)),
-            ),
-        );
-        let mut prefs = self.state.preferences.clone();
-        prefs.display_off = !prefs.display_off;
-        let mut rules = group()
-            .child(title("自动调节"))
-            .child(pair(
-                "熄屏时关闭灯光",
-                "显示器重新亮起后恢复",
-                self.toggle(
-                    "熄屏关灯",
-                    !prefs.display_off,
-                    Command::Preferences(prefs),
-                    cx,
-                ),
-            ))
-            .child(self.number(Field::Idle, "闲置后熄灯", "分钟"))
-            .child(hint("设为 0 可关闭闲置熄灯。"));
+            .child(Section::new("灯效").child(effects))
+            .child(self.light_settings(cx))
+            .child(self.zones(draft, mixed, cx));
         if let Some(dim) = &self.state.values.dimming {
-            rules = rules.child(rule()).child(
-                row().justify_between().child("无线智能调光").child(
-                    row().gap_2().children(
-                        [Dimming::Off, Dimming::Dark, Dimming::Quarter, Dimming::Half]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(i, value)| {
-                                option(("dim", i), ["关闭", "0%", "25%", "50%"][i], dim == &value)
-                                    .disabled(self.pending)
-                                    .on_click(cx.listener(move |ui, _, _, cx| {
-                                        ui.submit(
-                                            Command::Apply(Setting::Dimming(value.clone())),
-                                            cx,
-                                        )
-                                    }))
-                            }),
-                    ),
-                ),
-            );
+            let choices = Segmented::new("dim", dim.clone())
+                .label("无线智能调光")
+                .options([
+                    ("关闭", Dimming::Off),
+                    ("0%", Dimming::Dark),
+                    ("25%", Dimming::Quarter),
+                    ("50%", Dimming::Half),
+                ])
+                .disabled(self.pending)
+                .on_change(cx.listener(|ui, value: &Dimming, _, cx| {
+                    ui.submit(Command::Apply(Setting::Dimming(value.clone())), cx)
+                }));
+            body = body.child(Card::new().child(SettingRow::new("无线智能调光", choices)));
         }
-        body.child(rules)
+        body
     }
 }

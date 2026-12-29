@@ -1,15 +1,17 @@
 #![windows_subsystem = "windows"]
 mod desktop;
-use desktop::Center;
-use device_core::{Command, Snapshot, profiles::Edit};
-use gpui_kit::{
-    component::{Theme, ThemeMode},
-    *,
-};
-use peripheral_center::{ipc::Client, launch, platform::window as placement, single_instance};
 use std::time::Duration;
+
+use desktop::Center;
+use device_core::profiles::Edit;
+use device_core::{Command, Snapshot};
+use nyui::gpui::{self, *};
+use peripheral_center::ipc::Client;
+use peripheral_center::platform::window as placement;
+use peripheral_center::{launch, single_instance};
 use tokio::sync::mpsc;
-use windows_sys::{Win32::UI::WindowsAndMessaging::*, core::w};
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use windows_sys::core::w;
 
 enum Update {
     State(Snapshot),
@@ -18,10 +20,7 @@ enum Update {
     Quit,
 }
 
-fn background() -> (
-    mpsc::Sender<(u64, Command)>,
-    async_channel::Receiver<Update>,
-) {
+fn background() -> (mpsc::Sender<(u64, Command)>, async_channel::Receiver<Update>) {
     let (tx, requests) = mpsc::channel::<(u64, Command)>(8);
     let (out, rx) = async_channel::unbounded();
     std::thread::spawn(move || {
@@ -41,7 +40,9 @@ async fn sync_agent(mut requests: mpsc::Receiver<(u64, Command)>, out: async_cha
             Ok(c) => c,
             Err(e) => {
                 attempts += 1;
-                if attempts == 1 && let Err(error) = launch::agent() {
+                if attempts == 1
+                    && let Err(error) = launch::agent()
+                {
                     attempts = 12;
                     let reason = format!("{error:#}，请点击刷新重试");
                     let _ = out.send(Update::Disconnected(reason)).await;
@@ -59,7 +60,7 @@ async fn sync_agent(mut requests: mpsc::Receiver<(u64, Command)>, out: async_cha
                     _ = tokio::time::sleep(delay) => {}
                 }
                 continue;
-            }
+            },
         };
         if client.state.stopping {
             let _ = out.send(Update::Quit).await;
@@ -118,11 +119,7 @@ async fn sync_agent(mut requests: mpsc::Receiver<(u64, Command)>, out: async_cha
                 return;
             }
         }
-        if out
-            .send(Update::Disconnected("后台连接已断开".into()))
-            .await
-            .is_err()
-        {
+        if out.send(Update::Disconnected("后台连接已断开".into())).await.is_err() {
             return;
         }
         tokio::time::sleep(Duration::from_millis(400)).await;
@@ -143,23 +140,10 @@ fn main() {
         }
         return;
     };
-    gpui_kit::application()
-        .with_assets(assets::Assets)
+    gpui::application()
+        .with_assets(nyui::CompositeAssets::builtin())
         .run(|cx| {
-            gpui_kit::init(cx);
-            Theme::change(ThemeMode::Light, None, cx);
-            Theme::update(cx, |theme| {
-                theme.font_family = "Microsoft YaHei UI".into();
-                theme.radius = px(7.);
-                theme.colors.primary = rgb(desktop::ACCENT).into();
-                theme.colors.primary_hover = rgb(0x087462).into();
-                theme.colors.primary_active = rgb(0x095949).into();
-                theme.colors.ring = rgb(0x4ca793).into();
-                theme.colors.button_primary = theme.colors.primary;
-                theme.colors.button_primary_hover = theme.colors.primary_hover;
-                theme.colors.button_primary_active = theme.colors.primary_active;
-                theme.colors.slider_bar = theme.colors.primary;
-            });
+            nyui::init(desktop::config(), cx).expect("外设中心主题初始化失败");
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit()
@@ -180,7 +164,7 @@ fn main() {
                 window_min_size: Some(placement::MIN_SIZE),
                 ..Default::default()
             };
-            gpui_kit::open_window(options, cx, move |window, cx| {
+            nyui::open_window(options, cx, move |window, cx| {
                 if let Some(state) = saved {
                     state.restore(window, cx);
                 }
@@ -188,7 +172,8 @@ fn main() {
                     placement::save(window, cx);
                     true
                 });
-                cx.new(|cx| Center::new(window, cx))
+                let (send, updates) = background();
+                cx.new(|cx| Center::new(send, updates, window, cx))
             })
             .detach_and_log_err(cx);
             cx.activate(true);

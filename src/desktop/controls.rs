@@ -1,10 +1,14 @@
-use super::*;
+use Field::*;
 use device_core::{Dpi, StageEdit};
+
+use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Field {
     X,
     Y,
+    TempX,
+    TempY,
     Brightness,
     Sleep,
     Low,
@@ -12,211 +16,154 @@ pub(super) enum Field {
     Idle,
     ZonePower,
 }
-use Field::*;
 
 impl Field {
-    pub const ALL: [Self; 8] = [X, Y, Brightness, Sleep, Low, Alert, Idle, ZonePower];
-    pub fn get(self, s: &Snapshot) -> Option<u16> {
+    pub const ALL: [Self; 10] = [X, Y, TempX, TempY, Brightness, Sleep, Low, Alert, Idle, ZonePower];
+
+    pub fn get(self, state: &Snapshot) -> Option<u16> {
         match self {
-            X | Y | ZonePower => None,
-            Brightness => s.values.brightness.map(u16::from),
-            Sleep => s.values.sleep_minutes,
-            Low => s.values.low_power.map(u16::from),
-            Alert => Some(s.preferences.low_alert as u16),
-            Idle => Some(s.preferences.lights_idle as u16),
+            X | Y | TempX | TempY | ZonePower => None,
+            Brightness => state.values.brightness.map(u16::from),
+            Sleep => state.values.sleep_minutes,
+            Low => state.values.low_power.map(u16::from),
+            Alert => Some(state.preferences.low_alert as u16),
+            Idle => Some(state.preferences.lights_idle as u16),
         }
     }
+
     fn limits(self) -> (u16, u16, u16) {
         match self {
-            X | Y => (100, 35000, 1),
+            X | Y | TempX | TempY => (100, 35000, 1),
             Sleep => (1, 15, 1),
             Low => (5, 100, 5),
             Idle => (0, 15, 1),
             _ => (0, 100, 1),
         }
     }
-}
 
-pub(super) struct Number {
-    input: Entity<InputState>,
-    slider: Entity<SliderState>,
-}
-
-impl Number {
-    pub fn new(field: Field, window: &mut Window, cx: &mut Context<Center>) -> Self {
-        let (min, max, step) = field.limits();
-        let initial = if field == ZonePower { 100 } else { min };
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(initial.to_string()));
-        let slider = cx.new(|_| {
-            SliderState::new()
-                .min(min as f32)
-                .max(max as f32)
-                .step(step as f32)
-                .mapping(if matches!(field, X | Y) {
+    pub fn create(self, window: &mut Window, cx: &mut Context<Center>) -> Entity<NumberSliderState> {
+        let (min, max, step) = self.limits();
+        let dpi = matches!(self, X | Y | TempX | TempY);
+        let slider = SliderState::new()
+            .min(min as f32)
+            .max(max as f32)
+            .step(step as f32)
+            .mapping(
+                if dpi {
                     ValueMapping::Logarithmic
                 } else {
                     ValueMapping::Linear
-                })
-                .default_value(initial as f32)
-        });
-        cx.subscribe_in(
-            &slider,
-            window,
-            move |ui, _, event: &SliderEvent, window, cx| {
-                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
-                let value = value.start().round() as u16;
-                if field == ZonePower {
+                },
+            )
+            .default_value(if self == ZonePower { 100. } else { min as f32 });
+        let field = cx.new(|cx| NumberSliderState::new(slider, window, cx));
+        cx.subscribe(&field, move |ui, _, event: &NumberSliderEvent, cx| {
+            if ui.pending {
+                return;
+            }
+            match event {
+                NumberSliderEvent::Change(_) if self == ZonePower => {
                     ui.level_edited = true;
-                }
-                ui.fields[field as usize]
-                    .input
-                    .update(cx, |s, cx| s.set_value(value.to_string(), window, cx));
-                if matches!(event, SliderEvent::Release(_)) && !matches!(field, X | Y | ZonePower) {
-                    ui.commit_number(field, cx)
-                }
-                cx.notify();
-            },
-        )
+                    cx.notify();
+                },
+                NumberSliderEvent::Release(_) if !dpi && self != ZonePower => ui.commit_number(self, cx),
+                NumberSliderEvent::PressEnter(_) if self != ZonePower => ui.commit_number(self, cx),
+                NumberSliderEvent::Invalid => {
+                    ui.message = Err(format!("请输入 {min}～{max} 的整数，步长 {step}"));
+                    cx.notify();
+                },
+                _ => {},
+            }
+        })
         .detach();
-        cx.subscribe_in(
-            &input,
-            window,
-            move |ui, input, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => {
-                    if field == ZonePower {
-                        ui.level_edited = true;
-                        cx.notify()
-                    }
-                    if let Ok(v) = input.read(cx).value().parse::<u16>()
-                        && (min..=max).contains(&v)
-                    {
-                        ui.fields[field as usize]
-                            .slider
-                            .update(cx, |s, cx| s.set_value(v as f32, window, cx));
-                    }
-                }
-                InputEvent::PressEnter { .. } => ui.commit_number(field, cx),
-                InputEvent::Blur if !matches!(field, X | Y | ZonePower) => {
-                    ui.commit_number(field, cx);
-                    if ui.read(field, cx).is_err()
-                        && let Some(value) = field.get(&ui.state)
-                    {
-                        ui.fields[field as usize].set(value, window, cx);
-                    }
-                }
-                _ => {}
-            },
-        )
-        .detach();
-        Self { input, slider }
-    }
-
-    pub fn set(&self, value: u16, window: &mut Window, cx: &mut App) {
-        self.input
-            .update(cx, |i, cx| i.set_value(value.to_string(), window, cx));
-        self.slider
-            .update(cx, |s, cx| s.set_value(value as f32, window, cx));
+        field
     }
 }
 
 impl Center {
     pub(super) fn number(&self, field: Field, name: &'static str, suffix: &'static str) -> Div {
-        let f = &self.fields[field as usize];
-        row()
-            .gap_3()
-            .child(div().w(px(114.)).child(name))
-            .child(
-                div().flex_1().child(
-                    Slider::new(&f.slider)
-                        .accessibility_label(name)
-                        .disabled(self.pending),
-                ),
-            )
-            .child(
-                div()
-                    .w(px(94.))
-                    .child(Input::new(&f.input).disabled(self.pending)),
-            )
-            .child(hint(suffix).w(px(40.)))
+        column().w_full().min_w_0().gap(px(5.)).child(name).child(
+            NumberSlider::new(&self.fields[field as usize], name)
+                .suffix(suffix)
+                .disabled(self.pending || (matches!(field, TempX | TempY) && !self.temporary_dpi)),
+        )
     }
 
     pub(super) fn read(&self, field: Field, cx: &App) -> Result<u16, String> {
-        let (min, max, step) = field.limits();
         self.fields[field as usize]
-            .input
             .read(cx)
-            .value()
-            .trim()
-            .parse::<u16>()
-            .ok()
-            .filter(|v| (min..=max).contains(v) && v % step == 0)
-            .ok_or_else(|| format!("请输入 {min}～{max} 的整数，步长 {step}"))
+            .value(cx)
+            .map(|value| value as u16)
+            .ok_or_else(|| {
+                let (min, max, step) = field.limits();
+                format!("请输入 {min}～{max} 的整数，步长 {step}")
+            })
+    }
+
+    pub(super) fn set_number(&self, field: Field, value: u16, window: &mut Window, cx: &mut App) {
+        self.fields[field as usize].update(cx, |state, cx| state.set_value(value as f32, window, cx));
     }
 
     fn commit_number(&mut self, field: Field, cx: &mut Context<Self>) {
-        if field == X || field == Y {
-            self.apply_dpi(cx);
-            return;
-        }
-        let v = match self.read(field, cx) {
+        let value = match self.read(field, cx) {
             Ok(value) => value,
-            Err(e) => {
-                self.message = Err(e);
+            Err(error) => {
+                self.message = Err(error);
                 cx.notify();
                 return;
-            }
+            },
         };
-        if field.get(&self.state) == Some(v) {
+        if field.get(&self.state) == Some(value) {
             return;
         }
-        let mut p = self.state.preferences.clone();
         let command = match field {
-            Brightness => Command::Apply(Setting::Brightness(v as u8)),
-            Low => Command::Apply(Setting::LowPower(v as u8)),
-            Sleep => Command::Apply(Setting::Sleep(v)),
-            Alert => {
-                p.low_alert = v as u8;
-                Command::Preferences(p)
-            }
-            Idle => {
-                p.lights_idle = v as u8;
-                Command::Preferences(p)
-            }
-            _ => return,
+            X | Y | TempX | TempY => {
+                let temporary = matches!(field, TempX | TempY);
+                let (x_field, y_field) = if temporary { (TempX, TempY) } else { (X, Y) };
+                let x = self.read(x_field, cx);
+                let y = if self.linked { x.clone() } else { self.read(y_field, cx) };
+                let (Ok(x), Ok(y)) = (x, y) else {
+                    self.message = Err("DPI 必须是 100～35000 的整数".into());
+                    cx.notify();
+                    return;
+                };
+                let dpi = Dpi { x, y };
+                if temporary && self.temporary_dpi {
+                    self.submit(Command::Apply(Setting::Dpi(dpi)), cx);
+                } else if !temporary && let Some(stages) = &self.state.values.stages {
+                    self.edit_stages(StageEdit::Update(stages.active, dpi), cx);
+                }
+                return;
+            },
+            ZonePower => return,
+            Brightness => Command::Apply(Setting::Brightness(value as u8)),
+            Low => Command::Apply(Setting::LowPower(value as u8)),
+            Sleep => Command::Apply(Setting::Sleep(value)),
+            Alert | Idle => {
+                let mut prefs = self.state.preferences.clone();
+                if field == Alert {
+                    prefs.low_alert = value as u8;
+                } else {
+                    prefs.lights_idle = value as u8;
+                }
+                Command::Preferences(prefs)
+            },
         };
-        self.submit(command, cx)
+        self.submit(command, cx);
     }
 
     pub(super) fn load_dpi(&mut self, window: &mut Window, cx: &mut App) {
-        let v = &self.state.values;
-        let dpi = self
-            .edit_stage
-            .and_then(|i| v.stages.as_ref()?.values.get(i).copied())
-            .or(v.dpi);
-        if let Some(dpi) = dpi {
-            self.linked = dpi.x == dpi.y;
-            self.fields[X as usize].set(dpi.x, window, cx);
-            self.fields[Y as usize].set(dpi.y, window, cx);
+        let values = &self.state.values;
+        let stage = values.stages.as_ref().and_then(|s| s.values.get(s.active)).copied();
+        self.temporary_dpi = values.dpi.is_some() && values.dpi != stage;
+        self.linked = stage.into_iter().chain(values.dpi).all(|dpi| dpi.x == dpi.y);
+        if let Some(dpi) = stage {
+            self.set_number(X, dpi.x, window, cx);
+            self.set_number(Y, dpi.y, window, cx);
         }
-    }
-
-    fn apply_dpi(&mut self, cx: &mut Context<Self>) {
-        let x = self.read(X, cx);
-        let y = if self.linked {
-            x.clone()
-        } else {
-            self.read(Y, cx)
-        };
-        let (Ok(x), Ok(y)) = (x, y) else {
-            self.message = Err("DPI 必须是 100～35000 的整数".into());
-            cx.notify();
-            return;
-        };
-        let dpi = Dpi { x, y };
-        if let Some(i) = self.edit_stage {
-            self.edit_stages(StageEdit::Update(i, dpi), cx)
-        } else {
-            self.submit(Command::Apply(Setting::Dpi(dpi)), cx)
+        if let Some(dpi) = values.dpi {
+            self.set_number(TempX, dpi.x, window, cx);
+            self.set_number(TempY, dpi.y, window, cx);
         }
     }
 
@@ -226,298 +173,302 @@ impl Center {
         }
     }
 
-    pub(super) fn toggle(
-        &self,
-        name: &'static str,
-        on: bool,
-        command: Command,
-        cx: &mut Context<Self>,
-    ) -> Switch {
-        Switch::new(name)
-            .accessibility_label(name)
+    pub(super) fn toggle(&self, name: &'static str, on: bool, command: Command, cx: &Context<Self>) -> Toggle {
+        Toggle::switch(name, name)
             .checked(on)
             .disabled(self.pending)
-            .on_click(cx.listener(move |ui, _, _, cx| ui.submit(command.clone(), cx)))
+            .on_change(cx.listener(move |ui, _, _, cx| ui.submit(command.clone(), cx)))
     }
 
-    pub(super) fn performance(&self, cx: &mut Context<Self>) -> Div {
-        let values = &self.state.values;
-        let mut result = column().gap_4();
-        if let Some(stages) = &values.stages {
-            let mut bar = row().gap_2();
-            for (i, dpi) in stages.values.iter().enumerate() {
-                bar = bar.child(
-                    option(("stage", i), format!("{}", dpi), i == stages.active)
-                        .disabled(self.pending)
-                        .on_click(cx.listener(move |ui, _, _, cx| {
-                            ui.edit_stages(StageEdit::Select(i), cx)
-                        })),
-                );
-            }
-            let more = values.dpi.unwrap_or(stages.values[stages.active]);
-            let paused = &self.state.preferences.disabled_stages;
-            let mut resume = row().gap_2().flex_wrap().child(hint("已停用，点击恢复"));
-            for (index, slot) in paused.iter().enumerate() {
-                resume = resume.child(
-                    Button::new(("resume", index))
-                        .small()
-                        .label(slot.dpi.to_string())
-                        .disabled(self.pending || stages.values.len() == 5)
-                        .on_click(cx.listener(move |ui, _, _, cx| {
-                            ui.edit_stages(StageEdit::Enable(index), cx)
-                        })),
-                );
-            }
-            result = result.child(
-                group()
-                    .child(
-                        row().justify_between().child(title("DPI 档位")).child(
-                            row()
-                                .gap_2()
-                                .child(
-                                    Button::new("less")
-                                        .small()
-                                        .icon(IconName::Minus)
-                                        .label("停用当前档")
-                                        .disabled(self.pending || stages.values.len() == 1)
-                                        .on_click(cx.listener(move |ui, _, _, cx| {
-                                            ui.edit_stage = None;
-                                            ui.edit_stages(StageEdit::Disable, cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new("more")
-                                        .small()
-                                        .icon(IconName::Plus)
-                                        .label("添加档位")
-                                        .disabled(
-                                            self.pending || stages.values.len() + paused.len() >= 5,
-                                        )
-                                        .on_click(cx.listener(move |ui, _, _, cx| {
-                                            ui.edit_stages(StageEdit::Add(more), cx)
-                                        })),
-                                ),
-                        ),
-                    )
-                    .child(bar.flex_wrap())
-                    .when(!paused.is_empty(), |v| v.child(resume))
-                    .child(hint(format!(
-                        "当前为第 {} 档，点击数值切换。新增档位沿用当前 DPI。",
-                        stages.active + 1
-                    ))),
-            );
+    pub(super) fn stage_choices(&self, compact: bool, cx: &Context<Self>) -> Div {
+        let theme = ThemeManager::current(cx);
+        let m = &theme.metrics;
+        let c = theme.colors;
+        let ty = &theme.typography;
+        let Some(stages) = &self.state.values.stages else {
+            return row();
+        };
+        let mut slots: Vec<_> = stages
+            .values
+            .iter()
+            .enumerate()
+            .map(|(i, dpi)| (*dpi, StageEdit::Select(i)))
+            .collect();
+        for (i, paused) in self.state.preferences.disabled_stages.iter().enumerate() {
+            slots.insert(paused.slot.min(slots.len()), (paused.dpi, StageEdit::Enable(i)));
         }
-        if values.dpi.is_some() {
-            let active = values.stages.as_ref().map(|s| s.active);
-            let mut edit = row().gap_2().child(
-                option("temp", "临时调整", self.edit_stage.is_none()).on_click(cx.listener(
-                    |ui, _, win, cx| {
-                        ui.edit_stage = None;
-                        ui.load_dpi(win, cx);
-                        cx.notify()
-                    },
-                )),
-            );
-            if let Some(i) = active {
-                edit = edit.child(
-                    option(
-                        "edit",
-                        format!("编辑第 {} 档", i + 1),
-                        self.edit_stage.is_some(),
-                    )
-                    .on_click(cx.listener(move |ui, _, win, cx| {
-                        ui.edit_stage = Some(i);
-                        ui.load_dpi(win, cx);
-                        cx.notify()
-                    })),
-                );
-            }
-            result = result.child(
-                group()
-                    .child(row().justify_between().child(title("灵敏度")).child(edit))
-                    .child(self.number(X, if self.linked { "X / Y 轴" } else { "X 轴" }, "DPI"))
-                    .when(!self.linked, |v| v.child(self.number(Y, "Y 轴", "DPI")))
+        let mut bar = row()
+            .min_w_0()
+            .max_w_full()
+            .when(!compact, |el| el.w_full())
+            .gap(if compact { m.spacing.sm } else { px(10.) })
+            .when(compact, |el| el.flex_wrap());
+        for (slot, (dpi, edit)) in slots.into_iter().enumerate() {
+            let active = matches!(edit, StageEdit::Select(i) if i == stages.active);
+            let paused = matches!(edit, StageEdit::Enable(_));
+            let disabled = self.pending || (paused && stages.values.len() >= 5);
+            let name = if paused {
+                format!("恢复档 {}", slot + 1)
+            } else {
+                format!("档 {}", slot + 1)
+            };
+            let button = gpui::base::Button::new(("stage", slot))
+                .debug_selector(|| format!("stage-{slot}"))
+                .accessibility_label(format!("{name}，{dpi} DPI"))
+                .aria_toggled(active.into())
+                .disabled(disabled)
+                .font_family(ty.mono_family.clone())
+                .text_color(if active { c.on_accent } else { c.text })
+                .bg(if active { c.accent } else { c.surface_muted })
+                .border(m.border)
+                .border_color(if active { c.accent } else { c.rule })
+                .when(paused || disabled, |el| el.opacity(theme.elevation.disabled_opacity))
+                .when(!disabled, |el| {
+                    el.cursor_pointer()
+                        .focus_visible(|s| s.shadow(m.focus_ring(c.focus)))
+                        .hover(|s| s.bg(if active { c.accent_hover } else { c.surface_hover }).opacity(1.))
+                })
+                .when(compact, |el| {
+                    el.rounded_full()
+                        .px(m.spacing.md)
+                        .h(m.control_height_sm)
+                        .text_size(ty.caption.size)
+                        .child(dpi.to_string())
+                })
+                .when(!compact, |el| {
+                    el.flex_1()
+                        .min_w_0()
+                        .flex_col()
+                        .items_start()
+                        .gap(m.spacing.sm)
+                        .rounded(m.radius.md)
+                        .py(px(14.))
+                        .px(m.spacing.lg)
+                        .child(div().opacity(0.65).text_size(ty.hint.size).child(name))
+                        .child(
+                            div()
+                                .max_w_full()
+                                .truncate()
+                                .font_weight(ty.bold)
+                                .text_size(if dpi.x == dpi.y { px(20.) } else { ty.caption.size })
+                                .line_height(px(23.))
+                                .child(dpi.to_string()),
+                        )
+                })
+                .on_click(cx.listener(move |ui, _, _, cx| {
+                    cx.stop_propagation();
+                    ui.edit_stages(edit, cx)
+                }));
+            bar = bar.child(button);
+        }
+        bar
+    }
+
+    pub(super) fn polling_choices(&self, hz: u16, cx: &Context<Self>) -> Segmented<u16> {
+        Segmented::new("polling", hz)
+            .label("轮询率")
+            .options([125, 500, 1000].map(|rate| (format!("{rate} Hz"), rate)))
+            .disabled(self.pending)
+            .on_change(cx.listener(|ui, &rate, _, cx| {
+                cx.stop_propagation();
+                ui.submit(Command::Apply(Setting::Polling(rate)), cx)
+            }))
+    }
+
+    pub(super) fn performance(&self, cx: &Context<Self>) -> Div {
+        let theme = ThemeManager::current(cx);
+        let m = &theme.metrics;
+        let values = &self.state.values;
+        let mut page = column().gap(px(14.));
+        let split = SettingRow::new(
+            "独立 X / Y 轴",
+            Toggle::switch("split-dpi", "独立 X / Y 轴")
+                .checked(!self.linked)
+                .disabled(self.pending)
+                .on_change(cx.listener(|ui, &split, window, cx| {
+                    if split {
+                        for (x, y) in [(X, Y), (TempX, TempY)] {
+                            if let Ok(value) = ui.read(x, cx) {
+                                ui.set_number(y, value, window, cx);
+                            }
+                        }
+                    }
+                    ui.linked = !split;
+                    cx.notify();
+                })),
+        );
+        let mut split = Some(split);
+        if let Some(stages) = &values.stages
+            && let Some(&current) = stages.values.get(stages.active)
+        {
+            let total = stages.values.len() + self.state.preferences.disabled_stages.len();
+            let more = values.dpi.unwrap_or(current);
+            page = page.child(
+                Section::new("DPI 档位表")
+                    .action(hint("100 ～ 35000 DPI", cx).font_family(theme.typography.mono_family.clone()))
+                    .child(self.stage_choices(false, cx))
+                    .children(split.take())
+                    .child(self.number(X, if self.linked { "当前档 DPI" } else { "X 轴 DPI" }, "DPI"))
+                    .when(!self.linked, |el| el.child(self.number(Y, "Y 轴 DPI", "DPI")))
                     .child(
                         row()
-                            .justify_between()
+                            .gap(m.spacing.md)
+                            .flex_wrap()
                             .child(
-                                Switch::new("link")
-                                    .checked(self.linked)
-                                    .label("X / Y 轴联动")
-                                    .on_click(cx.listener(|ui, v: &bool, win, cx| {
-                                        if !*v && let Ok(x) = ui.read(X, cx) {
-                                            ui.fields[Y as usize].set(x, win, cx)
-                                        }
-                                        ui.linked = *v;
-                                        cx.notify()
-                                    })),
+                                Button::new("less")
+                                    .label("停用当前档")
+                                    .size(ButtonSize::Small)
+                                    .disabled(self.pending || stages.values.len() == 1)
+                                    .on_click(cx.listener(|ui, _, _, cx| ui.edit_stages(StageEdit::Disable, cx))),
                             )
                             .child(
+                                Button::new("more")
+                                    .label("添加档位")
+                                    .size(ButtonSize::Small)
+                                    .disabled(self.pending || total >= 5)
+                                    .on_click(
+                                        cx.listener(move |ui, _, _, cx| ui.edit_stages(StageEdit::Add(more), cx)),
+                                    ),
+                            )
+                            .child(div().flex_1())
+                            .child(
                                 Button::new("apply-dpi")
-                                    .primary()
+                                    .label("保存当前档")
+                                    .size(ButtonSize::Small)
+                                    .variant(ButtonVariant::Primary)
                                     .disabled(self.pending)
-                                    .label(match self.edit_stage {
-                                        Some(i) => format!("保存第 {} 档", i + 1),
-                                        None => "应用临时 DPI".into(),
-                                    })
-                                    .on_click(cx.listener(|ui, _, _, cx| ui.apply_dpi(cx))),
+                                    .on_click(cx.listener(|ui, _, _, cx| ui.commit_number(X, cx))),
                             ),
                     ),
             );
         }
-        if let Some(hz) = values.polling {
-            let mut options = row().gap_2();
-            for value in [125, 500, 1000] {
-                options = options.child(
-                    option(("hz", value as usize), format!("{value} Hz"), hz == value)
-                        .disabled(self.pending)
-                        .on_click(cx.listener(move |ui, _, _, cx| {
-                            ui.submit(Command::Apply(Setting::Polling(value)), cx)
-                        })),
+        let mut lower = row().items_start().gap(px(14.));
+        if values.dpi.is_some() {
+            let temp = Section::new("临时 DPI")
+                .flex_1()
+                .when(values.stages.is_some(), |el| {
+                    el.action(
+                        Toggle::switch("temporary-dpi", "临时 DPI")
+                            .checked(self.temporary_dpi)
+                            .disabled(self.pending)
+                            .on_change(cx.listener(|ui, &on, window, cx| {
+                                if on {
+                                    ui.temporary_dpi = true;
+                                } else if let Some(stages) = &ui.state.values.stages {
+                                    if stages.values.get(stages.active) != ui.state.values.dpi.as_ref() {
+                                        ui.edit_stages(StageEdit::Select(stages.active), cx);
+                                    } else {
+                                        ui.load_dpi(window, cx);
+                                    }
+                                }
+                                cx.notify();
+                            })),
+                    )
+                })
+                .children(split)
+                .child(self.number(TempX, if self.linked { "临时灵敏度" } else { "临时 X 轴" }, "DPI"))
+                .when(!self.linked, |el| el.child(self.number(TempY, "临时 Y 轴", "DPI")))
+                .child(
+                    row().justify_end().child(
+                        Button::new("apply-temporary")
+                            .label("应用临时 DPI")
+                            .size(ButtonSize::Small)
+                            .disabled(self.pending || !self.temporary_dpi)
+                            .on_click(cx.listener(|ui, _, _, cx| ui.commit_number(TempX, cx))),
+                    ),
                 );
-            }
-            result =
-                result.child(group().child(pair("轮询率", "鼠标向电脑报告位置的频率", options)));
+            lower = lower.child(temp);
         }
-        result
+        if let Some(hz) = values.polling {
+            lower = lower.child(
+                Section::new("无线轮询率")
+                    .flex_1()
+                    .child(self.polling_choices(hz, cx).full_width(true)),
+            );
+        }
+        page.when(values.dpi.is_some() || values.polling.is_some(), |el| el.child(lower))
     }
 
-    pub(super) fn scroll(&self, cx: &mut Context<Self>) -> Div {
-        let v = &self.state.values;
-        let mut body = column().gap_4();
-        if let Some(free) = v.free_spin {
-            body = body.child(group().child(pair(
-                "滚动模式",
-                "可使用鼠标顶部的模式键切换",
-                row().gap_2().children([false, true].map(|on| {
-                    option(
-                        ("free", on as usize),
-                        if on { "自由滚动" } else { "触觉滚动" },
-                        free == on,
-                    )
-                    .disabled(self.pending)
-                    .on_click(cx.listener(move |ui, _, _, cx| {
-                        ui.submit(Command::Apply(Setting::FreeSpin(on)), cx)
-                    }))
-                })),
-            )));
+    pub(super) fn scroll(&self, cx: &Context<Self>) -> Div {
+        let values = &self.state.values;
+        let mut page = column().gap(px(14.));
+        if let Some(free) = values.free_spin {
+            let modes = Segmented::new("scroll-mode", free)
+                .label("滚轮模式")
+                .option("触觉滚动", false)
+                .option("自由滚动", true)
+                .full_width(true)
+                .disabled(self.pending)
+                .on_change(cx.listener(|ui, &on, _, cx| ui.submit(Command::Apply(Setting::FreeSpin(on)), cx)));
+            page = page.child(Section::new("滚轮模式").child(modes));
         }
-        for (id, name, desc, enabled, level) in [
-            (
-                0,
-                "智能滚动",
-                "快速拨动滚轮时自动切换至自由滚动",
-                v.smart,
-                v.smart_level,
-            ),
-            (
-                1,
-                "滚动加速",
-                "滚动越快，一次滚过的内容越多",
-                v.acceleration,
-                v.acceleration_level,
-            ),
+        let mut levels = row().items_start().gap(px(14.));
+        for (smart, name, enabled, level) in [
+            (true, "智能滚动", values.smart, values.smart_level),
+            (false, "滚动加速", values.acceleration, values.acceleration_level),
         ] {
             let Some(on) = enabled else { continue };
-            let toggle = if id == 0 {
+            let setting = if smart {
                 Setting::Smart(!on)
             } else {
                 Setting::Acceleration(!on)
             };
-            let mut panel = group().child(pair(
-                name,
-                desc,
-                self.toggle(name, on, Command::Apply(toggle), cx),
-            ));
+            let mut card = Section::new(name)
+                .flex_1()
+                .action(self.toggle(name, on, Command::Apply(setting), cx));
             if let Some(current) = level {
-                let mut levels = row().gap_2();
-                for i in 1..=5 {
-                    let action = if id == 0 {
-                        Setting::SmartLevel(i)
-                    } else {
-                        Setting::AccelerationLevel(i)
-                    };
-                    levels = levels.child(
-                        option((name, i as usize), i.to_string(), current == i)
-                            .w(px(44.))
-                            .disabled(!on || self.pending)
-                            .on_click(cx.listener(move |ui, _, _, cx| {
-                                ui.submit(Command::Apply(action.clone()), cx)
-                            })),
-                    );
-                }
-                panel = panel.child(rule()).child(
-                    row()
-                        .justify_between()
-                        .child(if id == 0 {
-                            "切换灵敏度"
-                        } else {
-                            "加速倍率"
-                        })
-                        .child(
-                            row()
-                                .gap_3()
-                                .child(hint("低"))
-                                .child(levels)
-                                .child(hint("高")),
-                        ),
+                card = card.child(
+                    Segmented::new(("scroll-level", smart as usize), if on { current } else { 0 })
+                        .label(if smart { "切换灵敏度" } else { "加速倍率" })
+                        .options((1..=5).map(|i| (format!("档 {i}"), i)))
+                        .chips(true)
+                        .full_width(true)
+                        .disabled(!on || self.pending)
+                        .on_change(cx.listener(move |ui, &level, _, cx| {
+                            let action = if smart {
+                                Setting::SmartLevel(level)
+                            } else {
+                                Setting::AccelerationLevel(level)
+                            };
+                            ui.submit(Command::Apply(action), cx)
+                        })),
                 );
             }
-            body = body.child(panel);
+            levels = levels.child(card);
         }
-        body
+        page.when(values.smart.is_some() || values.acceleration.is_some(), |el| {
+            el.child(levels)
+        })
     }
 
-    pub(super) fn power(&self, cx: &mut Context<Self>) -> Div {
-        let v = &self.state.values;
-        let mut prefs = self.state.preferences.clone();
-        prefs.full_alert = !prefs.full_alert;
-        let mut panel = group().child(title("无线节能"));
-        if v.sleep_minutes.is_some() {
-            panel = panel.child(self.number(Sleep, "闲置后休眠", "分钟"))
-        }
-        if v.low_power.is_some() {
-            panel = panel
-                .child(self.number(Low, "低能耗模式", "%"))
-                .child(hint("电量降至设定值时，由鼠标进入低能耗模式。"))
-        }
-        column()
-            .gap_4()
-            .child(
-                group()
-                    .child(
-                        row()
-                            .justify_between()
-                            .child(title("剩余电量"))
-                            .child(title(v.battery.map_or("—".into(), |p| format!("{p}%")))),
-                    )
-                    .child(
-                        div().h(px(9.)).rounded_full().bg(rgb(LINE)).child(
-                            div()
-                                .h_full()
-                                .rounded_full()
-                                .bg(rgb(ACCENT))
-                                .w(relative(v.battery.unwrap_or(0) as f32 / 100.)),
-                        ),
-                    )
-                    .child(hint(match v.charging {
-                        Some(true) => "正在充电",
-                        Some(false) => "正在使用电池",
-                        None => "充电状态未知",
-                    })),
-            )
-            .child(panel)
-            .child(
-                group()
-                    .child(title("桌面通知"))
-                    .child(self.number(Alert, "低电量提醒", "%"))
-                    .child(hint("设置为 0 可关闭提醒，不影响鼠标的低能耗模式。"))
-                    .child(rule())
-                    .child(pair(
-                        "充满通知",
-                        "电池充满时提醒一次",
-                        self.toggle("full", !prefs.full_alert, Command::Preferences(prefs), cx),
-                    )),
-            )
+    pub(super) fn power(&self, cx: &Context<Self>) -> Div {
+        let values = &self.state.values;
+        let mut full = self.state.preferences.clone();
+        full.full_alert = !full.full_alert;
+        let mut display = self.state.preferences.clone();
+        display.display_off = !display.display_off;
+        let wireless = Section::new("无线休眠与低能耗")
+            .flex_1()
+            .when(values.sleep_minutes.is_some(), |el| {
+                el.child(self.number(Sleep, "无线休眠", "分钟"))
+            })
+            .when(values.low_power.is_some(), |el| {
+                el.child(self.number(Low, "硬件低能耗阈值", "%"))
+            })
+            .child(self.number(Alert, "低电量提醒", "%"))
+            .child(hint("设为 0 可关闭低电量提醒。", cx))
+            .child(SettingRow::new(
+                "充满提醒",
+                self.toggle("充满提醒", !full.full_alert, Command::Preferences(full), cx),
+            ));
+        let lighting = Section::new("灯光节能")
+            .flex_1()
+            .child(self.number(Idle, "闲置熄灯", "分钟"))
+            .child(hint("设为 0 可关闭闲置熄灯。", cx))
+            .child(SettingRow::new(
+                "熄屏同步熄灯",
+                self.toggle("熄屏同步熄灯", !display.display_off, Command::Preferences(display), cx),
+            ));
+        row().items_start().gap(px(14.)).child(wireless).child(lighting)
     }
 }

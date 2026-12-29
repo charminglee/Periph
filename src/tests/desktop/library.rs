@@ -1,0 +1,136 @@
+use device_core::macros::{Macro, Playback, parse_sequence};
+use device_core::profiles::Edit;
+
+use super::*;
+
+#[gpui::test]
+fn recording_appends_steps_releases_held_keys_and_saves_once(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    click(w, "宏");
+    click(w, "new-macro");
+    w.update(|window, cx| {
+        let ui = view.read(cx);
+        let name = ui.macro_name.clone();
+        let sequence = ui.sequence.clone();
+        name.update(cx, |s, cx| s.set_value("快捷键", window, cx));
+        sequence.update(cx, |s, cx| s.set_value("Ctrl+C", window, cx));
+    });
+    w.run_until_parked();
+    click(w, "record");
+    let key = w.update(|window, cx| {
+        let ui = view.read(cx);
+        assert!(ui.recording.is_some());
+        assert!(ui.capture_focus.is_focused(window));
+        Keystroke::parse_with_os("a", cx.platform_info().os).unwrap()
+    });
+    for is_held in [false, true] {
+        w.simulate_event(KeyDownEvent {
+            keystroke: key.clone(),
+            is_held,
+            prefer_character_input: false,
+        });
+    }
+    w.simulate_keystrokes("escape");
+    w.simulate_event(KeyUpEvent { keystroke: key });
+    w.update(|_, cx| assert!(view.read(cx).recording.is_none()));
+    assert!(commands.try_recv().is_err());
+    click(w, "save-macro");
+    let (
+        _,
+        Command::Edit {
+            revision: 5,
+            edit: Edit::SaveMacro(recorded),
+        },
+    ) = commands.try_recv().unwrap()
+    else {
+        panic!("未收到保存宏命令");
+    };
+    assert_eq!(recorded.id, 0);
+    assert_eq!(recorded.name, "快捷键");
+    assert_eq!(recorded.playback, Playback::Once);
+    assert!(parse_sequence(&recorded.sequence).is_ok());
+    let tokens = recorded
+        .sequence
+        .split_whitespace()
+        .filter(|t| !t.ends_with("ms"))
+        .collect::<Vec<_>>();
+    assert_eq!(tokens, ["Ctrl+C", "+A", "-A"]);
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
+fn profile_overwrite_closes_on_cancel_or_library_revision_change(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    click(w, "配置文件");
+    click(w, "overwrite");
+    w.update(|window, cx| assert!(nyui::has_dialog(window, cx)));
+    click(w, "library-edit-cancel");
+    w.update(|window, cx| assert!(!nyui::has_dialog(window, cx)));
+    assert!(commands.try_recv().is_err());
+    click(w, "overwrite");
+    w.update(|window, cx| {
+        assert!(nyui::has_dialog(window, cx));
+        view.update(cx, |ui, cx| {
+            let mut state = ui.state.clone();
+            Arc::make_mut(&mut state.library).revision += 1;
+            ui.sync(state, false, window, cx);
+        });
+        assert!(!nyui::has_dialog(window, cx));
+    });
+    w.run_until_parked();
+    assert!(w.debug_bounds("library-edit-confirm").is_none());
+    assert!(commands.try_recv().is_err());
+    click(w, "overwrite");
+    click(w, "library-edit-confirm");
+    let (
+        _,
+        Command::Edit {
+            revision: 6,
+            edit: Edit::Capture { id: Some(1), name },
+        },
+    ) = commands.try_recv().unwrap()
+    else {
+        panic!("未收到最新版本的覆盖配置命令");
+    };
+    assert_eq!(name, "默认桌面");
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
+fn local_macro_delete_requires_confirmation_even_after_escape(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    w.update(|window, cx| {
+        view.update(cx, |ui, cx| {
+            let mut state = ui.state.clone();
+            let library = Arc::make_mut(&mut state.library);
+            library.revision += 1;
+            library.macros.push(Macro {
+                id:       6,
+                name:     "复制".into(),
+                playback: Playback::Once,
+                sequence: "Ctrl+C".into(),
+            });
+            ui.sync(state, false, window, cx);
+        });
+    });
+    w.run_until_parked();
+    click(w, "宏");
+    click(w, "delete-macro");
+    w.update(|window, cx| assert!(nyui::has_dialog(window, cx)));
+    w.simulate_keystrokes("escape");
+    w.update(|window, cx| assert!(!nyui::has_dialog(window, cx)));
+    assert!(commands.try_recv().is_err());
+    click(w, "delete-macro");
+    click(w, "library-edit-confirm");
+    assert!(matches!(
+        commands.try_recv(),
+        Ok((
+            _,
+            Command::Edit {
+                revision: 6,
+                edit:     Edit::DeleteMacro(6),
+            }
+        ))
+    ));
+    assert!(commands.try_recv().is_err());
+}

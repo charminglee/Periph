@@ -1,6 +1,6 @@
 use super::{save_json, settings_path};
 use anyhow::{Context, Result};
-use gpui_kit::{App, Bounds, DisplayId, Pixels, Size, Window, point, px, size};
+use nyui::gpui::{App, Bounds, DisplayId, Pixels, Size, Window, point, px, size};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::{Deserialize, Serialize};
 use std::{env, fs, io::ErrorKind, path::PathBuf};
