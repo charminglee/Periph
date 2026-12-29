@@ -278,7 +278,7 @@ fn overview_shortcuts_keep_the_card_open_and_support_arrow_keys(cx: &mut TestApp
 
 #[gpui::test]
 fn wheel_levels_fit_the_minimum_window_and_change_only_the_selected_setting(cx: &mut TestAppContext) {
-    let (_, w, mut commands) = setup(cx);
+    let (view, w, mut commands) = setup(cx);
     w.simulate_resize(size(px(870.), px(610.)));
     click(w, "滚轮");
     let left = w.debug_bounds("scroll-level-1-segment-4").unwrap();
@@ -287,6 +287,11 @@ fn wheel_levels_fit_the_minimum_window_and_change_only_the_selected_setting(cx: 
     assert_eq!(left.origin.y, right.origin.y);
     assert!(left.right() < right.left() && right.right() < px(870.));
     click(w, "scroll-level-1-segment-4");
+    w.update(|_, cx| {
+        let ui = view.read(cx);
+        assert!(ui.pending);
+        assert_eq!(ui.message.as_deref(), Ok(""));
+    });
     assert!(matches!(
         commands.try_recv(),
         Ok((3, Command::Apply(Setting::SmartLevel(5))))

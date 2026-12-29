@@ -279,7 +279,7 @@ impl Center {
         }
         if self.send.try_send((self.state.generation, command)).is_ok() {
             self.pending = true;
-            self.message = Ok("正在应用…".into());
+            self.message = Ok(String::new());
         } else {
             self.message = Err("后台忙，请重试".into())
         }
