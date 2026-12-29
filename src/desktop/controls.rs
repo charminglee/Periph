@@ -28,15 +28,14 @@ pub(super) enum Field {
     Low,
     Alert,
     Idle,
-    ZonePower,
 }
 
 impl Field {
-    pub const ALL: [Self; 10] = [X, Y, TempX, TempY, Brightness, Sleep, Low, Alert, Idle, ZonePower];
+    pub const ALL: [Self; 9] = [X, Y, TempX, TempY, Brightness, Sleep, Low, Alert, Idle];
 
     pub fn get(self, state: &Snapshot) -> Option<u16> {
         match self {
-            X | Y | TempX | TempY | ZonePower => None,
+            X | Y | TempX | TempY => None,
             Brightness => state.values.brightness.map(u16::from),
             Sleep => state.values.sleep_minutes,
             Low => state.values.low_power.map(u16::from),
@@ -75,7 +74,7 @@ impl Field {
                         ValueMapping::Linear
                     },
                 )
-                .default_value(if self == ZonePower { 100. } else { min as f32 })
+                .default_value(min as f32)
         });
         cx.subscribe(&slider, move |ui, _, event, cx| {
             if ui.pending {
@@ -84,12 +83,9 @@ impl Field {
             match event {
                 SliderEvent::Change(_) => {
                     ui.fields[self as usize].editing = false;
-                    if self == ZonePower {
-                        ui.level_edited = true;
-                    }
                     cx.notify();
                 },
-                SliderEvent::Release(_) if !dpi && self != ZonePower => ui.commit_number(self, cx),
+                SliderEvent::Release(_) if !dpi => ui.commit_number(self, cx),
                 _ => {},
             }
         })
@@ -102,9 +98,6 @@ impl Field {
         cx.subscribe_in(&input, window, move |ui, _, event: &InputEvent, window, cx| {
             if !ui.fields[self as usize].editing {
                 return;
-            }
-            if self == ZonePower && matches!(event, InputEvent::Change) && ui.read(self, cx).is_ok() {
-                ui.level_edited = true;
             }
             let enter = matches!(event, InputEvent::PressEnter { .. });
             if enter || matches!(event, InputEvent::Blur) {
@@ -123,7 +116,7 @@ impl Field {
                 {
                     let changed = ui.fields[self as usize].slider.read(cx).value().start() != f32::from(value);
                     ui.set_number(self, value, window, cx);
-                    if self != ZonePower && (enter || (!dpi && changed)) {
+                    if enter || (!dpi && changed) {
                         ui.commit_number(self, cx);
                     }
                 }
@@ -284,7 +277,6 @@ impl Center {
                 }
                 return;
             },
-            ZonePower => return,
             Brightness => Command::Apply(Setting::Brightness(value as u8)),
             Low => Command::Apply(Setting::LowPower(value as u8)),
             Sleep => Command::Apply(Setting::Sleep(value)),

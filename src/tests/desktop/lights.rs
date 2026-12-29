@@ -42,49 +42,32 @@ fn button_map_keeps_left_click_locked_and_assigns_the_selected_key(cx: &mut Test
 }
 
 #[gpui::test]
-fn lighting_applies_reverse_wave_only_to_selected_zones(cx: &mut TestAppContext) {
-    let (view, w, mut commands) = setup(cx);
+fn lighting_applies_reverse_wave_to_the_whole_device(cx: &mut TestAppContext) {
+    let (_, w, mut commands) = setup(cx);
+    w.simulate_resize(size(px(870.), px(610.)));
     click(w, "灯光");
-    click(w, "zone-1");
-    click(w, "multi");
-    click(w, "zone-4");
-    assert!(w.debug_bounds("preview").is_none());
+    for selector in ["zone-0", "multi", "all", "preview", "分区亮度"] {
+        assert!(w.debug_bounds(selector).is_none());
+    }
     click(w, "lamp-effect-segment-4");
     click(w, "reverse");
-    w.update(|_, cx| assert_eq!(view.read(cx).selected, (1 << 1) | (1 << 4)));
     assert!(commands.try_recv().is_err());
+    assert!(w.debug_bounds("apply-lights").unwrap().bottom() <= px(610.));
     click(w, "apply-lights");
     let (_, Command::Lights(lights)) = commands.try_recv().unwrap() else {
         panic!("未收到灯光应用命令");
     };
-    for (index, zone) in lights.zones.iter().enumerate() {
-        if matches!(index, 1 | 4) {
-            assert_eq!(zone.effect, Effect::Wave);
-            assert!(zone.reverse);
-        } else {
-            assert_eq!(*zone, Zone::default());
-        }
-    }
+    assert!(
+        lights
+            .zones
+            .iter()
+            .all(|lamp| lamp.effect == Effect::Wave && lamp.reverse)
+    );
     assert!(commands.try_recv().is_err());
 }
 
 #[gpui::test]
-fn single_zone_preview_uses_the_draft_swatch_without_applying_it(cx: &mut TestAppContext) {
-    let (_, w, mut commands) = setup(cx);
-    click(w, "灯光");
-    click(w, "zone-0");
-    click(w, "swatch-1");
-    click(w, "preview");
-    let (_, Command::Preview { index, color }) = commands.try_recv().unwrap() else {
-        panic!("未收到单区预览命令");
-    };
-    assert_eq!(index, 0);
-    assert_eq!(color, [68, 214, 44]);
-    assert!(commands.try_recv().is_err());
-}
-
-#[gpui::test]
-fn typing_the_first_zones_brightness_applies_it_to_the_whole_selection(cx: &mut TestAppContext) {
+fn existing_mixed_lighting_changes_only_after_applying_the_new_effect(cx: &mut TestAppContext) {
     let (view, w, mut commands) = setup(cx);
     w.update(|window, cx| {
         view.update(cx, |ui, cx| {
@@ -92,16 +75,49 @@ fn typing_the_first_zones_brightness_applies_it_to_the_whole_selection(cx: &mut 
             let zones = &mut state.lighting.as_mut().unwrap().zones;
             zones[0].brightness = 80;
             zones[1].brightness = 30;
+            zones[1].effect = Effect::Fire;
             ui.sync(state, false, window, cx);
         });
     });
     click(w, "灯光");
-    click(w, "分区亮度-value");
-    w.simulate_input("80");
+    click(w, "swatch-1");
+    assert!(commands.try_recv().is_err());
+    w.update(|_, cx| {
+        let lights = view.read(cx).state.lighting.as_ref().unwrap();
+        assert_eq!(lights.zones[1].effect, Effect::Fire);
+        assert_eq!(lights.zones[1].brightness, 30);
+    });
     click(w, "apply-lights");
     let (_, Command::Lights(lights)) = commands.try_recv().unwrap() else {
         panic!("未收到灯光应用命令");
     };
-    assert!(lights.zones.iter().all(|zone| zone.brightness == 80));
+    let expected = Zone {
+        color: 0x44D62C,
+        ..Default::default()
+    };
+    assert!(lights.zones.iter().all(|lamp| *lamp == expected));
+    assert!(lights.native());
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
+fn invalid_light_color_blocks_apply_but_not_global_brightness(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    click(w, "灯光");
+    w.update(|window, cx| {
+        let color = view.read(cx).first_color.clone();
+        color.update(cx, |input, cx| input.set_value("#123", window, cx));
+        view.update(cx, |_, cx| cx.notify());
+    });
+    click(w, "apply-lights");
+    assert!(commands.try_recv().is_err());
+    click(w, "亮度-value");
+    w.simulate_input("40");
+    w.simulate_keystrokes("enter");
+    w.run_until_parked();
+    assert!(matches!(
+        commands.try_recv(),
+        Ok((_, Command::Apply(Setting::Brightness(40))))
+    ));
     assert!(commands.try_recv().is_err());
 }

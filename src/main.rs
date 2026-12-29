@@ -88,7 +88,6 @@ async fn sync_agent(mut requests: mpsc::Receiver<(u64, Command)>, out: async_cha
                     let Some((generation, command)) = job else { return };
                     let refresh = matches!(command, Command::Refresh);
                     let message = match &command {
-                        Command::Preview { .. } => "已发送单区预览",
                         Command::Lights(lights) if !lights.native() => "灯光帧已发送",
                         Command::Preferences(_) | Command::Autostart(_) => "偏好设置已保存",
                         Command::Refresh => "已刷新",

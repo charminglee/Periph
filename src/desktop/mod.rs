@@ -68,12 +68,8 @@ pub struct Center {
     edit_stage:    Option<usize>,
     linked:        bool,
     temporary_dpi: bool,
-    selected:      u16,
-    multiple:      bool,
     lamp:          Zone,
     light_speed:   Entity<SliderState>,
-    effect_edited: bool,
-    level_edited:  bool,
     first_color:   Entity<InputState>,
     second_color:  Entity<InputState>,
     edit_button:   device_core::buttons::Button,
@@ -140,9 +136,8 @@ impl Center {
         let first_color = color("#35D6A0", cx);
         let second_color = color("#3870EB", cx);
         for input in [&first_color, &second_color] {
-            cx.subscribe(input, |ui, _, event: &InputEvent, cx| {
+            cx.subscribe(input, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
-                    ui.effect_edited = true;
                     cx.notify()
                 }
             })
@@ -177,12 +172,8 @@ impl Center {
             edit_stage: None,
             linked: true,
             temporary_dpi: false,
-            selected: 4095,
-            multiple: false,
             lamp: Zone::default(),
             light_speed: Self::light_speed(cx),
-            effect_edited: false,
-            level_edited: false,
             first_color,
             second_color,
             edit_button: device_core::buttons::Button::Clutch,
@@ -209,7 +200,6 @@ impl Center {
             self.pending = false;
             self.message = Ok("".into());
             self.temporary_dpi = false;
-            self.selected = 4095;
         }
         self.connected = true;
         let prev = std::mem::replace(&mut self.state, state);
@@ -279,13 +269,7 @@ impl Center {
             }
         }
         if reset || reconcile || prev.lighting != self.state.lighting {
-            let zone = self
-                .state
-                .lighting
-                .as_ref()
-                .map(|l| l.zones[self.selected.trailing_zeros() as usize])
-                .unwrap_or_default();
-            self.load_zone(zone, window, cx)
+            self.load_lighting(window, cx);
         }
     }
 
