@@ -92,17 +92,30 @@ impl Center {
         cx.notify();
     }
 
-    fn record(&mut self, window: &mut Window, cx: &mut Context<Self>, f: impl FnOnce(&mut Recording)) {
-        if let Some(r) = self.recording.as_mut()
-            && self.capture_focus.is_focused(window)
-        {
-            f(r);
-            if r.tokens.len() + r.held.len() * 2 + 10 >= MAX_STEPS {
-                self.stop_recording(window, cx);
-            }
-            cx.stop_propagation();
-            cx.notify();
+    fn record(&mut self, event: &RecorderEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(r) = self.recording.as_mut() else { return };
+        match event {
+            RecorderEvent::KeyDown(key) => {
+                r.modifiers(key.modifiers);
+                if let Some(k) = key_code(&key.key) {
+                    r.press(Key::Key(k), true);
+                }
+            },
+            RecorderEvent::KeyUp(key) => {
+                if let Some(k) = key_code(&key.key) {
+                    r.press(Key::Key(k), false);
+                }
+            },
+            RecorderEvent::Modifiers(m) => r.modifiers(*m),
+            RecorderEvent::MouseDown(button) => r.mouse(*button, true),
+            RecorderEvent::MouseUp(button) => r.mouse(*button, false),
+            RecorderEvent::Scroll(y) => r.push(if *y > px(0.) { "WheelUp" } else { "WheelDown" }.into()),
+            RecorderEvent::Stop => return self.stop_recording(window, cx),
         }
+        if r.tokens.len() + r.held.len() * 2 + 10 >= MAX_STEPS {
+            self.stop_recording(window, cx);
+        }
+        cx.notify();
     }
 
     fn capture_area(&self, cx: &mut Context<Self>) -> Div {
@@ -119,61 +132,16 @@ impl Center {
                         ),
                 )
                 .child(
-                    div()
-                        .id("record-area")
-                        .track_focus(&self.capture_focus)
+                    KeyRecorder::new("record-area", &self.capture_focus, cx.listener(Self::record))
+                        .label("宏录制")
                         .h(px(240.))
-                        .w_full()
-                        .bg(ThemeManager::current(cx).colors.surface_muted)
-                        .rounded_lg()
-                        .flex()
-                        .items_center()
-                        .justify_center()
                         .child(
                             column()
                                 .gap_2()
                                 .items_center()
                                 .child(title("在这里按键、点击或滚动", cx))
                                 .child(hint("按 Esc 或点击停止。切走窗口会停止录制并补齐松开动作。", cx)),
-                        )
-                        .on_key_down(cx.listener(|ui, e: &KeyDownEvent, window, cx| {
-                            if e.keystroke.key == "escape" {
-                                ui.stop_recording(window, cx);
-                                cx.stop_propagation();
-                            } else if !e.is_held {
-                                ui.record(window, cx, |r| {
-                                    r.modifiers(e.keystroke.modifiers);
-                                    if let Some(k) = key_code(&e.keystroke.key) {
-                                        r.press(Key::Key(k), true)
-                                    }
-                                });
-                            }
-                        }))
-                        .on_key_up(cx.listener(|ui, e: &KeyUpEvent, w, cx| {
-                            ui.record(w, cx, |r| {
-                                if let Some(k) = key_code(&e.keystroke.key) {
-                                    r.press(Key::Key(k), false)
-                                }
-                            });
-                        }))
-                        .on_modifiers_changed(cx.listener(|ui, e: &ModifiersChangedEvent, w, cx| {
-                            ui.record(w, cx, |r| r.modifiers(e.modifiers))
-                        }))
-                        .on_any_mouse_down(cx.listener(|ui, e: &MouseDownEvent, w, cx| {
-                            w.prevent_default();
-                            ui.record(w, cx, |r| r.mouse(e.button, true));
-                        }))
-                        .capture_any_mouse_up(
-                            cx.listener(|ui, e: &MouseUpEvent, w, cx| ui.record(w, cx, |r| r.mouse(e.button, false))),
-                        )
-                        .on_scroll(cx.listener(|ui, e: &ScrollEvent, w, cx| {
-                            ui.record(w, cx, |r| {
-                                let y = e.delta.pixel_delta(px(1.)).y;
-                                if y != px(0.) {
-                                    r.push(if y > px(0.) { "WheelUp" } else { "WheelDown" }.into())
-                                }
-                            })
-                        })),
+                        ),
                 ),
         )
     }

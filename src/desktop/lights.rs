@@ -72,43 +72,20 @@ impl Center {
         let theme = ThemeManager::current(cx);
         let c = theme.colors;
         let m = &theme.metrics;
-        let first = color(&self.first_color, cx);
-        let mut colors = row().gap(px(8.)).flex_wrap();
-        for (i, hex) in [
-            0x35D6A0u32,
-            0x44D62C,
-            0x38BDF8,
-            0x145AF2,
-            0xE84C1E,
-            0xFFCA16,
-            0xF43F5E,
-            0xFFFFFF,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let selected = first == Ok(hex);
-            colors = colors.child(
-                gpui::base::Button::new(("swatch", i))
-                    .debug_selector(|| format!("swatch-{i}"))
-                    .accessibility_label(format!("主色 {hex:06X}"))
-                    .aria_toggled(selected.into())
-                    .size(px(24.))
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .bg(rgb(hex))
-                    .border(if selected { m.border * 2. } else { m.border })
-                    .border_color(if selected { white() } else { c.border })
-                    .cursor_pointer()
-                    .hover(|s| s.border_color(c.accent))
-                    .focus_visible(|s| s.shadow(m.focus_ring(c.focus)))
-                    .on_click(cx.listener(move |ui, _, w, cx| {
-                        ui.first_color
-                            .update(cx, |v, cx| v.set_value(format!("#{hex:06X}"), w, cx));
-                        cx.notify();
-                    })),
-            );
-        }
+        let mut colors = row().gap(m.spacing.md).flex_wrap().child(
+            ColorPicker::new("swatch", color(&self.first_color, cx).ok())
+                .label("主色")
+                .colors([
+                    0x35D6A0, 0x44D62C, 0x38BDF8, 0x145AF2, 0xE84C1E, 0xFFCA16, 0xF43F5E, 0xFFFFFF,
+                ])
+                .swatch_size(px(24.))
+                .disabled(self.pending)
+                .on_change(cx.listener(|ui, &hex, window, cx| {
+                    ui.first_color
+                        .update(cx, |v, cx| v.set_value(format!("#{hex:06X}"), window, cx));
+                    cx.notify();
+                })),
+        );
         for (i, input) in [&self.first_color, &self.second_color].into_iter().enumerate() {
             if i == 1 && self.lamp.second.is_none() {
                 continue;
