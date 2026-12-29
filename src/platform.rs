@@ -1,31 +1,29 @@
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
+use std::ptr::{null, null_mut};
+use std::sync::Mutex;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, AtomicU64};
+
 use anyhow::{Context, Result, ensure};
-use device_core::{Preferences, profiles::Library};
-use std::{
-    cell::RefCell,
-    fs,
-    path::PathBuf,
-    ptr::{null, null_mut},
-    sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
-};
-use windows::Win32::{
-    Media::Audio::{
-        Endpoints::IAudioMeterInformation, IMMDeviceEnumerator, MMDeviceEnumerator, eMultimedia,
-        eRender,
-    },
-    System::Com::*,
-};
-use windows_sys::{
-    Win32::{
-        Foundation::*,
-        System::{
-            LibraryLoader::GetModuleHandleW, Power::*, SystemInformation::GetTickCount64,
-            SystemServices::GUID_CONSOLE_DISPLAY_STATE,
-        },
-        UI::{Input::*, WindowsAndMessaging::*},
-    },
-    core::w,
-};
-use winreg::{RegKey, enums::*};
+use device_core::Preferences;
+use device_core::profiles::Library;
+use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eMultimedia, eRender};
+use windows::Win32::System::Com::*;
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Power::*;
+use windows_sys::Win32::System::SystemInformation::GetTickCount64;
+use windows_sys::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+use windows_sys::Win32::UI::Input::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use windows_sys::core::w;
+use winreg::RegKey;
+use winreg::enums::*;
 
 mod start_menu;
 
@@ -37,8 +35,8 @@ pub static CLICKED: AtomicBool = AtomicBool::new(false);
 pub static TOPOLOGY: AtomicU64 = AtomicU64::new(0);
 
 static LAST_INPUT: AtomicU64 = AtomicU64::new(0);
-
 static LAST_BUTTON: AtomicU64 = AtomicU64::new(0);
+static PRESSED: Mutex<BTreeSet<(isize, VIRTUAL_KEY, bool)>> = Mutex::new(BTreeSet::new());
 
 thread_local! {
     static RECEIVER_INPUTS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
@@ -56,16 +54,84 @@ pub fn idle_secs() -> u32 {
     (unsafe { GetTickCount64() }.saturating_sub(tick) / 1000) as u32
 }
 
-pub(crate) fn recent_button_input() -> bool {
+pub(crate) fn receiver_key_down(key: VIRTUAL_KEY) -> bool {
+    PRESSED.lock().unwrap().iter().any(|&(_, vk, _)| vk == key)
+}
 
-    let last = LAST_BUTTON.load(Relaxed);
+pub(crate) fn clear_receiver_keys() {
+    PRESSED.lock().unwrap().clear();
+}
 
-    let now = unsafe {
+pub(crate) fn release_receiver_keys() -> Result<()> {
+    release_pressed(|events| unsafe {
+        SendInput(events.len() as u32, events.as_ptr(), size_of::<INPUT>() as i32) as usize
+    })
+}
 
-        GetTickCount64()
+fn release_pressed(send: impl FnOnce(&[INPUT]) -> usize) -> Result<()> {
+    let mut pressed = PRESSED.lock().unwrap();
+    if pressed.is_empty() {
+        return Ok(());
+    }
+    let mut keys: Vec<_> = pressed.iter().copied().collect();
+    // 先松开组合键的主键，最后松开修饰键。
+    keys.sort_by_key(|&(_, key, _)| matches!(key, VK_LSHIFT..=VK_RMENU | VK_LWIN | VK_RWIN));
+    let events: Vec<_> = keys
+        .iter()
+        .map(|&(_, key, extended)| release_event(key, extended))
+        .collect();
+    let sent = send(&events);
+    for key in keys.into_iter().take(sent) {
+        pressed.remove(&key);
+    }
+    ensure!(sent == events.len(), "未能松开全部鼠标按键，已暂停切换，请手动松开");
+    Ok(())
+}
+
+fn release_event(key: VIRTUAL_KEY, extended: bool) -> INPUT {
+    let (flags, data) = match key {
+        VK_LBUTTON => (MOUSEEVENTF_LEFTUP, 0),
+        VK_RBUTTON => (MOUSEEVENTF_RIGHTUP, 0),
+        VK_MBUTTON => (MOUSEEVENTF_MIDDLEUP, 0),
+        VK_XBUTTON1 => (MOUSEEVENTF_XUP, XBUTTON1),
+        VK_XBUTTON2 => (MOUSEEVENTF_XUP, XBUTTON2),
+        _ => {
+            return INPUT {
+                r#type:    INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: key,
+                        dwFlags: KEYEVENTF_KEYUP | if extended { KEYEVENTF_EXTENDEDKEY } else { 0 },
+                        ..Default::default()
+                    },
+                },
+            };
+        },
     };
+    INPUT {
+        r#type:    INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dwFlags: flags,
+                mouseData: u32::from(data),
+                ..Default::default()
+            },
+        },
+    }
+}
 
-    last != 0 && now.saturating_sub(last) < 80
+fn input_blocks_switch(now: u64, down: impl Fn(VIRTUAL_KEY) -> bool) -> bool {
+    if !PRESSED.lock().unwrap().is_empty() {
+        return true;
+    }
+    let last = LAST_BUTTON.load(Relaxed);
+    (last != 0 && now.saturating_sub(last) < 80) || [VK_LWIN, VK_RWIN, VK_MENU, VK_TAB].into_iter().any(down)
+}
+
+pub(crate) fn switch_input_active() -> bool {
+    input_blocks_switch(unsafe { GetTickCount64() }, |vk| unsafe {
+        GetAsyncKeyState(i32::from(vk)) < 0
+    })
 }
 
 fn track_receiver(handle: HANDLE, arrival: bool) -> bool {
@@ -91,6 +157,7 @@ fn track_receiver(handle: HANDLE, arrival: bool) -> bool {
         mark_input();
     } else {
         RECEIVER_INPUTS.with_borrow_mut(|m| m.retain(|&h| h != id));
+        PRESSED.lock().unwrap().retain(|&(device, ..)| device != id);
     }
     true
 }
@@ -128,50 +195,59 @@ impl Drop for Audio {
     }
 }
 
-fn record_button_input() {
-
-    let now = unsafe {
-
-        GetTickCount64()
-    };
-
-    LAST_INPUT.store(now, Relaxed);
-
-    LAST_BUTTON.store(now, Relaxed);
+fn record_button_input(device: isize, key: VIRTUAL_KEY, extended: bool, down: bool) {
+    let mut pressed = PRESSED.lock().unwrap();
+    if down {
+        pressed.insert((device, key, extended));
+    } else {
+        pressed.remove(&(device, key, extended));
+    }
+    LAST_BUTTON.store(unsafe { GetTickCount64() }, Relaxed);
 }
 
-fn record_mouse_input(dx: i32, dy: i32, buttons: u32) {
+fn record_keyboard_input(device: isize, input: RAWKEYBOARD) {
+    // 改绑的 Esc、组合键等走接收器的键盘接口。区分两侧修饰键，重复按下只需一次松开。
+    let extended = u32::from(input.Flags) & RI_KEY_E0 != 0;
+    let key = match input.VKey {
+        0 | 0xFF.. => return,
+        VK_SHIFT if input.MakeCode == 0x36 => VK_RSHIFT,
+        VK_SHIFT => VK_LSHIFT,
+        VK_CONTROL if extended => VK_RCONTROL,
+        VK_CONTROL => VK_LCONTROL,
+        VK_MENU if extended => VK_RMENU,
+        VK_MENU => VK_LMENU,
+        key => key,
+    };
+    mark_input();
+    record_button_input(device, key, extended, u32::from(input.Flags) & RI_KEY_BREAK == 0);
+}
+
+fn record_mouse_input(device: isize, dx: i32, dy: i32, buttons: u32) {
     if dx == 0 && dy == 0 && buttons == 0 {
         return;
     }
-    let down = RI_MOUSE_LEFT_BUTTON_DOWN
-        | RI_MOUSE_RIGHT_BUTTON_DOWN
-        | RI_MOUSE_MIDDLE_BUTTON_DOWN
-        | RI_MOUSE_BUTTON_4_DOWN
-        | RI_MOUSE_BUTTON_5_DOWN;
-
-    let up = RI_MOUSE_LEFT_BUTTON_UP
-        | RI_MOUSE_RIGHT_BUTTON_UP
-        | RI_MOUSE_MIDDLE_BUTTON_UP
-        | RI_MOUSE_BUTTON_4_UP
-        | RI_MOUSE_BUTTON_5_UP;
-
-    if buttons & (down | up) != 0 {
-
-        record_button_input();
-    } else {
-
-        mark_input();
+    mark_input();
+    if buttons == 0 {
+        return;
     }
-    if buttons & down != 0 {
-        CLICKED.store(true, Relaxed);
+    for (key, down, up) in [
+        (VK_LBUTTON, RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_LEFT_BUTTON_UP),
+        (VK_RBUTTON, RI_MOUSE_RIGHT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_UP),
+        (VK_MBUTTON, RI_MOUSE_MIDDLE_BUTTON_DOWN, RI_MOUSE_MIDDLE_BUTTON_UP),
+        (VK_XBUTTON1, RI_MOUSE_BUTTON_4_DOWN, RI_MOUSE_BUTTON_4_UP),
+        (VK_XBUTTON2, RI_MOUSE_BUTTON_5_DOWN, RI_MOUSE_BUTTON_5_UP),
+    ] {
+        if buttons & (down | up) != 0 {
+            record_button_input(device, key, false, buttons & up == 0);
+        }
+        if buttons & down != 0 {
+            CLICKED.store(true, Relaxed);
+        }
     }
 }
 
 unsafe extern "system" fn events(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-
     unsafe {
-
         match msg {
             WM_INPUT_DEVICE_CHANGE if track_receiver(l as HANDLE, w == GIDC_ARRIVAL as usize) => {
                 TOPOLOGY.fetch_add(1, Relaxed);
@@ -194,17 +270,18 @@ unsafe extern "system" fn events(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 ) != u32::MAX
                     && RECEIVER_INPUTS.with_borrow(|m| m.contains(&(raw.header.hDevice as isize)))
                 {
+                    let device = raw.header.hDevice as isize;
                     match raw.header.dwType {
                         RIM_TYPEMOUSE => {
                             let mouse = raw.data.mouse;
                             record_mouse_input(
+                                device,
                                 mouse.lLastX,
                                 mouse.lLastY,
                                 mouse.Anonymous.Anonymous.usButtonFlags.into(),
                             );
                         }
-                        // 鼠标改绑的 Esc 等走接收器的键盘接口，只需要事件时间。
-                        RIM_TYPEKEYBOARD => record_button_input(),
+                        RIM_TYPEKEYBOARD => record_keyboard_input(device, raw.data.keyboard),
                         _ => {}
                     }
                 }

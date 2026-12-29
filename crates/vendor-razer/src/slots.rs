@@ -30,7 +30,7 @@ impl Mouse {
         Ok(ids.to_vec())
     }
 
-    pub fn select_slot(&self, id: u8) -> Result<()> {
+    pub fn select_slot(&self, id: u8, release: impl FnOnce() -> Result<()>) -> Result<()> {
         ensure!(self.slots()?.contains(&id), "板载槽不存在");
         let active = self.active_slot()?;
         if active != id {
@@ -41,6 +41,7 @@ impl Mouse {
             );
             let current = self.bindings(active)?;
             ensure!(self.active_slot()? == active, "板载槽已变化，请刷新");
+            release()?;
             crate::check_released(&current, &target)?;
             let sent = self.0.write(5, 4, &[id]);
             if self.active_slot()? != id {

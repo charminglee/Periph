@@ -26,6 +26,7 @@ pub(super) struct Switching {
     foreground: String,
     last_query: Option<(Foreground, Instant)>,
     pending: bool,
+    release_pending: bool,
     interrupted_profile: Option<u32>,
     key_down: bool,
     check_profile_binding: bool,
@@ -36,6 +37,7 @@ impl Switching {
         self.foreground.clear();
         self.last_query = None;
         self.pending = false;
+        self.release_pending = false;
     }
 
     fn query_path(
@@ -67,6 +69,19 @@ impl Switching {
         std::mem::replace(&mut self.key_down, down) && !down
     }
 
+    fn release_for_switch(&mut self, activation: &Activation, release: impl FnOnce() -> Result<()>) -> Result<()> {
+        match activation {
+            Activation::Manual => release(),
+            // 重试时不能再次打断用户在新窗口按下的键。
+            Activation::Automatic(_) if std::mem::take(&mut self.release_pending) => {
+                let result = release();
+                self.pending = result.is_err();
+                result
+            },
+            Activation::Automatic(_) | Activation::Store(_) => Ok(()),
+        }
+    }
+
     fn confirm_program(
         &mut self,
         expected: Foreground,
@@ -87,15 +102,18 @@ impl Switching {
         if self.foreground != path {
             self.foreground = path;
             self.pending = true;
+            self.release_pending = true;
             return None;
         }
         if !std::mem::take(&mut self.pending) {
             return None;
         }
-        // 仅在上次被按键打断且部分映射留在设备上时，未关联窗口需要恢复切换前的配置。
-        library
-            .for_program(&self.foreground)
-            .or_else(|| self.interrupted_profile.filter(|&id| library.profile(id).is_ok()))
+        if let Some(id) = library.for_program(&self.foreground) {
+            return Some(id);
+        }
+        // 未关联窗口只恢复上次被打断的配置，不能打断新窗口的输入。
+        self.release_pending = false;
+        self.interrupted_profile.filter(|&id| library.profile(id).is_ok())
     }
 }
 
@@ -272,7 +290,6 @@ impl Device {
             || self.state.preview_zone.is_some()
             || self.state.library.automatic_slot.is_none()
             || self.state.library.automatic_slot != self.state.board.active
-            || platform::recent_button_input()
         {
             return;
         }
@@ -338,10 +355,30 @@ impl Device {
         );
         let mouse = self.mouse.as_ref().context("鼠标未连接")?;
         let active = self.state.board.active.context("无法取得当前板载槽位")?;
+        if matches!(activation, Activation::Automatic(_))
+            && !self.switching.release_pending
+            && platform::switch_input_active()
+        {
+            self.switching.pending = true;
+            return Ok(());
+        }
+        ensure!(mouse.active_slot()? == active, "板载槽已变化，请刷新");
+        if let Activation::Automatic(target) = activation {
+            let path = target.path();
+            if !self
+                .switching
+                .confirm_program(target, Foreground::detect(), path.as_deref(), false)
+            {
+                return Ok(());
+            }
+        }
+        if self.state.current_profile != Some(id) {
+            self.switching
+                .release_for_switch(&activation, platform::release_receiver_keys)?;
+        }
         if store.is_none_or(|slot| slot == active) {
             check_released(&self.state.board.bindings, &preset.bindings)?;
         }
-        ensure!(mouse.active_slot()? == active, "板载槽已变化，请刷新");
         let current = if let Some(slot) = store {
             ensure!(mouse.slots()?.contains(&slot), "板载槽不存在");
             mouse.slot_settings(slot)?
@@ -367,7 +404,7 @@ impl Device {
                 target,
                 Foreground::detect(),
                 path.as_deref(),
-                platform::recent_button_input(),
+                platform::switch_input_active(),
             )
         };
         // 准备按键时可能先安装板载宏，安装结束后还需在应用配置前再次确认。
@@ -402,8 +439,9 @@ impl Device {
             }
 
             if original != mapped {
-                mouse.set_bindings(slot, &original, &mapped, || {
-                    matches!(activation, Activation::Automatic(_)) && platform::recent_button_input()
+                // 逐键读回也需要时间，窗口可能在这一批写完之前再次切换。
+                mouse.set_bindings(slot, &original, &mapped, platform::receiver_key_down, || {
+                    !still_current()
                 })?;
                 rebound = true;
             }
@@ -431,7 +469,9 @@ impl Device {
                 };
             }
             if rebound {
-                restored &= mouse.set_bindings(slot, &mapped, &original, || false).is_ok();
+                restored &= mouse
+                    .set_bindings(slot, &mapped, &original, platform::receiver_key_down, || false)
+                    .is_ok();
             }
             for (old, _) in changes.iter().take(applied) {
                 restored &= mouse.apply_at(old, store).is_ok();
@@ -539,7 +579,7 @@ impl Device {
                     &Bindings::from([(*button, *action)]),
                 )?;
                 ensure!(mouse.active_slot()? == *slot, "板载槽已切换，请刷新");
-                let result = mouse.set_bindings(*slot, current, &next, || false);
+                let result = mouse.set_bindings(*slot, current, &next, platform::receiver_key_down, || false);
                 self.refresh_board();
                 result?;
                 self.switching.interrupted_profile = None;
@@ -577,7 +617,7 @@ impl Device {
                 self.lamps.restore(mouse)?;
                 self.state.lights_hidden = false;
                 self.state.preview_zone = None;
-                let result = mouse.select_slot(*slot);
+                let result = mouse.select_slot(*slot, platform::release_receiver_keys);
                 self.refresh_board();
                 self.refresh()?;
                 return result;

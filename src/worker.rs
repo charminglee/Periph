@@ -27,6 +27,10 @@ impl Device {
     fn disconnect(&mut self, status: Connection, error: Option<String>) {
         self.mouse = None;
         if self.state.connection == Connection::Online {
+            // 无线鼠标断电时，USB 接收器仍在，未必会收到接口移除或松开事件。
+            if status == Connection::Unresponsive {
+                platform::clear_receiver_keys();
+            }
             self.state.generation += 1;
         }
         self.lamps = Lamps::default();

@@ -440,7 +440,8 @@ impl Mouse {
         slot: u8,
         expected: &Bindings,
         bindings: &Bindings,
-        recent_input: impl Fn() -> bool,
+        receiver_down: impl Fn(VIRTUAL_KEY) -> bool,
+        mut interrupted: impl FnMut() -> bool,
     ) -> Result<()> {
         let mut changes = Vec::new();
         for (&button, &action) in bindings {
@@ -467,8 +468,8 @@ impl Mouse {
             expected,
             bindings,
             changes,
-            |vk| active && key_down(vk),
-            || active && recent_input(),
+            |vk| active && (receiver_down(vk) || key_down(vk)),
+            || active && interrupted(),
             |button, data| self.write_mapping(button, data),
         )
     }
@@ -479,7 +480,7 @@ fn apply_mappings(
     target: &Bindings,
     mut changes: Vec<(Button, Report, Report)>,
     down: impl Fn(VIRTUAL_KEY) -> bool,
-    recent_input: impl Fn() -> bool,
+    mut interrupted: impl FnMut() -> bool,
     mut write: impl FnMut(Button, &Report) -> Result<()>,
 ) -> Result<()> {
     // 右击等功能换到另一颗键时，先移走旧映射。互换形成环时保留剩余顺序。
@@ -497,19 +498,21 @@ fn apply_mappings(
 
     let mut attempted = 0;
     for (button, old, new) in &changes {
-        let result = check_outputs(current, target, &down).and_then(|()| {
-            ensure!(!recent_input(), HeldButton(*button));
+        let result = (|| -> Result<()> {
+            ensure!(!interrupted(), HeldButton(*button));
+            check_outputs(current, target, &down)?;
             attempted += 1;
             write(*button, new)?;
             // 在检查和设备确认之间按下了旧功能，需恢复原映射让接收器能发出对应的松开报告。
             ensure!(!held(decode(old), &down), HeldButton(*button));
             Ok(())
-        });
+        })();
         if let Err(e) = result {
             let mut deferred = false;
             let mut failed = false;
             for (b, old, new) in changes[..attempted].iter().rev() {
-                if held(decode(new), &down) || (e.is::<HeldButton>() && recent_input() && !held(decode(old), &down)) {
+                let paused = e.is::<HeldButton>() && interrupted();
+                if held(decode(new), &down) || (paused && !held(decode(old), &down)) {
                     // 新映射仍在使用，继续回滚可能让之前的按键也发出同一功能。
                     deferred = true;
                     break;

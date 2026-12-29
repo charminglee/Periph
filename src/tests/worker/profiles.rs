@@ -110,6 +110,52 @@ fn failed_refresh_of_the_same_program_does_not_undo_manual_activation() {
 }
 
 #[test]
+fn automatic_switch_interrupts_only_once_even_when_it_has_to_retry() {
+    let lib = switching_library();
+    let mut switch = Switching::default();
+    let game = "game.exe";
+    let automatic = Activation::Automatic(Process(7));
+    assert_eq!(switch.update(game.into(), &lib), None);
+    assert_eq!(switch.update(game.into(), &lib), Some(2));
+    let mut count = 0;
+    switch
+        .release_for_switch(&automatic, || {
+            count += 1;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(count, 1);
+    assert!(!switch.confirm_program(Process(7), Some(Process(7)), Some(game), true));
+    assert_eq!(switch.update(game.into(), &lib), Some(2));
+    switch.release_for_switch(&automatic, || unreachable!()).unwrap();
+    assert_eq!(switch.update("desktop.exe".into(), &lib), None);
+    assert_eq!(switch.update("desktop.exe".into(), &lib), None);
+    assert_eq!(switch.update(game.into(), &lib), None);
+    assert_eq!(switch.update(game.into(), &lib), Some(2));
+    assert!(switch.release_for_switch(&automatic, || bail!("未能松开")).is_err());
+    assert_eq!(switch.update(game.into(), &lib), Some(2));
+    switch.release_for_switch(&automatic, || unreachable!()).unwrap();
+}
+
+#[test]
+fn manual_switch_releases_keys_but_storing_a_profile_does_not() {
+    let mut switch = Switching::default();
+    switch
+        .release_for_switch(&Activation::Store(2), || unreachable!())
+        .unwrap();
+    let mut count = 0;
+    for _ in 0..2 {
+        switch
+            .release_for_switch(&Activation::Manual, || {
+                count += 1;
+                Ok(())
+            })
+            .unwrap();
+    }
+    assert_eq!(count, 2);
+}
+
+#[test]
 fn foreground_must_be_stable_and_switches_only_once() {
     let lib = Library {
         automatic_slot: Some(1),
@@ -394,7 +440,6 @@ fn receiver_input_during_activation_rechecks_the_foreground_after_release() {
 #[test]
 
 fn interrupted_mapping_prefers_the_new_foreground_and_recovers_only_a_known_profile() {
-
     let mut lib = Library {
         automatic_slot: Some(1),
         profiles: vec![
@@ -426,6 +471,9 @@ fn interrupted_mapping_prefers_the_new_foreground_and_recovers_only_a_known_prof
     assert_eq!(switch.update("unmatched.exe".into(), &lib), None);
 
     assert_eq!(switch.update("unmatched.exe".into(), &lib), Some(1));
+    switch
+        .release_for_switch(&Activation::Automatic(Process(8)), || unreachable!())
+        .unwrap();
 
     assert_eq!(switch.update("unmatched.exe".into(), &lib), None);
 
