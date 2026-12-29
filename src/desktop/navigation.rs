@@ -1,55 +1,21 @@
+use nyui::windows_shell::titlebar::TitleBar;
+use peripheral_center::platform::window as placement;
+
 use super::*;
 
 const CAPTION_HEIGHT: Pixels = px(32.);
 const HEADER_HEIGHT: Pixels = px(44.);
 
 impl Center {
-    pub(super) fn titlebar(window: &Window, cx: &App) -> Div {
-        let c = ThemeManager::current(cx).colors;
-        let (zoom, icon) = if window.is_maximized() {
-            ("还原", "\u{E923}")
-        } else {
-            ("最大化", "\u{E922}")
-        };
-        let controls = [
-            ("window-min", WindowControlArea::Min, "最小化", "\u{E921}"),
-            ("window-max", WindowControlArea::Max, zoom, icon),
-            ("window-close", WindowControlArea::Close, "关闭", "\u{E8BB}"),
-        ]
-        .map(|(id, area, label, glyph)| {
-            let close = area == WindowControlArea::Close;
-            row()
-                .id(id)
-                .debug_selector(|| id.to_owned())
-                .role(Role::Button)
-                .aria_label(label)
-                .window_control_area(area)
-                .flex_shrink_0()
-                .w(px(46.))
-                .h_full()
-                .justify_center()
-                .font_family("Segoe MDL2 Assets")
-                .text_size(px(10.))
-                .line_height(px(10.))
-                .text_color(c.text_muted)
-                .hover(|s| {
-                    s.bg(if close { rgb(0xC42B1C).into() } else { c.surface_hover })
-                        .text_color(c.text)
-                })
-                .active(|s| {
-                    s.bg(if close { rgb(0x982118).into() } else { c.surface_pressed })
-                        .text_color(c.text)
-                })
-                .child(glyph)
-        });
-        row()
-            .absolute()
-            .top_0()
-            .right_0()
-            .left_0()
-            .h(CAPTION_HEIGHT)
-            .child(div().h_full().flex_1().window_control_area(WindowControlArea::Drag))
-            .children(controls)
+    pub(super) fn titlebar() -> Div {
+        div().absolute().top_0().right_0().left_0().child(
+            TitleBar::new("window")
+                .height(CAPTION_HEIGHT)
+                .standard_controls(|window, cx| {
+                    placement::save(window, cx);
+                    true
+                }),
+        )
     }
 
     pub(super) fn page_header(&self, actions: Option<AnyElement>, compact: bool, cx: &App) -> Div {

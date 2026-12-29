@@ -461,7 +461,7 @@ impl Render for Center {
                         el.child(hint(message.clone(), cx).text_color(color).py_2().px_5())
                     }),
             )
-            .child(Self::titlebar(window, cx))
+            .child(Self::titlebar())
             .when(notice, |el| {
                 let view = cx.weak_entity();
                 let text = message.clone();
