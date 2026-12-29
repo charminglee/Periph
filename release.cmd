@@ -23,7 +23,8 @@ pwsh -NoLogo -NoProfile -NonInteractive -Command ^
     "    }" ^
     "};" ^
     "Copy-Item -LiteralPath $files.FullName -Destination $out -Force;" ^
-    "Write-Host ('Built ' + ($names -join ', ') + ' in ' + $out)"
+    "Write-Host ('Built ' + ($names -join ', ') + ' in ' + $out);" ^
+    "Start-Process -FilePath (Join-Path $out 'peripheral-center.exe') -WorkingDirectory $out"
 if errorlevel 1 goto failed
 
 popd

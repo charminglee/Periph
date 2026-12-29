@@ -49,7 +49,7 @@
 
 ## 本机构建和诊断
 
-桌面端通过 `../NyUI/crates/nyui` 引用 NyUI，构建时请把 `PeripheralCenter` 和 `NyUI` 放在同一父目录。构建需要 Windows x64、Rust MSVC 工具链、Windows SDK 和 PowerShell 7。双击根目录的 `release.cmd` 或运行 `.\release.cmd`，即可编译并将三个可执行文件输出到 `release\`。如果正在使用该目录的程序，请先从托盘选择「完全退出」。
+桌面端通过 `../NyUI/crates/nyui` 引用 NyUI，构建时请把 `PeripheralCenter` 和 `NyUI` 放在同一父目录。构建需要 Windows x64、Rust MSVC 工具链、Windows SDK 和 PowerShell 7。双击根目录的 `release.cmd` 或运行 `.\release.cmd`，脚本会编译并将三个可执行文件复制到 `release\`，成功后自动启动该目录下的 `peripheral-center.exe`。如果正在使用该目录的程序，请先从托盘选择「完全退出」。
 
 单独构建、测试或检查代码时，在仓库根目录运行以下命令。
 
