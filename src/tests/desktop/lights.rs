@@ -42,6 +42,42 @@ fn button_map_keeps_left_click_locked_and_assigns_the_selected_key(cx: &mut Test
 }
 
 #[gpui::test]
+fn lighting_off_restores_saved_brightness_when_selecting_an_effect(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    click(w, "灯光");
+    let off = w.debug_bounds("lamp-off").unwrap();
+    let first = w.debug_bounds("lamp-effect-segment-0").unwrap();
+    assert!(off.right() < first.left());
+    assert_eq!(off.top(), first.top());
+    click(w, "lamp-off");
+    assert!(matches!(
+        commands.try_recv(),
+        Ok((_, Command::Apply(Setting::Brightness(0))))
+    ));
+    w.update(|window, cx| {
+        view.update(cx, |ui, cx| {
+            let mut state = ui.state.clone();
+            state.preferences.last_brightness = 80;
+            state.values.brightness = Some(0);
+            ui.pending = false;
+            ui.sync(state, false, window, cx);
+            cx.notify();
+        });
+    });
+    w.run_until_parked();
+    assert!(w.debug_bounds("apply-lights").is_none());
+    click(w, "lamp-off");
+    assert!(commands.try_recv().is_err());
+    click(w, "lamp-effect-segment-4");
+    assert!(matches!(
+        commands.try_recv(),
+        Ok((_, Command::Apply(Setting::Brightness(80))))
+    ));
+    w.update(|_, cx| assert_eq!(view.read(cx).lamp.effect, Effect::Wave));
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
 fn lighting_applies_reverse_wave_to_the_whole_device(cx: &mut TestAppContext) {
     let (_, w, mut commands) = setup(cx);
     w.simulate_resize(size(px(870.), px(610.)));
@@ -49,6 +85,10 @@ fn lighting_applies_reverse_wave_to_the_whole_device(cx: &mut TestAppContext) {
     for selector in ["zone-0", "multi", "all", "preview", "分区亮度"] {
         assert!(w.debug_bounds(selector).is_none());
     }
+    assert_eq!(
+        w.debug_bounds("lamp-off").unwrap().top(),
+        w.debug_bounds("lamp-effect-segment-8").unwrap().top()
+    );
     click(w, "lamp-effect-segment-4");
     click(w, "reverse");
     assert!(commands.try_recv().is_err());

@@ -136,7 +136,7 @@ fn device_menu_and_offline_recovery_work_at_minimum_size(cx: &mut TestAppContext
 
 #[gpui::test]
 fn embedded_titlebar_keeps_controls_separate_from_page_actions(cx: &mut TestAppContext) {
-    let (_, w, mut commands) = setup(cx);
+    let (_, w, _) = setup(cx);
     w.simulate_resize(size(px(870.), px(610.)));
     click(w, "配置文件");
     let brand = w.debug_bounds("brand-drag").unwrap();
@@ -169,10 +169,5 @@ fn embedded_titlebar_keeps_controls_separate_from_page_actions(cx: &mut TestAppC
     assert_eq!(resized.right(), px(1040.));
     assert_eq!(resized.top(), px(0.));
     assert_eq!(resized.size, min.size);
-    click(w, "灯光总开关");
-    assert!(matches!(
-        commands.try_recv(),
-        Ok((_, Command::Apply(Setting::Brightness(0))))
-    ));
-    assert!(commands.try_recv().is_err());
+    assert!(w.debug_bounds("灯光总开关").is_none());
 }

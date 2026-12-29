@@ -39,18 +39,6 @@ impl Center {
         speed
     }
 
-    pub(super) fn light_switch(&self, cx: &mut Context<Self>) -> gpui::base::Switch {
-        let on = self.state.values.brightness.is_some_and(|b| b > 0);
-        let target = if on { 0 } else { self.state.preferences.last_brightness };
-        switch(
-            "灯光总开关",
-            "灯光总开关",
-            on,
-            self.pending || self.state.values.brightness.is_none(),
-            cx.listener(move |ui, _, _, cx| ui.submit(Command::Apply(Setting::Brightness(target)), cx)),
-        )
-    }
-
     pub(super) fn load_lighting(&mut self, win: &mut Window, cx: &mut App) {
         let z = self
             .state
@@ -233,9 +221,7 @@ impl Center {
             Ok(_) => hint("由后台驱动，退出后恢复设备灯效", cx),
         };
         let apply = primary_button("apply-lights", "应用灯效")
-            .disabled(
-                self.pending || draft.is_err() || self.state.lights_hidden || self.state.values.brightness == Some(0),
-            )
+            .disabled(self.pending || draft.is_err() || self.state.lights_hidden)
             .on_click(cx.listener(|ui, _, _, cx| match ui.draft(cx) {
                 Ok(lights) => ui.submit(Command::Lights(Box::new(lights)), cx),
                 Err(error) => {
@@ -246,17 +232,37 @@ impl Center {
         settings.child(row().justify_between().child(status).child(apply))
     }
 
-    pub(super) fn lights(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let mut effects = Vec::with_capacity(EFFECTS.len());
+    pub(super) fn lights(&self, compact: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let padding = px(if compact { 11. } else { 14. });
+        let brightness = self.state.values.brightness;
+        let off = brightness == Some(0);
+        let mut effects = Vec::with_capacity(EFFECTS.len() + 1);
+        effects.push(
+            chip("lamp-off", "关闭", off, self.pending || brightness.is_none(), cx)
+                .h(px(34.))
+                .px(padding)
+                .tab_stop(off)
+                .on_click(cx.listener(move |ui, _, _, cx| {
+                    if !off {
+                        ui.submit(Command::Apply(Setting::Brightness(0)), cx);
+                    }
+                })),
+        );
         for (i, (effect, name)) in EFFECTS.into_iter().enumerate() {
-            let active = self.lamp.effect == effect;
+            let active = !off && self.lamp.effect == effect;
             effects.push(
-                chip(("lamp-effect-segment", i), name, active, false, cx)
+                chip(("lamp-effect-segment", i), name, active, self.pending, cx)
                     .h(px(34.))
-                    .px(px(14.))
+                    .px(padding)
                     .tab_stop(active)
                     .on_click(cx.listener(move |ui, _, win, cx| {
-                        if active {
+                        if off {
+                            ui.submit(
+                                Command::Apply(Setting::Brightness(ui.state.preferences.last_brightness)),
+                                cx,
+                            );
+                        }
+                        if ui.lamp.effect == effect {
                             return;
                         }
                         ui.lamp.effect = effect;
@@ -281,7 +287,7 @@ impl Center {
                         .gap(px(8.)),
                 ),
             )
-            .child(self.light_settings(cx));
+            .when(!off, |el| el.child(self.light_settings(cx)));
         if let Some(dim) = &self.state.values.dimming {
             let choices = Segmented::new("dim", dim.clone())
                 .label("无线智能调光")

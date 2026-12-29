@@ -392,10 +392,7 @@ impl Render for Center {
                 1 => self.performance(cx),
                 2 => self.scroll(window, cx),
                 3 => self.buttons(window, cx),
-                4 => {
-                    actions = Some(self.light_switch(cx).into_any_element());
-                    self.lights(window, cx)
-                },
+                4 => self.lights(compact, window, cx),
                 5 => {
                     actions = Some(self.macro_actions(cx).into_any_element());
                     self.macros(cx)
