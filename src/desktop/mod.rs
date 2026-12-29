@@ -183,7 +183,7 @@ impl Center {
             level_edited: false,
             first_color,
             second_color,
-            edit_button: device_core::buttons::Button::Back,
+            edit_button: device_core::buttons::Button::Clutch,
             keyboard: cx.new(|cx| InputState::new(window, cx).placeholder("Ctrl+C")),
             clutch_dpi: cx.new(|cx| InputState::new(window, cx).default_value("400")),
             macro_id: 0,
@@ -406,7 +406,7 @@ impl Render for Center {
                 0 => self.overview(compact, cx),
                 1 => self.performance(cx),
                 2 => self.scroll(cx),
-                3 => self.buttons(cx),
+                3 => self.buttons(window, cx),
                 4 => {
                     head = head.child(self.light_switch(cx));
                     self.lights(cx)

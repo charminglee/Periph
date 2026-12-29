@@ -1,6 +1,6 @@
 use device_core::Dpi;
 use device_core::buttons::{Action, Button as Key};
-use device_core::macros::Shortcut;
+use device_core::macros::{Playback, Shortcut};
 use device_core::profiles::Edit;
 
 use super::*;
@@ -20,42 +20,6 @@ const CALLOUTS: [(Key, f32, f32, f32, f32); 13] = [
     (Key::WheelDown, 226., 546., 430., 152.),
     (Key::ScrollMode, 282., 542., 430., 174.),
     (Key::Dpi, 338., 534., 430., 196.),
-];
-
-const ACTIONS: &[(&str, &[Action])] = &[
-    (
-        "鼠标功能",
-        &[
-            Action::Mouse(Key::Left),
-            Action::Mouse(Key::Right),
-            Action::Mouse(Key::Middle),
-            Action::DoubleClick,
-            Action::Mouse(Key::Back),
-            Action::Mouse(Key::Forward),
-            Action::Mouse(Key::WheelUp),
-            Action::Mouse(Key::WheelDown),
-            Action::Mouse(Key::TiltLeft),
-            Action::Mouse(Key::TiltRight),
-            Action::ScrollMode,
-        ],
-    ),
-    (
-        "灵敏度",
-        &[Action::DpiUp, Action::DpiDown, Action::CycleDpi, Action::CycleDpiBack],
-    ),
-    ("配置文件", &[Action::CycleProfile, Action::CycleLocalBack]),
-    (
-        "多媒体",
-        &[
-            Action::VolumeUp,
-            Action::VolumeDown,
-            Action::Mute,
-            Action::PlayPause,
-            Action::Previous,
-            Action::Next,
-        ],
-    ),
-    ("其他", &[Action::Disabled]),
 ];
 
 impl Center {
@@ -99,61 +63,54 @@ impl Center {
                     .unwrap_or_else(|| action.to_string()),
                 _ => key.label().to_owned(),
             };
-            let color = if active {
-                c.accent
+            let (text, stroke, marker, dot) = if active {
+                (white(), white(), white(), c.on_accent)
             } else if custom {
-                c.success
+                (c.success, c.success.opacity(0.55), c.success, rgb(0x0A1F16).into())
             } else {
-                c.text
+                (
+                    rgb(0xD4D4D8).into(),
+                    white().opacity(0.20),
+                    c.on_inverse_muted,
+                    rgb(0x52525B).into(),
+                )
             };
-            let stroke = color.opacity(
-                if active {
-                    1.
-                } else if custom {
-                    0.55
-                } else {
-                    0.20
-                },
-            );
-            let dot = if active || custom { color } else { c.text_muted };
-            lines.push((left, y, bend, x, target_y, stroke, dot, active));
+            lines.push((left, y, bend, x, target_y, stroke, marker, active));
             let button = gpui::base::Button::new(("key", i))
                 .debug_selector(|| format!("key-{i}"))
                 .accessibility_label(format!("{}，{label}", key.label()))
                 .aria_toggled(active.into())
                 .disabled(locked || self.pending)
                 .max_w_full()
-                .h(px(34.))
-                .px(m.spacing.sm)
-                .gap(m.spacing.md)
+                .h(px(32.))
+                .px(px(10.))
+                .gap(px(12.))
                 .rounded_full()
                 .border(m.border)
-                .border_color(c.accent.opacity(if active { 0.24 } else { 0. }))
-                .bg(c.accent.opacity(if active { 0.08 } else { 0. }))
-                .text_size(ty.body.size)
-                .line_height(ty.body.line_height)
-                .font_weight(if active { ty.semibold } else { ty.medium })
-                .text_color(if active || custom { color } else { color.opacity(0.88) })
+                .border_color(white().opacity(if active { 0.24 } else { 0. }))
+                .bg(white().opacity(if active { 0.08 } else { 0. }))
+                .text_size(px(13.))
+                .line_height(px(19.5))
+                .font_weight(if active { ty.semibold } else { FontWeight::NORMAL })
+                .text_color(text)
                 .when(!left, |el| el.flex_row_reverse())
-                .when(locked, |el| el.opacity(theme.elevation.disabled_opacity))
+                .when(locked, |el| el.opacity(0.42))
                 .when(!locked && !self.pending, |el| {
                     el.cursor_pointer()
                         .focus_visible(|s| s.shadow(m.focus_ring(c.focus)))
-                        .hover(|s| s.bg(c.accent.opacity(0.10)))
+                        .when(!active, |el| el.hover(|s| s.bg(white().opacity(0.05))))
                 })
-                .child(div().min_w_0().truncate().child(label))
+                .child(div().min_w_0().max_w(px(168.)).truncate().child(label))
                 .child(
-                    row()
+                    div()
                         .flex_shrink_0()
-                        .justify_center()
-                        .size(px(16.))
+                        .size(px(8.))
                         .rounded_full()
-                        .when(active || custom, |el| el.bg(dot))
-                        .child(div().size(px(8.)).rounded_full().bg(if active || custom {
-                            c.canvas
-                        } else {
-                            c.text_muted
-                        })),
+                        .bg(dot)
+                        .when(active || custom, |el| {
+                            let ring = px(if active { 4.4 } else { 4. });
+                            el.size(ring * 4.).mx(-ring).border(ring).border_color(marker)
+                        }),
                 )
                 .on_click(cx.listener(move |ui, _, _, cx| {
                     ui.edit_button = key;
@@ -162,34 +119,29 @@ impl Center {
             labels.push(
                 row()
                     .absolute()
-                    .top(px(y - 17.))
-                    .w(relative(0.25))
-                    .when(left, |el| el.left_0().justify_end())
-                    .when(!left, |el| el.right_0())
+                    .top(px(y - 16.))
+                    .w(relative(210. / 860.))
+                    .when(left, |el| el.left(px(14.)).justify_end())
+                    .when(!left, |el| el.right(px(14.)))
                     .child(button),
             );
         }
         let guides = canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
-                let center = bounds.center().x;
+                let scale = bounds.size.width / 860.;
                 for (left, y, bend, x, target_y, stroke, dot, active) in lines {
-                    let inset = bounds.size.width * 0.25 - px(15.);
-                    let start = if left {
-                        bounds.left() + inset
-                    } else {
-                        bounds.right() - inset
-                    };
+                    let start = bounds.left() + scale * if left { 218. } else { 642. };
                     let y = bounds.top() + px(y);
-                    let end = point(center + px(x - 430.), bounds.top() + px(target_y));
+                    let end = point(bounds.left() + scale * x, bounds.top() + px(target_y));
                     let mut path = PathBuilder::stroke(px(if active { 1.6 } else { 1.1 }));
                     path.move_to(point(start, y));
-                    path.line_to(point(center + px(bend - 430.), y));
+                    path.line_to(point(bounds.left() + scale * bend, y));
                     path.line_to(end);
                     if let Ok(path) = path.build() {
                         window.paint_path(path, stroke);
                     }
-                    let diameter = px(if active { 7. } else { 4.5 });
+                    let diameter = px(if active { 7. } else { 4.4 });
                     let marker = Bounds::centered_at(end, size(diameter, diameter));
                     window.paint_quad(fill(marker, dot).corner_radii(diameter * 0.5));
                 }
@@ -200,10 +152,10 @@ impl Center {
         .size_full();
 
         Card::new()
-            .py(m.spacing.lg)
-            .px(m.spacing.xl)
+            .py(px(12.))
+            .px(px(16.))
             .items_center()
-            .bg(c.inverse_surface)
+            .bg(rgb(0x111111))
             .child(
                 row()
                     .relative()
@@ -222,15 +174,135 @@ impl Center {
             )
     }
 
-    pub(super) fn buttons(&self, cx: &mut Context<Self>) -> Div {
+    fn key_actions(&self, current: Action, disabled: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let theme = ThemeManager::current(cx);
+        let library = &self.state.library;
+        let selected = library
+            .linked_macro(&self.state.board, current)
+            .map_or(current, |item| Action::Macro(item.id));
+        let labels = |items: &[Action]| {
+            items
+                .iter()
+                .map(|&action| {
+                    let label = match action {
+                        Action::Mouse(Key::TiltLeft | Key::TiltRight) => format!("{action}（单次）"),
+                        _ => action.to_string(),
+                    };
+                    (action, label)
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut keyboard = ["Ctrl+C", "Ctrl+V", "Win", "Alt+Tab"]
+            .into_iter()
+            .filter_map(|name| {
+                Shortcut::parse(name)
+                    .ok()
+                    .map(|key| (Action::Keyboard(key), name.to_owned()))
+            })
+            .collect::<Vec<_>>();
+        keyboard.extend(labels(&[
+            Action::PlayPause,
+            Action::VolumeUp,
+            Action::VolumeDown,
+            Action::Mute,
+            Action::Previous,
+            Action::Next,
+        ]));
+        let mut macros = library
+            .macros
+            .iter()
+            .map(|item| {
+                let label = match item.playback {
+                    Playback::Once => format!("宏 · {}", item.name),
+                    mode => format!("宏 · {} · {mode}", item.name),
+                };
+                (Action::Macro(item.id), label)
+            })
+            .collect::<Vec<_>>();
+        macros.push((Action::Disabled, Action::Disabled.to_string()));
+        let groups = [
+            (
+                "鼠标动作",
+                labels(&[
+                    Action::Mouse(Key::Left),
+                    Action::Mouse(Key::Right),
+                    Action::Mouse(Key::Middle),
+                    Action::Mouse(Key::Back),
+                    Action::Mouse(Key::Forward),
+                    Action::DoubleClick,
+                    Action::Mouse(Key::WheelUp),
+                    Action::Mouse(Key::WheelDown),
+                    Action::Mouse(Key::TiltLeft),
+                    Action::Mouse(Key::TiltRight),
+                ]),
+            ),
+            (
+                "DPI 与滚轮",
+                labels(&[
+                    Action::CycleDpi,
+                    Action::CycleDpiBack,
+                    Action::DpiUp,
+                    Action::DpiDown,
+                    Key::Clutch.standard(),
+                    Action::ScrollMode,
+                ]),
+            ),
+            ("配置文件", labels(&[Action::CycleLocalBack, Action::CycleProfile])),
+            ("键盘与媒体", keyboard),
+            ("绑定宏 / 其他", macros),
+        ];
+        let mut body = column().gap(px(13.));
+        let available = |a| a != Action::CycleLocalBack || self.edit_button == Key::ScrollMode;
+        for (name, items) in groups {
+            let tab_stop = items
+                .iter()
+                .position(|&(action, _)| selected == action && available(action))
+                .or_else(|| items.iter().position(|&(action, _)| available(action)));
+            let mut choices = Vec::with_capacity(items.len());
+            for (i, (action, label)) in items.into_iter().enumerate() {
+                let id = match action {
+                    Action::Macro(id) => format!("bind-macro-{id}"),
+                    _ => format!("assign-{name}-segment-{i}"),
+                };
+                choices.push(
+                    chip(id, label, selected == action, disabled || !available(action), cx)
+                        .tab_stop(tab_stop == Some(i))
+                        .on_click(cx.listener(move |ui, _, _, cx| {
+                            if action != current {
+                                ui.assign(action, cx);
+                            }
+                        })),
+                );
+            }
+            body = body.child(
+                column()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .line_height(px(16.5))
+                            .text_color(theme.colors.on_inverse_muted)
+                            .child(name),
+                    )
+                    .child(
+                        choice_group(format!("assign-{name}"), name, choices, window, cx)
+                            .flex_wrap()
+                            .gap(px(7.)),
+                    ),
+            );
+        }
+        body
+    }
+
+    pub(super) fn buttons(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let board = &self.state.board;
         let button = self.edit_button;
         let theme = ThemeManager::current(cx);
         let m = &theme.metrics;
-        let mut page = column().gap(m.padding).child(self.button_map(cx));
+        let page = column().gap(px(14.)).child(self.button_map(cx));
         let Some(&current) = board.bindings.get(&button).filter(|&&a| a != Action::Unknown) else {
             return page.child(
-                Card::new().child(
+                card().child(
                     EmptyState::new("暂无可用映射")
                         .description(board.error.clone().unwrap_or_else(|| "请选择可修改的按键。".into())),
                 ),
@@ -248,34 +320,33 @@ impl Center {
                 None => format!("板载配置 {slot} · 左键保留主点击。改键只写入当前槽。"),
             }
         });
-        let mut actions = Section::new(button.label())
+        let actions = section(button.label())
+            .gap(px(14.))
             .action(
-                Button::new("restore-key")
-                    .label("恢复默认")
+                action_button("restore-key", "恢复默认")
                     .size(ButtonSize::Small)
                     .disabled(disabled)
                     .on_click(cx.listener(move |ui, _, _, cx| ui.assign(button.standard(), cx))),
             )
-            .child(hint(note, cx));
-        for &(name, items) in ACTIONS {
-            let mut choices = Segmented::new((ElementId::from("assign"), name), current)
-                .label(name)
-                .chips(true)
-                .wrap(true)
-                .disabled(disabled)
-                .on_change(cx.listener(|ui, &action, _, cx| ui.assign(action, cx)));
-            for &action in items {
-                choices = choices.option_disabled(
-                    action.to_string(),
-                    action,
-                    action == Action::CycleLocalBack && button != Key::ScrollMode,
-                );
-            }
-            actions = actions.child(column().gap(m.spacing.sm).child(hint(name, cx)).child(choices));
-        }
-
-        page = page.child(
-            actions
+            .child(self.key_actions(current, disabled, window, cx).mb(px(12.)));
+        page.child(actions).child(
+            card()
+                .gap(px(12.))
+                .child(hint(note, cx))
+                .child(hint(
+                    if self.state.library.macros.is_empty() {
+                        "先在「宏」页新建或录制宏。".into()
+                    } else {
+                        format!(
+                            "点击宏写入鼠标。{}",
+                            board
+                                .macro_space
+                                .map(|n| format!("板载剩余 {n} 字节"))
+                                .unwrap_or_default()
+                        )
+                    },
+                    cx,
+                ))
                 .when(button == Key::ScrollMode, |g| {
                     g.child(hint(
                         "启用反向循环后，松开按键切到上一份本地配置，需要托盘后台运行。",
@@ -287,10 +358,14 @@ impl Center {
                     row()
                         .gap(m.spacing.md)
                         .child("键盘")
-                        .child(div().flex_1().min_w_0().child(TextInput::new(&self.keyboard)))
                         .child(
-                            Button::new("set-key")
-                                .label("绑定按键或组合键")
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(TextInput::new(&self.keyboard).surface(Surface::Inverse)),
+                        )
+                        .child(
+                            action_button("set-key", "绑定按键或组合键")
                                 .disabled(disabled)
                                 .on_click(cx.listener(|ui, _, _, cx| {
                                     match Shortcut::parse(&ui.keyboard.read(cx).value()) {
@@ -307,10 +382,14 @@ impl Center {
                     row()
                         .gap(m.spacing.md)
                         .child("DPI")
-                        .child(div().flex_1().min_w_0().child(TextInput::new(&self.clutch_dpi)))
                         .child(
-                            Button::new("set-clutch")
-                                .label("按住切换 DPI")
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(TextInput::new(&self.clutch_dpi).surface(Surface::Inverse)),
+                        )
+                        .child(
+                            action_button("set-clutch", "按住切换 DPI")
                                 .disabled(disabled)
                                 .on_click(cx.listener(|ui, _, _, cx| {
                                     if let Ok(v) = ui.clutch_dpi.read(cx).value().trim().parse() {
@@ -322,35 +401,6 @@ impl Center {
                                 })),
                         ),
                 ),
-        );
-        let mut macros = row().flex_wrap().gap(m.spacing.md);
-        for item in &self.state.library.macros {
-            let id = item.id;
-            macros = macros.child(
-                Button::new(("bind-macro", id as usize))
-                    .label(format!("{} · {}", item.name, item.playback))
-                    .size(ButtonSize::Small)
-                    .disabled(disabled)
-                    .on_click(cx.listener(move |ui, _, _, cx| ui.assign(Action::Macro(id), cx))),
-            );
-        }
-        page.child(
-            Section::new("绑定宏")
-                .child(hint(
-                    if self.state.library.macros.is_empty() {
-                        "先在「宏」页新建或录制宏。".into()
-                    } else {
-                        format!(
-                            "点击宏写入鼠标。{}",
-                            board
-                                .macro_space
-                                .map(|n| format!("板载剩余 {n} 字节"))
-                                .unwrap_or_default()
-                        )
-                    },
-                    cx,
-                ))
-                .child(macros),
         )
     }
 }

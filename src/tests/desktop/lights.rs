@@ -10,9 +10,9 @@ fn button_map_keeps_left_click_locked_and_assigns_the_selected_key(cx: &mut Test
     click(w, "key-7");
     click(w, "key-0");
     w.update(|_, cx| assert_eq!(view.read(cx).edit_button, Key::Right));
-    click(w, "assign-配置文件-segment-1");
+    click(w, "assign-配置文件-segment-0");
     assert!(commands.try_recv().is_err());
-    click(w, "assign-灵敏度-segment-2");
+    click(w, "assign-DPI 与滚轮-segment-0");
     let (
         _,
         Command::Edit {

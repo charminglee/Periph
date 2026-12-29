@@ -23,6 +23,90 @@ pub(super) fn primary_button(id: impl Into<ElementId>, label: impl Into<SharedSt
     Button::new(id).label(label).variant(ButtonVariant::Primary)
 }
 
+pub(super) fn chip(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    active: bool,
+    disabled: bool,
+    cx: &App,
+) -> gpui::base::Button {
+    let id = id.into();
+    let label = label.into();
+    let theme = ThemeManager::current(cx);
+    let c = theme.colors;
+    gpui::base::Button::new(id.clone())
+        .debug_selector(|| id.to_string())
+        .accessibility_label(label.clone())
+        .aria_toggled(active.into())
+        .disabled(disabled)
+        .flex_shrink_0()
+        .max_w_full()
+        .h(px(32.))
+        .px(px(11.))
+        .rounded(theme.metrics.radius.sm)
+        .border_1()
+        .border_color(if active { c.accent } else { c.rule })
+        .bg(if active { c.accent } else { rgb(0x151518).into() })
+        .text_size(px(12.))
+        .line_height(px(18.))
+        .text_color(if active { c.on_accent } else { c.text_muted })
+        .when(active, |el| el.font_weight(FontWeight::SEMIBOLD))
+        .when(disabled, |el| el.opacity(0.35))
+        .when(!disabled, |el| {
+            el.cursor_pointer()
+                .focus_visible(|s| s.shadow(theme.metrics.focus_ring(c.focus)))
+                .hover(move |s| {
+                    if active {
+                        s.bg(c.accent_hover).border_color(c.accent_hover)
+                    } else {
+                        s.bg(c.surface_muted).border_color(c.border).text_color(c.text)
+                    }
+                })
+        })
+        .child(div().min_w_0().truncate().child(label))
+}
+
+pub(super) fn choice_group(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    buttons: impl IntoIterator<Item=gpui::base::Button>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let id = id.into();
+    let mut group = row()
+        .id(id.clone())
+        .role(Role::Group)
+        .aria_label(label)
+        .debug_selector(|| id.to_string());
+    let mut handles = Vec::new();
+    for (index, button) in buttons.into_iter().enumerate() {
+        let focus = window
+            .use_keyed_state((id.clone(), format!("option-{index}")), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let disabled = button.is_disabled();
+        group = group.child(button.track_focus(&focus));
+        if !disabled {
+            handles.push(focus);
+        }
+    }
+    group.on_key_down(move |event, window, cx| {
+        if event.keystroke.modifiers.modified() || window.default_prevented() {
+            return;
+        }
+        if let Some(index) = handles.iter().position(|h| h.is_focused(window)) {
+            let step = match event.keystroke.key.as_str() {
+                "right" => 1,
+                "left" => handles.len() - 1,
+                _ => return,
+            };
+            window.focus(&handles[(index + step) % handles.len()], cx);
+            cx.stop_propagation();
+        }
+    })
+}
+
 #[derive(IntoElement)]
 struct SwitchFace(bool);
 
