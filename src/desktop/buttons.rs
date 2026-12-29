@@ -22,6 +22,16 @@ const CALLOUTS: [(Key, f32, f32, f32, f32); 13] = [
     (Key::Dpi, 338., 534., 430., 196.),
 ];
 
+fn binding_group(name: &'static str, cx: &App) -> Div {
+    column().gap(px(6.)).child(
+        div()
+            .text_size(px(11.))
+            .line_height(px(16.5))
+            .text_color(ThemeManager::current(cx).colors.on_inverse_muted)
+            .child(name),
+    )
+}
+
 impl Center {
     fn assign(&mut self, action: Action, cx: &mut Context<Self>) {
         let board = &self.state.board;
@@ -175,7 +185,6 @@ impl Center {
     }
 
     fn key_actions(&self, current: Action, disabled: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let theme = ThemeManager::current(cx);
         let library = &self.state.library;
         let selected = library
             .linked_macro(&self.state.board, current)
@@ -274,22 +283,11 @@ impl Center {
                         })),
                 );
             }
-            body = body.child(
-                column()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .line_height(px(16.5))
-                            .text_color(theme.colors.on_inverse_muted)
-                            .child(name),
-                    )
-                    .child(
-                        choice_group(format!("assign-{name}"), name, choices, window, cx)
-                            .flex_wrap()
-                            .gap(px(7.)),
-                    ),
-            );
+            body = body.child(binding_group(name, cx).child(
+                choice_group(format!("assign-{name}"), name, choices, window, cx)
+                    .flex_wrap()
+                    .gap(px(7.)),
+            ));
         }
         body
     }
@@ -297,8 +295,18 @@ impl Center {
     pub(super) fn buttons(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let board = &self.state.board;
         let button = self.edit_button;
-        let theme = ThemeManager::current(cx);
-        let m = &theme.metrics;
+        let gap = ThemeManager::current(cx).metrics.spacing.md;
+        let input_row = |input: &Entity<InputState>, action: Button| {
+            row()
+                .gap(gap)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(TextInput::new(input).surface(Surface::Inverse)),
+                )
+                .child(action)
+        };
         let page = column().gap(px(14.)).child(self.button_map(cx));
         let Some(&current) = board.bindings.get(&button).filter(|&&a| a != Action::Unknown) else {
             return page.child(
@@ -309,97 +317,48 @@ impl Center {
             );
         };
         let disabled = self.pending || board.active.is_none();
-        let note = board.error.clone().unwrap_or_else(|| {
-            let slot = board.active.map_or("—".into(), |s| s.to_string());
-            match self
-                .state
-                .current_profile
-                .and_then(|id| self.state.library.profile(id).ok())
-            {
-                Some(p) => format!("板载配置 {slot} · 左键保留主点击。改键会同步到本地配置「{}」。", p.name),
-                None => format!("板载配置 {slot} · 左键保留主点击。改键只写入当前槽。"),
-            }
-        });
-        let actions = section(button.label())
-            .gap(px(14.))
-            .action(
-                action_button("restore-key", "恢复默认")
-                    .disabled(disabled)
-                    .on_click(cx.listener(move |ui, _, _, cx| ui.assign(button.standard(), cx))),
-            )
-            .child(self.key_actions(current, disabled, window, cx).mb(px(12.)));
-        page.child(actions).child(
-            card()
-                .gap(px(12.))
-                .child(hint(note, cx))
-                .child(hint(
-                    if self.state.library.macros.is_empty() {
-                        "先在「宏」页新建或录制宏。".into()
-                    } else {
-                        format!(
-                            "点击宏写入鼠标。{}",
-                            board
-                                .macro_space
-                                .map(|n| format!("板载剩余 {n} 字节"))
-                                .unwrap_or_default()
-                        )
-                    },
-                    cx,
-                ))
+        page.child(
+            section(button.label())
+                .action(
+                    action_button("restore-key", "恢复默认")
+                        .disabled(disabled)
+                        .on_click(cx.listener(move |ui, _, _, cx| ui.assign(button.standard(), cx))),
+                )
+                .child(self.key_actions(current, disabled, window, cx))
+                .when_some(board.error.clone(), |g, error| g.child(hint(error, cx)))
                 .when(button == Key::ScrollMode, |g| {
                     g.child(hint(
                         "启用反向循环后，松开按键切到上一份本地配置，需要托盘后台运行。",
                         cx,
                     ))
                 })
-                .child(Divider::new())
-                .child(
-                    row()
-                        .gap(m.spacing.md)
-                        .child("键盘")
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(TextInput::new(&self.keyboard).surface(Surface::Inverse)),
-                        )
-                        .child(
-                            action_button("set-key", "绑定按键或组合键")
-                                .disabled(disabled)
-                                .on_click(cx.listener(|ui, _, _, cx| {
-                                    match Shortcut::parse(&ui.keyboard.read(cx).value()) {
-                                        Ok(k) => ui.assign(Action::Keyboard(k), cx),
-                                        Err(e) => {
-                                            ui.message = Err(e.to_string());
-                                            cx.notify()
-                                        },
-                                    }
-                                })),
-                        ),
-                )
-                .child(
-                    row()
-                        .gap(m.spacing.md)
-                        .child("DPI")
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(TextInput::new(&self.clutch_dpi).surface(Surface::Inverse)),
-                        )
-                        .child(
-                            action_button("set-clutch", "按住切换 DPI")
-                                .disabled(disabled)
-                                .on_click(cx.listener(|ui, _, _, cx| {
-                                    if let Ok(v) = ui.clutch_dpi.read(cx).value().trim().parse() {
-                                        ui.assign(Action::Clutch(Dpi { x: v, y: v }), cx)
-                                    } else {
-                                        ui.message = Err("请填写 100～35000 之间的 DPI".into());
-                                        cx.notify()
-                                    }
-                                })),
-                        ),
-                ),
+                .child(binding_group("键盘", cx).child(input_row(
+                    &self.keyboard,
+                    action_button("set-key", "绑定按键或组合键")
+                        .disabled(disabled)
+                        .on_click(cx.listener(|ui, _, _, cx| {
+                            match Shortcut::parse(&ui.keyboard.read(cx).value()) {
+                                Ok(k) => ui.assign(Action::Keyboard(k), cx),
+                                Err(e) => {
+                                    ui.message = Err(e.to_string());
+                                    cx.notify()
+                                },
+                            }
+                        })),
+                )))
+                .child(binding_group("DPI", cx).child(input_row(
+                    &self.clutch_dpi,
+                    action_button("set-clutch", "按住切换 DPI")
+                        .disabled(disabled)
+                        .on_click(cx.listener(|ui, _, _, cx| {
+                            if let Ok(v) = ui.clutch_dpi.read(cx).value().trim().parse() {
+                                ui.assign(Action::Clutch(Dpi { x: v, y: v }), cx)
+                            } else {
+                                ui.message = Err("请填写 100～35000 之间的 DPI".into());
+                                cx.notify()
+                            }
+                        })),
+                ))),
         )
     }
 }
