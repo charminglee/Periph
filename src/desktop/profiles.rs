@@ -16,12 +16,46 @@ impl Center {
     pub(super) fn load_profile(&mut self, id: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
         self.profile_id = id;
         let p = id.and_then(|id| self.state.library.profile(id).ok());
-        self.profile_name.update(cx, |s, cx| {
-            s.set_value(p.map(|p| p.name.clone()).unwrap_or_default(), window, cx)
-        });
         self.programs.update(cx, |s, cx| {
             s.set_value(p.map(|p| p.programs.join("\n")).unwrap_or_default(), window, cx)
         });
+        cx.notify();
+    }
+
+    fn available_profile_name(&self, base: &str, mut n: usize) -> String {
+        loop {
+            let name = if n == 0 { base.to_owned() } else { format!("{base} {n}") };
+            let key = name.to_lowercase();
+            if self.state.library.profiles.iter().all(|p| p.name.to_lowercase() != key) {
+                return name;
+            }
+            n = (n + 1).max(2);
+        }
+    }
+
+    fn valid_profile_name(&self, id: u32, cx: &App) -> Option<String> {
+        let name = self.profile_name.read(cx).value().trim().to_owned();
+        let profiles = &self.state.library.profiles;
+        let key = name.to_lowercase();
+        (!name.is_empty()
+            && name.len() <= 96
+            && !name.chars().any(char::is_control)
+            && profiles.iter().all(|p| p.id == id || p.name.to_lowercase() != key))
+        .then_some(name)
+    }
+
+    pub(super) fn rename_profile(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.renaming else { return };
+        let Some(name) = self.valid_profile_name(id, cx) else {
+            return;
+        };
+        if self.pending {
+            return;
+        }
+        self.renaming = None;
+        if self.state.library.profile(id).is_ok_and(|p| p.name != name) {
+            self.edit(Edit::Rename { id, name }, cx);
+        }
         cx.notify();
     }
 
@@ -70,16 +104,8 @@ impl Center {
                 primary_button("capture", "以当前设置新建")
                     .disabled(disabled)
                     .on_click(cx.listener(|ui, _, _, cx| {
-                        let mut name = ui.profile_name.read(cx).value().trim().to_string();
-                        let profiles = &ui.state.library.profiles;
-                        if name.is_empty() || profiles.iter().any(|p| p.name == name) {
-                            let mut n = profiles.len() + 1;
-                            name = format!("配置 {n}");
-                            while profiles.iter().any(|p| p.name == name) {
-                                n += 1;
-                                name = format!("配置 {n}");
-                            }
-                        }
+                        let n = ui.state.library.profiles.len() + 1;
+                        let name = ui.available_profile_name("配置", n);
                         ui.edit(Edit::Capture { id: None, name }, cx)
                     })),
             )
@@ -89,14 +115,43 @@ impl Center {
         let theme = ThemeManager::current(cx);
         let library = &self.state.library;
         let online = self.state.connection == Connection::Online;
-        let manual = library
-            .manual
-            .filter(|&id| Some(id) != self.state.current_profile)
-            .and_then(|id| library.profile(id).ok());
         let mut list = column().gap(px(8.));
         for p in &library.profiles {
             let id = p.id;
             let active = self.state.current_profile == Some(id);
+            let line = library_row(self.profile_id == Some(id), cx);
+            if self.renaming == Some(id) {
+                let invalid = self.valid_profile_name(id, cx).is_none();
+                list = list.child(
+                    line.child(
+                        div().flex_1().min_w_0().child(
+                            TextInput::new(&self.profile_name)
+                                .surface(Surface::Inverse)
+                                .invalid(invalid)
+                                .disabled(self.pending),
+                        ),
+                    )
+                    .child(
+                        Button::new("confirm-rename")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Small)
+                            .icon_only(IconName::Check, "确认修改")
+                            .disabled(self.pending || invalid)
+                            .on_click(cx.listener(|ui, _, _, cx| ui.rename_profile(cx))),
+                    )
+                    .child(
+                        Button::new("cancel-rename")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Small)
+                            .icon_only(IconName::X, "取消修改")
+                            .on_click(cx.listener(|ui, _, _, cx| {
+                                ui.renaming = None;
+                                cx.notify();
+                            })),
+                    ),
+                );
+                continue;
+            }
             let item = gpui::base::Button::new(("profile", id as usize))
                 .accessibility_label(p.name.clone())
                 .focus_visible(|style| style.shadow(theme.metrics.focus_ring(theme.colors.focus)))
@@ -113,6 +168,22 @@ impl Center {
                         .child(p.name.clone()),
                 )
                 .on_click(cx.listener(move |ui, _, w, cx| ui.load_profile(Some(id), w, cx)));
+            let rename = Button::new(("rename-profile", id as usize))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Small)
+                .icon_only(IconName::Pencil, "修改配置名称")
+                .disabled(self.pending)
+                .on_click(cx.listener(move |ui, _, window, cx| {
+                    if let Ok(p) = ui.state.library.profile(id) {
+                        ui.renaming = Some(id);
+                        ui.profile_name.update(cx, |input, cx| {
+                            input.set_value(p.name.clone(), window, cx);
+                            input.focus(window, cx);
+                            input.select_all(window, cx);
+                        });
+                        cx.notify();
+                    }
+                }));
             let activate = if active {
                 primary_button(("activate", id as usize), "生效中")
             } else {
@@ -120,42 +191,27 @@ impl Center {
             }
             .disabled(self.pending || !online)
             .on_click(cx.listener(move |ui, _, _, cx| ui.edit(Edit::Activate(id), cx)));
-            list = list.child(library_row(self.profile_id == Some(id), cx).child(item).child(activate));
+            list = list.child(line.child(item).child(rename).child(activate));
         }
-        let mut local = section("本地配置").flex_1().when_some(manual, |section, p| {
-            section.action(hint(format!("手动 · {}", p.name), cx).max_w(px(135.)).truncate())
-        });
+        let mut local = section("本地配置").flex_1();
         if !library.profiles.is_empty() {
             local = local.child(list);
         }
-        let name = TextInput::new(&self.profile_name)
-            .surface(Surface::Inverse)
-            .disabled(self.pending);
         if let Some(id) = self.profile_id {
             local = local.child(
                 row()
                     .gap(px(6.))
-                    .flex_wrap()
-                    .child(div().flex_1().min_w(px(90.)).child(name))
-                    .child(
-                        action_button("rename", "改名")
-                            .size(ButtonSize::Compact)
-                            .disabled(self.pending)
-                            .on_click(cx.listener(move |ui, _, _, cx| {
-                                let name = ui.profile_name.read(cx).value().trim().to_string();
-                                ui.edit(Edit::Rename { id, name }, cx)
-                            })),
-                    )
+                    .justify_end()
                     .child(
                         action_button("copy", "复制")
                             .size(ButtonSize::Compact)
                             .disabled(self.pending)
                             .on_click(cx.listener(move |ui, _, _, cx| {
-                                let mut name = ui.profile_name.read(cx).value().trim().to_string();
-                                if ui.state.library.profile(id).is_ok_and(|p| p.name == name) {
-                                    name.push_str(" 副本")
+                                if let Ok(p) = ui.state.library.profile(id) {
+                                    let base = &p.name[..p.name.floor_char_boundary(84)];
+                                    let name = ui.available_profile_name(&format!("{base} 副本"), 0);
+                                    ui.edit(Edit::Duplicate { id, name }, cx);
                                 }
-                                ui.edit(Edit::Duplicate { id, name }, cx)
                             })),
                     )
                     .child(
@@ -181,9 +237,7 @@ impl Center {
                     )),
             );
         } else {
-            local = local
-                .child(name)
-                .child(hint("连接鼠标后，点击「以当前设置新建」保存本地副本。", cx));
+            local = local.child(hint("连接鼠标后，点击「以当前设置新建」保存本地副本。", cx));
         }
         local
     }
@@ -295,7 +349,7 @@ impl Center {
         if let Some(slot) = free {
             menu = menu.option("new-slot", format!("槽 {slot} · 保存到空槽"), Some((slot, true)));
         }
-        let write = action_button("write-slot", "写入").size(ButtonSize::Small).disabled(
+        let write = action_button("write-slot", "写入").disabled(
             self.pending
                 || self.profile_id.is_none()
                 || board.error.is_some()
@@ -341,8 +395,7 @@ impl Center {
                 .child(library_editor(&self.programs, "关联程序", self.pending, cx))
                 .child(
                     row()
-                        .gap(px(10.))
-                        .child(hint(format!("关联到「{}」", p.name), cx).flex_1().min_w_0().truncate())
+                        .justify_end()
                         .child(
                             primary_button("save-programs", "保存关联")
                                 .disabled(self.pending)

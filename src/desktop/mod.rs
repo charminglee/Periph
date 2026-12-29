@@ -84,6 +84,7 @@ pub struct Center {
     capture_focus: FocusHandle,
     recording:     Option<macros::Recording>,
     profile_id:    Option<u32>,
+    renaming:      Option<u32>,
     profile_name:  Entity<InputState>,
     programs:      Entity<TextareaState>,
 }
@@ -146,6 +147,15 @@ impl Center {
             })
             .detach();
         }
+        let profile_name = cx.new(|cx| InputState::new(window, cx).placeholder("配置名称"));
+        cx.subscribe(&profile_name, |ui, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                ui.rename_profile(cx);
+            } else if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
         let capture_focus = cx.focus_handle();
         cx.on_blur(&capture_focus, window, |ui, window, cx| ui.stop_recording(window, cx))
             .detach();
@@ -191,7 +201,8 @@ impl Center {
             capture_focus,
             recording: None,
             profile_id: None,
-            profile_name: cx.new(|cx| InputState::new(window, cx).placeholder("配置名称")),
+            renaming: None,
+            profile_name,
             programs: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .soft_wrap(false)
@@ -218,13 +229,18 @@ impl Center {
             if library_changed || self.page == 6 {
                 nyui::close_dialog(window, cx);
             }
+            if let Some(id) = self.renaming
+                && library.profile(id).is_err()
+            {
+                self.renaming = None;
+            }
             let profile = if !reset && library.profiles.len() > prev.library.profiles.len() {
                 library.profiles.last().map(|p| p.id)
             } else if switched
                 && current.is_some()
                 && let Some(id) = self.profile_id
                 && let Ok(p) = prev.library.profile(id)
-                && self.profile_name.read(cx).value().trim() == p.name
+                && self.renaming.is_none()
                 && parse_programs(&self.programs.read(cx).value()).is_ok_and(|entries| entries == p.programs)
             {
                 current

@@ -171,3 +171,43 @@ fn multiline_editors_accept_keyboard_input_and_preserve_drafts_across_pages(cx: 
     });
     assert!(commands.try_recv().is_err());
 }
+
+#[gpui::test]
+fn inline_rename_targets_its_row_and_keeps_the_program_draft(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    click(w, "配置文件");
+    w.update(|window, cx| {
+        view.update(cx, |ui, cx| {
+            let mut state = ui.state.clone();
+            let library = Arc::make_mut(&mut state.library);
+            library.revision += 1;
+            library.profiles.push(Profile {
+                id:       2,
+                name:     "游戏".into(),
+                programs: vec![],
+                preset:   Default::default(),
+            });
+            ui.sync(state, false, window, cx);
+            ui.load_profile(Some(1), window, cx);
+        });
+    });
+    click(w, "关联程序");
+    w.simulate_input("edit.exe");
+    assert!(w.debug_bounds("rename").is_none());
+    click(w, "rename-profile-2");
+    click(w, "cancel-rename");
+    assert!(commands.try_recv().is_err());
+    click(w, "rename-profile-2");
+    w.simulate_input("新名称");
+    w.simulate_keystrokes("enter");
+    w.run_until_parked();
+    assert!(matches!(
+        commands.try_recv(),
+        Ok((_, Command::Edit { edit: Edit::Rename { id: 2, name }, .. })) if name == "新名称"
+    ));
+    w.update(|_, cx| {
+        let ui = view.read(cx);
+        assert_eq!(ui.profile_id, Some(1));
+        assert_eq!(ui.programs.read(cx).value(), "edit.exe");
+    });
+}
