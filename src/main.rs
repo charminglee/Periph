@@ -154,6 +154,7 @@ fn main() {
             let options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some("外设中心".into()),
+                    appears_transparent: true,
                     ..Default::default()
                 }),
                 display_id: saved.as_ref().map(|state| state.display_id),

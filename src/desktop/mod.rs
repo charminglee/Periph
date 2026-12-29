@@ -369,14 +369,7 @@ impl Render for Center {
         let online = self.state.connection == Connection::Online;
         let available = online || (self.connected && matches!(self.page, 5 | 6));
         let compact = window.viewport_size().width < px(980.);
-        let mut head = row().justify_between().gap(px(16.)).child(
-            div()
-                .font_family(theme::DISPLAY)
-                .text_size(ty.heading.size)
-                .line_height(ty.heading.line_height)
-                .font_weight(ty.heading.weight)
-                .child(PAGES[self.page]),
-        );
+        let mut actions = None;
         let content = if !available {
             column().mt(px(60.)).child(
                 EmptyState::new(self.status())
@@ -408,19 +401,19 @@ impl Render for Center {
                 2 => self.scroll(window, cx),
                 3 => self.buttons(window, cx),
                 4 => {
-                    head = head.child(self.light_switch(cx));
+                    actions = Some(self.light_switch(cx).into_any_element());
                     self.lights(window, cx)
                 },
                 5 => {
-                    head = head.child(self.macro_actions(cx));
+                    actions = Some(self.macro_actions(cx).into_any_element());
                     self.macros(cx)
                 },
                 6 => {
-                    head = head.child(self.profile_actions(cx));
+                    actions = Some(self.profile_actions(cx).into_any_element());
                     self.profiles(cx)
                 },
                 _ => {
-                    head = head.child(
+                    actions = Some(
                         row()
                             .id("power-status")
                             .gap(px(12.))
@@ -437,7 +430,8 @@ impl Render for Center {
                                     .font_family(ty.mono_family.clone())
                                     .text_color(colors.success)
                                     .child(format!("电量 {}", self.battery())),
-                            ),
+                            )
+                            .into_any_element(),
                     );
                     self.power(cx)
                 },
@@ -455,10 +449,7 @@ impl Render for Center {
             .w_full()
             .min_w_0()
             .px(px(if compact { 18. } else { 26. }))
-            .pt(px(22.))
             .pb(px(32.))
-            .gap(px(18.))
-            .child(head)
             .child(content);
         row()
             .relative()
@@ -474,12 +465,14 @@ impl Render for Center {
                     .min_w_0()
                     .flex_1()
                     .h_full()
+                    .child(self.page_header(actions, compact, cx))
                     .child(ScrollArea::new(("content", self.page)).flex_1().child(main))
                     .when(!notice && !message.is_empty(), |el| {
                         let color = if error { colors.danger } else { colors.text_muted };
                         el.child(hint(message.clone(), cx).text_color(color).py_2().px_5())
                     }),
             )
+            .child(Self::titlebar(window, cx))
             .when(notice, |el| {
                 let view = cx.weak_entity();
                 let text = message.clone();

@@ -112,6 +112,7 @@ fn device_menu_and_offline_recovery_work_at_minimum_size(cx: &mut TestAppContext
     let (view, w, mut commands) = setup(cx);
     w.simulate_resize(size(px(870.), px(610.)));
     click(w, "device-switcher");
+    assert!(w.debug_bounds("devices-refresh").is_some());
     click(w, "auto");
     assert!(matches!(commands.try_recv(), Ok((3, Command::Autostart(true)))));
     w.update(|window, cx| {
@@ -131,4 +132,47 @@ fn device_menu_and_offline_recovery_work_at_minimum_size(cx: &mut TestAppContext
     assert!(w.debug_bounds("record").is_some());
     click(w, "电源");
     assert!(w.debug_bounds("reconnect").is_some());
+}
+
+#[gpui::test]
+fn embedded_titlebar_keeps_controls_separate_from_page_actions(cx: &mut TestAppContext) {
+    let (_, w, mut commands) = setup(cx);
+    w.simulate_resize(size(px(870.), px(610.)));
+    click(w, "配置文件");
+    let brand = w.debug_bounds("brand-drag").unwrap();
+    assert!(w.debug_bounds("refresh").is_none());
+    let drag = w.debug_bounds("titlebar-drag").unwrap();
+    let first = w.debug_bounds("overwrite").unwrap();
+    let last = w.debug_bounds("capture").unwrap();
+    let min = w.debug_bounds("window-min").unwrap();
+    let max = w.debug_bounds("window-max").unwrap();
+    let close = w.debug_bounds("window-close").unwrap();
+    assert!(brand.right() <= drag.left());
+    assert!(drag.size.width >= px(120.) && drag.right() <= first.left());
+    assert!(last.top() > close.bottom());
+    assert_eq!(last.right(), px(852.));
+    assert_eq!(min.size, size(px(46.), px(32.)));
+    assert_eq!(min.right(), max.left());
+    assert_eq!(max.right(), close.left());
+    assert_eq!(close.right(), px(870.));
+    assert_eq!(close.top(), px(0.));
+    assert_eq!(brand.top(), close.top());
+    assert_eq!(brand.bottom(), px(64.));
+    assert_eq!(drag.top(), close.bottom());
+    assert_eq!(drag.size.height, px(44.));
+    assert_eq!(brand.bottom(), w.debug_bounds("设备概览").unwrap().top());
+    click(w, "灯光");
+    assert_eq!(close, w.debug_bounds("window-close").unwrap());
+    w.simulate_resize(size(px(1040.), px(732.)));
+    w.run_until_parked();
+    let resized = w.debug_bounds("window-close").unwrap();
+    assert_eq!(resized.right(), px(1040.));
+    assert_eq!(resized.top(), px(0.));
+    assert_eq!(resized.size, min.size);
+    click(w, "灯光总开关");
+    assert!(matches!(
+        commands.try_recv(),
+        Ok((_, Command::Apply(Setting::Brightness(0))))
+    ));
+    assert!(commands.try_recv().is_err());
 }
