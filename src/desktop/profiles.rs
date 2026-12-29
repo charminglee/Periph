@@ -111,7 +111,7 @@ impl Center {
             )
     }
 
-    fn local_profiles(&self, cx: &mut Context<Self>) -> Section {
+    fn local_profiles(&self, cx: &mut Context<Self>) -> Card {
         let theme = ThemeManager::current(cx);
         let library = &self.state.library;
         let online = self.state.connection == Connection::Online;
@@ -193,7 +193,12 @@ impl Center {
             .on_click(cx.listener(move |ui, _, _, cx| ui.edit(Edit::Activate(id), cx)));
             list = list.child(line.child(item).child(rename).child(activate));
         }
-        let mut local = section("本地配置").flex_1();
+        let mut local = card().flex_1().child(library_header(
+            "本地配置",
+            "本地配置说明",
+            "切换会写入当前槽。复制时不带程序关联。",
+            cx,
+        ));
         if !library.profiles.is_empty() {
             local = local.child(list);
         }
@@ -229,12 +234,7 @@ impl Center {
                                     );
                                 }
                             })),
-                    )
-                    .child(library_help(
-                        "本地配置说明",
-                        "切换会写入当前槽。复制时不带程序关联。",
-                        cx,
-                    )),
+                    ),
             );
         } else {
             local = local.child(hint("连接鼠标后，点击「以当前设置新建」保存本地副本。", cx));
@@ -242,12 +242,20 @@ impl Center {
         local
     }
 
-    fn onboard_profiles(&self, cx: &mut Context<Self>) -> Section {
+    fn onboard_profiles(&self, cx: &mut Context<Self>) -> Card {
         let theme = ThemeManager::current(cx);
         let board = &self.state.board;
-        let mut card = section("鼠标板载配置").flex_1();
+        let mut card = card().flex_1();
+        let header = library_header(
+            "鼠标板载配置",
+            "板载配置说明",
+            "点击槽位即可切换。写入时使用左侧选中的本地配置。",
+            cx,
+        );
         if self.state.connection != Connection::Online {
-            return card.child(EmptyState::new("鼠标未连接").description("连接后可以查看和写入板载槽位。"));
+            return card
+                .child(header)
+                .child(EmptyState::new("鼠标未连接").description("连接后可以查看和写入板载槽位。"));
         }
         let write_menu = SelectMenu::single(
             "write-target",
@@ -355,22 +363,10 @@ impl Center {
                 || board.error.is_some()
                 || (board.slots.is_empty() && free.is_none()),
         );
-        card = card
-            .action(
-                row()
-                    .gap(px(6.))
-                    .child(library_help(
-                        "板载配置说明",
-                        "点击槽位即可切换。写入时使用左侧选中的本地配置。",
-                        cx,
-                    ))
-                    .child(
-                        Select::new(write, "选择写入槽位")
-                            .trigger_with(|button, open, _, _| button.toggled(open))
-                            .menu(menu),
-                    ),
-            )
-            .child(list);
+        let write = Select::new(write, "选择写入槽位")
+            .trigger_with(|button, open, _, _| button.toggled(open))
+            .menu(menu);
+        card = card.child(header.child(write)).child(list);
         if let Some(err) = &board.error {
             card = card.child(hint(err.clone(), cx));
         }
@@ -379,7 +375,8 @@ impl Center {
 
     pub(super) fn profiles(&self, cx: &mut Context<Self>) -> Div {
         let library = &self.state.library;
-        let help = library_help(
+        let header = library_header(
+            "前台程序关联",
             "前台程序关联说明",
             concat!(
                 "前台程序变化时，自动切换到与它关联的配置。未匹配时保持当前配置。\n",
@@ -388,7 +385,7 @@ impl Center {
             ),
             cx,
         );
-        let mut automatic = section("前台程序关联").action(help);
+        let mut automatic = card().child(header);
         if let Some(p) = self.profile_id.and_then(|id| library.profile(id).ok()) {
             let id = p.id;
             automatic = automatic
@@ -460,10 +457,20 @@ pub(super) fn library_delete(id: impl Into<ElementId>, disabled: bool, cx: &App)
         .child("删除")
 }
 
-pub(super) fn library_help(label: &'static str, text: &'static str, cx: &App) -> gpui::base::Popover {
+pub(super) fn library_header(name: &'static str, label: &'static str, text: &'static str, cx: &App) -> Div {
     let theme = ThemeManager::current(cx);
     let c = theme.colors;
-    gpui::base::Popover::new(label)
+    let ty = &theme.typography;
+    let heading = div()
+        .debug_selector(|| name.to_owned())
+        .min_w_0()
+        .truncate()
+        .text_size(ty.label.size)
+        .line_height(ty.label.line_height)
+        .font_weight(ty.semibold)
+        .text_color(c.text)
+        .child(name);
+    let help = gpui::base::Popover::new(label)
         .offset(px(4.))
         .trigger(
             gpui::base::Button::new("help")
@@ -480,5 +487,6 @@ pub(super) fn library_help(label: &'static str, text: &'static str, cx: &App) ->
             popup_menu_surface(&theme, px(0.), 1., false, hint(text, cx))
                 .w(px(320.))
                 .p(px(12.))
-        })
+        });
+    row().gap(px(4.)).child(heading).child(help).child(div().flex_1())
 }

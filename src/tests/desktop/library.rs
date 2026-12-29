@@ -211,3 +211,24 @@ fn inline_rename_targets_its_row_and_keeps_the_program_draft(cx: &mut TestAppCon
         assert_eq!(ui.programs.read(cx).value(), "edit.exe");
     });
 }
+
+#[gpui::test]
+fn help_icons_follow_their_library_headings(cx: &mut TestAppContext) {
+    let (_, w, _) = setup(cx);
+    w.simulate_resize(size(px(870.), px(610.)));
+    click(w, "配置文件");
+    for (heading, help) in [
+        ("本地配置", "本地配置说明"),
+        ("鼠标板载配置", "板载配置说明"),
+        ("前台程序关联", "前台程序关联说明"),
+        ("本地宏列表", "宏步骤说明"),
+    ] {
+        if heading == "本地宏列表" {
+            click(w, "宏");
+        }
+        let title = w.debug_bounds(heading).unwrap();
+        let icon = w.debug_bounds(help).unwrap();
+        assert_eq!(icon.left() - title.right(), px(4.), "{heading}");
+        assert!((icon.center().y - title.center().y).abs() <= px(1.));
+    }
+}

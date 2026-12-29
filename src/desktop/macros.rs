@@ -203,14 +203,15 @@ impl Center {
         let library = &self.state.library;
         let theme = ThemeManager::current(cx);
         let selected = library.macro_by_id(self.macro_id).ok();
-        let help = profiles::library_help(
+        let header = profiles::library_header(
+            "本地宏列表",
             "宏步骤说明",
             "用空格或换行分隔步骤，例如 Ctrl+C 150ms Ctrl+V 或 +Ctrl +C 20ms -C -Ctrl。\n\
              M1～M5 为左、右、中、后退、前进。WheelUp / WheelDown 为滚轮上下。\n\
              保存后在「按键映射」中绑定或重新绑定。",
             cx,
         );
-        let actions = row().gap(px(6.)).child(help).when_some(selected, |row, m| {
+        let header = header.when_some(selected, |row, m| {
             let id = m.id;
             row.child(
                 profiles::library_delete("delete-macro", self.pending, cx).on_click(cx.listener(
@@ -228,7 +229,7 @@ impl Center {
                 )),
             )
         });
-        let mut list = section("本地宏列表").flex_1().action(actions);
+        let mut list = card().flex_1().child(header);
         let mut rows = column().gap(px(8.));
         for m in &library.macros {
             let id = m.id;
