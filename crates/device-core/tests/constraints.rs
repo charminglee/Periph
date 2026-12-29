@@ -131,3 +131,29 @@ fn disabled_stages_return_to_their_original_slots() {
     assert_eq!(stages.values[1], old);
     assert_eq!(stages.values[3].y, 1201);
 }
+
+#[test]
+fn disabling_by_enabled_index_keeps_the_active_slot_even_with_equal_dpi() {
+    let original = Stages {
+        active: 2,
+        values: [400, 800, 800, 1600, 3200].map(|x| Dpi { x, y: x }).to_vec(),
+    };
+    let mut paused = Vec::new();
+    let mut stages = original.edited(StageEdit::DisableAt(0), &mut paused).unwrap();
+    assert_eq!(stages.active, 1);
+    stages = stages.edited(StageEdit::DisableAt(2), &mut paused).unwrap();
+    assert_eq!(stages.active, 1);
+    assert_eq!((paused[1].slot, paused[1].dpi), (3, original.values[3]));
+    assert!(stages.edited(StageEdit::DisableAt(3), &mut paused).is_err());
+    for _ in 0..2 {
+        stages = stages.edited(StageEdit::Enable(0), &mut paused).unwrap();
+    }
+    assert_eq!(stages, original);
+
+    for active in [2, 2, 1, 0] {
+        stages = stages.edited(StageEdit::DisableAt(stages.active), &mut paused).unwrap();
+        assert_eq!(stages.active, active);
+    }
+    assert!(stages.edited(StageEdit::DisableAt(0), &mut paused).is_err());
+    assert_eq!(paused.len(), 4);
+}

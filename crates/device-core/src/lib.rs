@@ -90,6 +90,7 @@ pub enum StageEdit {
     Add(Dpi),
     Disable,
     Enable(usize),
+    DisableAt(usize),
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -146,17 +147,24 @@ impl Stages {
                 );
                 next.values.push(dpi);
             }
-            StageEdit::Disable => {
+            StageEdit::Disable | StageEdit::DisableAt(_) => {
+                let index = if let StageEdit::DisableAt(i) = edit {
+                    i
+                } else {
+                    self.active
+                };
+                ensure!(index < next.values.len(), "目标档位不存在");
                 ensure!(next.values.len() > 1, "至少保留一个可用档位");
                 let slot = (0..5)
                     .filter(|i| paused.iter().all(|d| d.slot != *i))
-                    .nth(self.active)
+                    .nth(index)
                     .context("档位表已变化，请先恢复停用的档位")?;
-                let dpi = next.values.remove(self.active);
+                let dpi = next.values.remove(index);
                 paused.push(DisabledStage { slot, dpi });
                 paused.sort_by_key(|d| d.slot);
+                next.active -= usize::from(index < next.active);
                 next.active = next.active.min(next.values.len() - 1);
-            }
+            },
             StageEdit::Enable(index) => {
                 ensure!(
                     index < paused.len() && next.values.len() < 5,
