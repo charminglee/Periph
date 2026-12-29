@@ -246,6 +246,13 @@ impl Center {
         }
     }
 
+    fn read_dpi(&self, temporary: bool, cx: &App) -> Option<Dpi> {
+        let (x_field, y_field) = if temporary { (TempX, TempY) } else { (X, Y) };
+        let x = self.read(x_field, cx).ok()?;
+        let y = if self.linked { x } else { self.read(y_field, cx).ok()? };
+        Some(Dpi { x, y })
+    }
+
     fn commit_number(&mut self, field: Field, cx: &mut Context<Self>) {
         let value = match self.read(field, cx) {
             Ok(value) => value,
@@ -261,18 +268,17 @@ impl Center {
         let command = match field {
             X | Y | TempX | TempY => {
                 let temporary = matches!(field, TempX | TempY);
-                let (x_field, y_field) = if temporary { (TempX, TempY) } else { (X, Y) };
-                let x = self.read(x_field, cx);
-                let y = if self.linked { x.clone() } else { self.read(y_field, cx) };
-                let (Ok(x), Ok(y)) = (x, y) else {
+                let Some(dpi) = self.read_dpi(temporary, cx) else {
                     self.message = Err("DPI 必须是 100～35000 的整数".into());
                     cx.notify();
                     return;
                 };
-                let dpi = Dpi { x, y };
                 if temporary && self.temporary_dpi {
                     self.submit(Command::Apply(Setting::Dpi(dpi)), cx);
-                } else if !temporary && let Some((_, _, StageIndex::Enabled(index))) = self.selected_stage() {
+                } else if !temporary
+                    && let Some((_, saved, StageIndex::Enabled(index))) = self.selected_stage()
+                    && dpi != saved
+                {
                     self.edit_stages(StageEdit::Update(index, dpi), cx);
                 }
                 return;
@@ -323,12 +329,16 @@ impl Center {
         Some((slot, dpi, index))
     }
 
-    fn load_stage(&mut self, window: &mut Window, cx: &mut App) {
-        let selected = self.selected_stage().map(|(_, dpi, _)| dpi);
-        self.linked = selected
+    fn default_linked(&self, selected: Option<Dpi>) -> bool {
+        selected
             .into_iter()
             .chain(self.state.values.dpi)
-            .all(|dpi| dpi.x == dpi.y);
+            .all(|dpi| dpi.x == dpi.y)
+    }
+
+    fn load_stage(&mut self, window: &mut Window, cx: &mut App) {
+        let selected = self.selected_stage().map(|(_, dpi, _)| dpi);
+        self.linked = self.default_linked(selected);
         if let Some(dpi) = selected {
             self.set_number(X, dpi.x, window, cx);
             self.set_number(Y, dpi.y, window, cx);
@@ -497,8 +507,11 @@ impl Center {
         );
         let mut split = Some(split);
         if let Some(stages) = &values.stages
-            && let Some((slot, _, index)) = selected
+            && let Some((slot, saved, index)) = selected
         {
+            let draft = self.read_dpi(false, cx);
+            let unchanged = draft == Some(saved);
+            let can_reset = !unchanged || self.linked != self.default_linked(Some(saved));
             let (edit, blocked) = match index {
                 StageIndex::Paused(i) => (StageEdit::Enable(i), stages.values.len() >= 5),
                 StageIndex::Enabled(i) if i == stages.active => (StageEdit::Disable, stages.values.len() <= 1),
@@ -527,11 +540,22 @@ impl Center {
                     .child(self.number(X, if self.linked { "DPI" } else { "X 轴 DPI" }, "", cx))
                     .when(!self.linked, |el| el.child(self.number(Y, "Y 轴 DPI", "", cx)))
                     .child(
-                        row().justify_end().child(
-                            primary_button("apply-dpi", "保存")
-                                .disabled(self.pending || paused)
-                                .on_click(cx.listener(|ui, _, _, cx| ui.commit_number(X, cx))),
-                        ),
+                        row()
+                            .justify_end()
+                            .gap(px(8.))
+                            .child(
+                                action_button("cancel-dpi", "取消")
+                                    .disabled(self.pending || paused || !can_reset)
+                                    .on_click(cx.listener(|ui, _, window, cx| {
+                                        ui.load_stage(window, cx);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                primary_button("apply-dpi", "保存")
+                                    .disabled(self.pending || paused || draft.is_none() || unchanged)
+                                    .on_click(cx.listener(|ui, _, _, cx| ui.commit_number(X, cx))),
+                            ),
                     ),
             );
         }

@@ -24,7 +24,73 @@ fn saves_split_dpi_to_the_active_stage_once(cx: &mut TestAppContext) {
     };
     assert_eq!(expected, stages);
     assert!(matches!(edit, StageEdit::Update(1, Dpi { x: 1675, y: 1935 })));
+    cx.update(|window, cx| {
+        view.update(cx, |ui, cx| {
+            let mut state = ui.state.clone();
+            let saved = expected.edited(edit, &mut state.preferences.disabled_stages).unwrap();
+            state.values.dpi = Some(saved.values[saved.active]);
+            state.values.stages = Some(saved);
+            ui.pending = false;
+            ui.sync(state, false, window, cx);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find("apply-dpi").disabled(), Some(true));
+        assert_eq!(window.find("cancel-dpi").disabled(), Some(true));
+    });
     click(cx, "apply-dpi");
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
+fn stage_save_requires_a_valid_change_and_cancel_restores_the_selected_slot(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    click(w, "性能");
+    click(w, "stage-3");
+    let check = |w: &mut VisualTestContext, save: bool, cancel: bool| {
+        w.run_until_parked();
+        w.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("apply-dpi").disabled() == Some(true), !save);
+            assert_eq!(window.find("cancel-dpi").disabled() == Some(true), !cancel);
+        });
+    };
+    check(w, false, false);
+    click(w, "apply-dpi");
+    click(w, "DPI-value");
+    w.simulate_input("99");
+    check(w, false, true);
+    w.simulate_keystrokes("ctrl-a");
+    w.simulate_input("3300");
+    check(w, true, true);
+    w.simulate_keystrokes("ctrl-a");
+    w.simulate_input("3200");
+    check(w, false, false);
+    w.simulate_keystrokes("enter");
+    check(w, false, false);
+    assert!(commands.try_recv().is_err());
+    click(w, "split-dpi");
+    check(w, false, true);
+    click(w, "Y 轴 DPI-value");
+    w.simulate_input("1550");
+    check(w, true, true);
+    click(w, "cancel-dpi");
+    check(w, false, false);
+    w.update(|_, cx| {
+        let ui = view.read(cx);
+        assert_eq!(ui.edit_stage, Some(3));
+        assert!(ui.linked);
+        assert_eq!(ui.read(Field::X, cx), Ok(3200));
+        assert_eq!(ui.read(Field::Y, cx), Ok(3200));
+        assert_eq!(ui.read(Field::TempX, cx), Ok(800));
+    });
+    let slider = w.debug_bounds("DPI").unwrap();
+    let mut point = slider.center();
+    point.y = slider.bottom() - px(6.);
+    w.simulate_click(point, Default::default());
+    check(w, true, true);
+    click(w, "cancel-dpi");
+    check(w, false, false);
     assert!(commands.try_recv().is_err());
 }
 
