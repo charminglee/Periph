@@ -62,7 +62,10 @@ fn stage_save_requires_a_valid_change_and_cancel_restores_the_selected_slot(cx: 
     check(w, false, true);
     w.simulate_keystrokes("ctrl-a");
     w.simulate_input("3300");
+    w.simulate_keystrokes("enter");
     check(w, true, true);
+    assert!(commands.try_recv().is_err());
+    click(w, "DPI-value");
     w.simulate_keystrokes("ctrl-a");
     w.simulate_input("3200");
     check(w, false, false);

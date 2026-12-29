@@ -9,12 +9,40 @@ use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Power {
+    pub low_alert:   u8,
+    pub full_alert:  bool,
+    pub display_off: bool,
+    pub lights_idle: u8,
+}
+
+impl Preferences {
+    pub fn power(&self) -> Power {
+        Power {
+            low_alert:   self.low_alert,
+            full_alert:  self.full_alert,
+            display_off: self.display_off,
+            lights_idle: self.lights_idle,
+        }
+    }
+
+    pub fn set_power(&mut self, power: &Power) {
+        self.low_alert = power.low_alert;
+        self.full_alert = power.full_alert;
+        self.display_off = power.display_off;
+        self.lights_idle = power.lights_idle;
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Preset {
-    pub settings: Vec<Setting>,
+    pub settings:        Vec<Setting>,
     pub disabled_stages: Vec<DisabledStage>,
-    pub lighting: Option<Lighting>,
-    pub bindings: Bindings,
+    pub lighting:        Option<Lighting>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power:           Option<Power>,
+    pub bindings:        Bindings,
 }
 
 impl Readings {
@@ -79,11 +107,14 @@ impl Preset {
                 );
             }
         }
-        Preferences {
+        let mut prefs = Preferences {
             disabled_stages: self.disabled_stages.clone(),
             ..Default::default()
+        };
+        if let Some(power) = &self.power {
+            prefs.set_power(power);
         }
-        .validate()?;
+        prefs.validate()?;
         if let Some(lights) = &self.lighting {
             lights.validate()?;
         }

@@ -551,3 +551,103 @@ fn offline_edits_reject_stale_documents_and_hardware_commands() {
     assert!(device.edit(0, Edit::RemoveSlot(3)).is_err());
     assert_eq!(device.state.library.revision, 0);
 }
+
+#[test]
+fn autosave_only_updates_the_effective_profile_and_changed_settings() {
+    let mut device = offline_device();
+    assert!(device.updated_profile(ProfileUpdate::Power).unwrap().is_none());
+    device.finish_activation(2, Activation::Automatic(Process(7)));
+    let manual = device.state.library.profile(1).unwrap().clone();
+    device.state.values.dpi = Some(Dpi { x: 1250, y: 1250 });
+    device.state.preferences.low_alert = 35;
+    device.state.preferences.full_alert = false;
+    device.state.preferences.display_off = true;
+    device.state.preferences.lights_idle = 5;
+    device.state.lighting = Some(Default::default());
+    let settings = [
+        Setting::Brightness(75),
+        Setting::Dimming(device_core::Dimming::Quarter),
+        Setting::FreeSpin(true),
+        Setting::Smart(false),
+        Setting::SmartLevel(4),
+        Setting::Acceleration(true),
+        Setting::AccelerationLevel(3),
+        Setting::Polling(500),
+        Setting::Sleep(6),
+        Setting::LowPower(25),
+    ];
+    for change in settings
+        .iter()
+        .cloned()
+        .map(ProfileUpdate::Setting)
+        .chain([ProfileUpdate::Power, ProfileUpdate::Lighting])
+    {
+        let next = device.updated_profile(change).unwrap().unwrap();
+        assert_eq!(next.revision, device.state.library.revision + 1);
+        device.state.library = Arc::new(next);
+    }
+    let data = serde_json::to_vec(&*device.state.library).unwrap();
+    let saved: Library = serde_json::from_slice(&data).unwrap();
+    saved.validate().unwrap();
+    assert_eq!(saved.manual, Some(1));
+    assert_eq!(saved.profile(1).unwrap(), &manual);
+    let game = saved.profile(2).unwrap();
+    assert_eq!(game.programs, ["game.exe"]);
+    assert_eq!(game.preset.settings, settings);
+    assert_eq!(game.preset.lighting, device.state.lighting);
+    assert_eq!(game.preset.power, Some(device.state.preferences.power()));
+    assert!(device.updated_profile(ProfileUpdate::Lighting).unwrap().is_none());
+    assert!(
+        device
+            .updated_profile(ProfileUpdate::Setting(Setting::Brightness(75)))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn saved_stages_use_the_active_axis_values_and_never_the_temporary_dpi() {
+    let mut device = offline_device();
+    device.finish_activation(1, Activation::Manual);
+    let temporary = Dpi { x: 500, y: 500 };
+    device.state.values.dpi = Some(temporary);
+    let change = ProfileUpdate::Setting(Setting::Dpi(temporary));
+    assert!(device.updated_profile(change).unwrap().is_none());
+    let dpi = Dpi { x: 800, y: 900 };
+    let stages = Stages {
+        active: 1,
+        values: vec![Dpi { x: 400, y: 400 }, dpi],
+    };
+    device
+        .state
+        .preferences
+        .disabled_stages
+        .push(device_core::DisabledStage {
+            slot: 2,
+            dpi:  Dpi { x: 1600, y: 1600 },
+        });
+    let update = ProfileUpdate::Setting(Setting::Stages(stages.clone()));
+    let saved = device.updated_profile(update).unwrap().unwrap();
+    let preset = &saved.profile(1).unwrap().preset;
+    assert!(preset.settings.contains(&Setting::Stages(stages)));
+    assert!(preset.settings.contains(&Setting::Dpi(dpi)));
+    assert!(!preset.settings.contains(&Setting::Dpi(temporary)));
+    assert_eq!(preset.disabled_stages, device.state.preferences.disabled_stages);
+}
+
+#[test]
+fn switching_profiles_rejects_writes_queued_for_the_previous_profile() {
+    let mut device = offline_device();
+    device.finish_activation(1, Activation::Manual);
+    let generation = device.state.generation;
+    device.finish_activation(2, Activation::Automatic(Process(7)));
+    let command = device_core::Command::Apply(Setting::Polling(500));
+    assert!(
+        device
+            .execute(generation, command)
+            .unwrap_err()
+            .to_string()
+            .contains("配置已切换")
+    );
+    assert_eq!(*device.state.library, switching_library());
+}

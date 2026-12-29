@@ -15,6 +15,7 @@ use vendor_razer::{MODEL, Mouse};
 mod lamps;
 mod profiles;
 use lamps::Lamps;
+use profiles::ProfileUpdate;
 
 struct Device {
     mouse: Option<Mouse>,
@@ -149,15 +150,6 @@ impl Device {
                 }
                 return self.refresh();
             }
-            Command::Preferences(mut prefs) => {
-                prefs.last_brightness = self.state.preferences.last_brightness;
-                prefs
-                    .disabled_stages
-                    .clone_from(&self.state.preferences.disabled_stages);
-                platform::save(&prefs)?;
-                self.state.preferences = prefs;
-                return Ok(());
-            }
             Command::Autostart(on) => {
                 platform::set_autostart(on)?;
                 self.state.autostart = platform::autostart();
@@ -171,23 +163,31 @@ impl Device {
         }
         ensure!(
             self.state.generation == generation,
-            "连接已改变，请刷新后重试"
+            "连接已改变或配置已切换，请刷新后重试"
         );
+        if let Command::Preferences(prefs) = command {
+            let mut next = self.state.preferences.clone();
+            next.set_power(&prefs.power());
+            platform::save(&next)?;
+            self.state.preferences = next;
+            return self.save_current(ProfileUpdate::Power);
+        }
         if let Command::Edit { revision, edit } = command {
             return self.edit(revision, edit);
         }
         let mouse = self.mouse.as_ref().context("鼠标未连接")?;
-        if matches!(
-            command,
-            Command::Apply(Setting::Stages(_) | Setting::Brightness(_))
-                | Command::EditStages { .. }
-        ) {
+        if self.state.current_profile.is_some()
+            || matches!(
+                command,
+                Command::Apply(Setting::Stages(_) | Setting::Brightness(_)) | Command::EditStages { .. }
+            )
+        {
             ensure!(
                 self.state.board.active == Some(mouse.active_slot()?),
                 "板载槽已变化，请刷新后重试"
             );
         }
-        let result = match command {
+        let (result, setting) = match command {
             Command::Apply(setting) => {
                 if let Setting::Stages(_) = setting {
                     ensure!(
@@ -213,7 +213,7 @@ impl Device {
                         }
                     }
                 }
-                result
+                (result, Some(setting))
             }
             Command::EditStages { expected, edit } => {
                 let actual = mouse.stages()?;
@@ -222,7 +222,9 @@ impl Device {
                 let mut prefs = self.state.preferences.clone();
                 let next = actual.edited(edit, &mut prefs.disabled_stages)?;
                 prefs.validate()?;
-                let result = mouse.apply(&Setting::Stages(next));
+                let changed = actual != next;
+                let setting = Setting::Stages(next);
+                let result = mouse.apply(&setting);
                 if result.is_ok() && prefs != self.state.preferences {
                     self.state.preferences = prefs;
                     if let Err(e) = platform::save(&self.state.preferences) {
@@ -230,26 +232,27 @@ impl Device {
                         return Err(e.context("档位已写入，停用列表未保存"));
                     }
                 }
-                result
+                (result, changed.then_some(setting))
             }
-            Command::Lights(lights) => return self.lamps.apply(mouse, &mut self.state, *lights),
+            Command::Lights(lights) => {
+                self.lamps.apply(mouse, &mut self.state, *lights)?;
+                return self.save_current(ProfileUpdate::Lighting);
+            }
             Command::Preview { index, color } => {
                 return self.lamps.preview(mouse, &mut self.state, index, color);
             }
             _ => bail!("命令错误"),
+        };
+        let result = match (result, setting) {
+            (Ok(()), Some(setting)) => self.save_current(ProfileUpdate::Setting(setting)),
+            (result, _) => result,
         };
         self.refresh()?;
         result
     }
 }
 
-pub fn start(
-    background: bool,
-) -> (
-    mpsc::Sender<Job>,
-    watch::Receiver<Snapshot>,
-    thread::JoinHandle<()>,
-) {
+pub fn start(background: bool) -> (mpsc::Sender<Job>, watch::Receiver<Snapshot>, thread::JoinHandle<()>) {
     let (tx, mut rx) = mpsc::channel::<Job>(16);
     let mut initial = Snapshot {
         generation: timestamp() * 100000 + std::process::id() as u64,
@@ -262,7 +265,12 @@ pub fn start(
         Err(e) => initial.error = Some(format!("读取偏好失败 {e:#}")),
     }
     match platform::load_library() {
-        Ok(library) => initial.library = std::sync::Arc::new(library),
+        Ok(mut library) => {
+            for profile in &mut library.profiles {
+                profile.preset.power.get_or_insert_with(|| initial.preferences.power());
+            }
+            initial.library = std::sync::Arc::new(library);
+        }
         Err(e) => initial.library_error = Some(format!("读取本地配置失败 {e:#}")),
     }
     let (states, watcher) = watch::channel(initial.clone());

@@ -116,7 +116,7 @@ impl Field {
                 {
                     let changed = ui.fields[self as usize].slider.read(cx).value().start() != f32::from(value);
                     ui.set_number(self, value, window, cx);
-                    if enter || (!dpi && changed) {
+                    if !matches!(self, X | Y) && (enter || (!dpi && changed)) {
                         ui.commit_number(self, cx);
                     }
                 }

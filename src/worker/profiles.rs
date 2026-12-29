@@ -15,6 +15,12 @@ use vendor_razer::{HeldButton, Mouse, check_released};
 use super::{Device, platform};
 use crate::platform::Foreground;
 
+pub(super) enum ProfileUpdate {
+    Setting(Setting),
+    Lighting,
+    Power,
+}
+
 enum Activation {
     Manual,
     Automatic(Foreground),
@@ -308,6 +314,55 @@ impl Device {
         }
     }
 
+    fn updated_profile(&self, update: ProfileUpdate) -> Result<Option<Library>> {
+        let Some(id) = self.state.current_profile else {
+            return Ok(None);
+        };
+        ensure!(self.state.library_error.is_none(), "本地配置读取失败，已停止写入");
+        let library = &self.state.library;
+        let profile = library.profile(id)?;
+        let mut preset = profile.preset.clone();
+        match update {
+            ProfileUpdate::Lighting => preset.lighting.clone_from(&self.state.lighting),
+            ProfileUpdate::Power => preset.power = Some(self.state.preferences.power()),
+            ProfileUpdate::Setting(Setting::Dpi(_)) => return Ok(None),
+            ProfileUpdate::Setting(setting) => {
+                let mut replace = |value: Setting| {
+                    let kind = std::mem::discriminant(&value);
+                    if let Some(old) = preset.settings.iter_mut().find(|s| std::mem::discriminant(*s) == kind) {
+                        *old = value;
+                    } else {
+                        preset.settings.push(value);
+                    }
+                };
+                if let Setting::Stages(stages) = &setting {
+                    stages.validate()?;
+                    replace(Setting::Dpi(stages.values[stages.active]));
+                    preset
+                        .disabled_stages
+                        .clone_from(&self.state.preferences.disabled_stages);
+                }
+                replace(setting);
+            },
+        }
+        if preset == profile.preset {
+            return Ok(None);
+        }
+        let edit = Edit::Capture {
+            id:   Some(id),
+            name: profile.name.clone(),
+        };
+        library.edited(edit, Some(preset)).map(Some)
+    }
+
+    pub(super) fn save_current(&mut self, update: ProfileUpdate) -> Result<()> {
+        if let Some(next) = self.updated_profile(update)? {
+            platform::save_library(&next).context("设置已应用，但当前配置保存失败")?;
+            self.state.library = Arc::new(next);
+        }
+        Ok(())
+    }
+
     fn capture(&mut self) -> Result<Preset> {
         self.refresh_board();
         self.refresh()?;
@@ -333,8 +388,11 @@ impl Device {
                 .map_or(action, |m| Action::Macro(m.id));
             bindings.insert(button, action);
         }
+        let mut values = self.state.values.clone();
+        values.dpi = values.stages.as_ref().and_then(|s| s.values.get(s.active)).copied();
         Ok(Preset {
-            settings: self.state.values.settings(),
+            settings: values.settings(),
+            power: Some(self.state.preferences.power()),
             disabled_stages: self.state.preferences.disabled_stages.clone(),
             lighting: self.state.lighting.clone(),
             bindings,
@@ -415,6 +473,9 @@ impl Device {
         let mut prefs = self.state.preferences.clone();
         if store.is_none() {
             prefs.disabled_stages.clone_from(&preset.disabled_stages);
+            if let Some(power) = &preset.power {
+                prefs.set_power(power);
+            }
             if let Some(Setting::Brightness(v)) = preset
                 .settings
                 .iter()
@@ -489,7 +550,7 @@ impl Device {
 
         if let Err(err) = result {
             if !restored {
-                self.state.current_profile = None;
+                self.set_current_profile(None);
                 bail!("部分设置未能还原，请核对鼠标。{err:#}");
             }
             if slot == active
@@ -497,7 +558,8 @@ impl Device {
                 && !original.is_empty()
                 && self.state.board.bindings != original
             {
-                let previous = self.state.current_profile.take();
+                let previous = self.state.current_profile;
+                self.set_current_profile(None);
                 if matches!(activation, Activation::Automatic(_)) && err.is::<HeldButton>() {
                     self.switching.interrupted_profile = self.switching.interrupted_profile.or(previous);
                 }
@@ -517,19 +579,18 @@ impl Device {
         Ok(())
     }
 
+    fn set_current_profile(&mut self, id: Option<u32>) {
+        if self.state.current_profile != id {
+            self.state.generation += 1;
+            self.state.current_profile = id;
+        }
+    }
+
     fn finish_activation(&mut self, id: u32, activation: Activation) {
-
-        self.state.current_profile = match activation {
-            Activation::Manual => {
-
-                self.switching.pending = false;
-
-                Some(id)
-            },
-            Activation::Automatic(_) => Some(id),
-            Activation::Store(_) => None,
-        };
-
+        if matches!(activation, Activation::Manual) {
+            self.switching.pending = false;
+        }
+        self.set_current_profile((!matches!(activation, Activation::Store(_))).then_some(id));
         self.switching.interrupted_profile = None;
     }
 
@@ -664,11 +725,11 @@ impl Device {
         }
         platform::save_library(&next)?;
         if self.state.library.profiles.is_empty() && matches!(edit, Edit::Capture { .. }) {
-            self.state.current_profile = next.manual;
+            self.set_current_profile(next.manual);
         }
         self.state.library = Arc::new(next);
         if self.state.library.profiles.is_empty() {
-            self.state.current_profile = None;
+            self.set_current_profile(None);
         }
         if matches!(edit, Edit::Programs { .. } | Edit::Delete(_)) {
             if !self.state.library.has_programs() {
