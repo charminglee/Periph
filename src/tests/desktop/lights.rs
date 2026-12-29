@@ -49,7 +49,7 @@ fn lighting_applies_reverse_wave_only_to_selected_zones(cx: &mut TestAppContext)
     click(w, "multi");
     click(w, "zone-4");
     assert!(w.debug_bounds("preview").is_none());
-    click(w, "lamp-effect-segment-3");
+    click(w, "lamp-effect-segment-4");
     click(w, "reverse");
     w.update(|_, cx| assert_eq!(view.read(cx).selected, (1 << 1) | (1 << 4)));
     assert!(commands.try_recv().is_err());
@@ -79,6 +79,29 @@ fn single_zone_preview_uses_the_draft_swatch_without_applying_it(cx: &mut TestAp
         panic!("未收到单区预览命令");
     };
     assert_eq!(index, 0);
-    assert_eq!(color, [255, 150, 46]);
+    assert_eq!(color, [68, 214, 44]);
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
+fn typing_the_first_zones_brightness_applies_it_to_the_whole_selection(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    w.update(|window, cx| {
+        view.update(cx, |ui, cx| {
+            let mut state = ui.state.clone();
+            let zones = &mut state.lighting.as_mut().unwrap().zones;
+            zones[0].brightness = 80;
+            zones[1].brightness = 30;
+            ui.sync(state, false, window, cx);
+        });
+    });
+    click(w, "灯光");
+    click(w, "分区亮度-value");
+    w.simulate_input("80");
+    click(w, "apply-lights");
+    let (_, Command::Lights(lights)) = commands.try_recv().unwrap() else {
+        panic!("未收到灯光应用命令");
+    };
+    assert!(lights.zones.iter().all(|zone| zone.brightness == 80));
     assert!(commands.try_recv().is_err());
 }

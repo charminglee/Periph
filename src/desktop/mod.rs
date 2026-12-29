@@ -136,8 +136,8 @@ impl Center {
         let fields = Field::ALL.into_iter().map(|field| field.create(window, cx)).collect();
         let mut color =
             |v: &str, cx: &mut Context<Self>| cx.new(|cx| InputState::new(window, cx).default_value(v.to_owned()));
-        let first_color = color("35D6A0", cx);
-        let second_color = color("3870EB", cx);
+        let first_color = color("#35D6A0", cx);
+        let second_color = color("#3870EB", cx);
         for input in [&first_color, &second_color] {
             cx.subscribe(input, |ui, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -409,7 +409,7 @@ impl Render for Center {
                 3 => self.buttons(window, cx),
                 4 => {
                     head = head.child(self.light_switch(cx));
-                    self.lights(cx)
+                    self.lights(window, cx)
                 },
                 5 => {
                     head = head.child(self.macro_actions(cx));
