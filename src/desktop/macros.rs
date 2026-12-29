@@ -111,6 +111,7 @@ impl Center {
             RecorderEvent::MouseUp(button) => r.mouse(*button, false),
             RecorderEvent::Scroll(y) => r.push(if *y > px(0.) { "WheelUp" } else { "WheelDown" }.into()),
             RecorderEvent::Stop => return self.stop_recording(window, cx),
+            _ => return,
         }
         if r.tokens.len() + r.held.len() * 2 + 10 >= MAX_STEPS {
             self.stop_recording(window, cx);
