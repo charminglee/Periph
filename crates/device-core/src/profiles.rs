@@ -115,7 +115,6 @@ pub struct Library {
     pub profiles: Vec<Profile>,
     pub macros: Vec<Macro>,
     pub manual: Option<u32>,
-    pub automatic_slot: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,7 +139,6 @@ pub enum Edit {
         programs: Vec<String>,
     },
     Delete(u32),
-    Automatic(Option<u8>),
     Activate(u32),
     Assign {
         profile: Option<u32>,
@@ -306,10 +304,6 @@ impl Library {
         } else {
             ensure!(self.profiles.is_empty(), "缺少手动配置");
         }
-        if let Some(slot) = self.automatic_slot {
-            ensure!(self.manual.is_some(), "请先选择一个手动配置");
-            ensure!(slot != 0, "自动切换的板载槽位无效");
-        }
         Ok(())
     }
 
@@ -323,8 +317,11 @@ impl Library {
         Some(self.profiles[prev].id)
     }
 
+    pub fn has_programs(&self) -> bool {
+        self.profiles.iter().any(|p| !p.programs.is_empty())
+    }
+
     pub fn for_program(&self, path: &str) -> Option<u32> {
-        self.automatic_slot?;
         let path = program_path(path);
         let full = path.to_lowercase();
         let exe = full.rsplit('\\').next().filter(|name| !name.is_empty())?;
@@ -437,7 +434,6 @@ impl Library {
                 next.profiles.retain(|p| p.id != id);
                 if next.profiles.is_empty() {
                     next.manual = None;
-                    next.automatic_slot = None;
                 }
             }
             Edit::Assign {
@@ -453,7 +449,6 @@ impl Library {
                     .context("配置不存在")?;
                 profile.preset.bindings.insert(button, action);
             }
-            Edit::Automatic(slot) => next.automatic_slot = slot,
             Edit::Activate(id) => {
                 self.profile(id)?;
                 next.manual = Some(id);

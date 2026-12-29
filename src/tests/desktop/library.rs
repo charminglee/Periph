@@ -144,6 +144,8 @@ fn multiline_editors_accept_keyboard_input_and_preserve_drafts_across_pages(cx: 
     w.simulate_keystrokes("enter");
     w.simulate_input("Ctrl+V");
     click(w, "配置文件");
+    assert!(w.debug_bounds("auto-profile").is_none());
+    assert!(w.debug_bounds("前台程序关联说明").is_some());
     click(w, "关联程序");
     let path = format!(r"C:\Program Files\{}game.exe", r"Long Directory Name\".repeat(9));
     w.simulate_input(&path);

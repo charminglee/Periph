@@ -115,13 +115,18 @@ fn full_path_precedes_exe_and_unmatched_programs_ignore_manual_choice() {
         )
         .is_err()
     );
-    assert_eq!(lib.for_program(r"e:\games\GAME.EXE"), None);
-    lib = lib.edited(Edit::Automatic(Some(1)), None).unwrap();
+    assert!(lib.has_programs());
     assert_eq!(lib.for_program("e:/games/GAME.EXE"), Some(3));
     assert_eq!(lib.for_program(r"C:\game.exe"), Some(2));
     assert_eq!(lib.for_program(r"C:\mygame.exe"), None);
     lib = lib.edited(Edit::Activate(3), None).unwrap();
+    assert_eq!(lib.for_program(r"C:\game.exe"), Some(2));
     assert_eq!(lib.for_program(r"C:\explorer.exe"), None);
+    for id in [3, 2] {
+        lib = lib.edited(Edit::Programs { id, programs: vec![] }, None).unwrap();
+    }
+    assert!(!lib.has_programs());
+    assert_eq!(lib.for_program(r"E:\games\game.exe"), None);
 }
 
 #[test]
@@ -160,8 +165,6 @@ fn versioned_windows_apps_match_without_claiming_other_executables() {
     assert_eq!(lib.profile(2).unwrap().programs, [pattern]);
     let current =
         r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1212.5555.0_x64__publisher\app\ChatGPT.exe";
-    assert_eq!(lib.for_program(current), None);
-    lib = lib.edited(Edit::Automatic(Some(1)), None).unwrap();
     for path in [
         current.to_owned(),
         current
@@ -206,7 +209,6 @@ fn full_path_then_regex_in_profile_order_then_filename() {
             )
             .unwrap();
     }
-    lib = lib.edited(Edit::Automatic(Some(1)), None).unwrap();
     for (path, id) in [
         (r"e:\games\v1\game.exe", 5),
         (r"e:\games\v2\GAME.EXE", 3),
@@ -232,7 +234,6 @@ fn invalid_or_duplicate_patterns_leave_saved_associations_intact() {
             None,
         )
         .unwrap();
-    lib = lib.edited(Edit::Automatic(Some(1)), None).unwrap();
     for rule in [
         "re:",
         "re:   ",

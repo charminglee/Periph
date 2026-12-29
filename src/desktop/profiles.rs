@@ -325,37 +325,16 @@ impl Center {
 
     pub(super) fn profiles(&self, cx: &mut Context<Self>) -> Div {
         let library = &self.state.library;
-        let active = self.state.board.active;
-        let status = library.automatic_slot.map(|slot| {
-            if Some(slot) != active {
-                format!("已暂停，切回槽位 {slot} 后恢复")
-            } else {
-                format!("仅在槽位 {slot} 生效")
-            }
-        });
         let help = library_help(
             "前台程序关联说明",
             concat!(
-                "开启后仅更改当前槽，未匹配时保持当前配置。\n",
+                "前台程序变化时，自动切换到与它关联的配置。未匹配时保持当前配置。\n",
                 "每行填写文件名、完整路径或以 re: 开头的正则表达式。留空保存可解除关联。\n",
                 r"正则示例  re:\\Games\\v\d+\\game\.exe$"
             ),
             cx,
         );
-        let switch = switch(
-            "auto-profile",
-            "按前台程序切换",
-            library.automatic_slot.is_some(),
-            self.pending || library.manual.is_none() || (active.is_none() && library.automatic_slot.is_none()),
-            cx.listener(move |ui, on: &bool, _, cx| ui.edit(Edit::Automatic(if *on { active } else { None }), cx)),
-        );
-        let mut automatic = section("前台程序关联").action(
-            row()
-                .gap(px(10.))
-                .when_some(status, |row, status| row.child(hint(status, cx)))
-                .child(help)
-                .child(switch),
-        );
+        let mut automatic = section("前台程序关联").action(help);
         if let Some(p) = self.profile_id.and_then(|id| library.profile(id).ok()) {
             let id = p.id;
             automatic = automatic

@@ -195,7 +195,7 @@ fn show(state: &Snapshot, args: &[&str]) -> Result<()> {
             "{}",
             serde_json::to_string_pretty(&serde_json::json!({
                 "manual":state.library.manual,"current":state.current_profile,
-                "automatic":state.library.automatic_slot.is_some(),"automatic_slot":state.library.automatic_slot,
+                "automatic":state.library.has_programs(),
                 "profiles":state.library.profiles.iter().map(|p|serde_json::json!({"id":p.id,"name":p.name,"programs":p.programs})).collect::<Vec<_>>(),
                 "error":state.library_error
             }))?

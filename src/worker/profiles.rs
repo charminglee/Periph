@@ -288,8 +288,8 @@ impl Device {
             || self.state.idle
             || self.state.lights_hidden
             || self.state.preview_zone.is_some()
-            || self.state.library.automatic_slot.is_none()
-            || self.state.library.automatic_slot != self.state.board.active
+            || self.state.board.active.is_none()
+            || !self.state.library.has_programs()
         {
             return;
         }
@@ -644,21 +644,10 @@ impl Device {
                 return result;
             }
             Edit::RemoveSlot(slot) => {
-                ensure!(
-                    self.state.library.automatic_slot != Some(*slot),
-                    "请先关闭该槽位的自动切换"
-                );
                 let mouse = self.mouse.as_ref().context("鼠标未连接")?;
                 let result = mouse.remove_slot(*slot);
                 self.refresh_board();
                 return result;
-            }
-            Edit::Automatic(Some(slot)) => {
-                let mouse = self.mouse.as_ref().context("鼠标未连接")?;
-                ensure!(
-                    self.state.board.active == Some(*slot) && mouse.active_slot()? == *slot,
-                    "开启自动切换前请刷新板载槽位"
-                );
             }
             Edit::Capture { .. } => capture = Some(self.capture()?),
             Edit::Delete(id)
@@ -672,13 +661,6 @@ impl Device {
         let next = self.state.library.edited(edit.clone(), capture)?;
         if let Edit::Activate(id) = edit {
             self.activate(id, Activation::Manual)?;
-        } else if let Edit::Automatic(None) = edit
-            && self.state.library.automatic_slot == self.state.board.active
-            && let Some(id) = next.manual
-            && self.state.connection == Connection::Online
-            && self.state.current_profile != Some(id)
-        {
-            self.activate(id, Activation::Manual)?;
         }
         platform::save_library(&next)?;
         if self.state.library.profiles.is_empty() && matches!(edit, Edit::Capture { .. }) {
@@ -688,11 +670,8 @@ impl Device {
         if self.state.library.profiles.is_empty() {
             self.state.current_profile = None;
         }
-        if matches!(
-            edit,
-            Edit::Programs { .. } | Edit::Automatic(_) | Edit::Delete(_)
-        ) {
-            if matches!(edit, Edit::Automatic(None)) {
+        if matches!(edit, Edit::Programs { .. } | Edit::Delete(_)) {
+            if !self.state.library.has_programs() {
                 self.switching.interrupted_profile = None;
             }
             self.switching.reset_program();
