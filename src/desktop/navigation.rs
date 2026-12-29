@@ -23,6 +23,7 @@ impl Center {
         let inset = px(if compact { 18. } else { 26. });
         row()
             .mt(CAPTION_HEIGHT)
+            .mb(px(10.))
             .h(HEADER_HEIGHT)
             .flex_shrink_0()
             .pr(inset)
