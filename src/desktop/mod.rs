@@ -160,7 +160,7 @@ impl Center {
             page: 0,
             connected: false,
             pending: false,
-            message: Ok("正在连接后台…".into()),
+            message: Ok(String::new()),
             send,
             devices_open: false,
             thumbnail: Arc::new(Image::from_bytes(
@@ -436,14 +436,13 @@ impl Render for Center {
                 },
             }
         };
-        let (message, error) = match (
-            &self.message,
-            self.state.library_error.as_ref().or(self.state.error.as_ref()),
-        ) {
-            (Err(msg), _) | (_, Some(msg)) => (msg, true),
-            (Ok(msg), _) => (msg, false),
-        };
-        let notice = !message.is_empty() && !error && self.connected && !self.pending;
+        let notice = self.message.as_ref().ok().filter(|text| {
+            !text.is_empty()
+                && self.connected
+                && !self.pending
+                && self.state.library_error.is_none()
+                && self.state.error.is_none()
+        });
         let main = column()
             .w_full()
             .min_w_0()
@@ -465,14 +464,10 @@ impl Render for Center {
                     .flex_1()
                     .h_full()
                     .child(self.page_header(actions, compact, cx))
-                    .child(ScrollArea::new(("content", self.page)).flex_1().child(main))
-                    .when(!notice && !message.is_empty(), |el| {
-                        let color = if error { colors.danger } else { colors.text_muted };
-                        el.child(hint(message.clone(), cx).text_color(color).py_2().px_5())
-                    }),
+                    .child(ScrollArea::new(("content", self.page)).flex_1().child(main)),
             )
             .child(Self::titlebar())
-            .when(notice, |el| {
+            .when_some(notice, |el, message| {
                 let view = cx.weak_entity();
                 let text = message.clone();
                 el.child(
