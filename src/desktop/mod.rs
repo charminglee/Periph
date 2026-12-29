@@ -69,6 +69,7 @@ pub struct Center {
     linked:        bool,
     temporary_dpi: bool,
     lamp:          Zone,
+    lamp_dirty:    bool,
     light_speed:   Entity<SliderState>,
     first_color:   Entity<InputState>,
     second_color:  Entity<InputState>,
@@ -117,7 +118,9 @@ impl Center {
                             Update::Result(state, message, refresh) => {
                                 ui.pending = false;
                                 ui.sync(state, refresh || message.is_err(), window, cx);
-                                ui.message = message;
+                                if !ui.pending {
+                                    ui.message = message;
+                                }
                             },
                         }
                         cx.notify();
@@ -136,9 +139,9 @@ impl Center {
         let first_color = color("#35D6A0", cx);
         let second_color = color("#3870EB", cx);
         for input in [&first_color, &second_color] {
-            cx.subscribe(input, |_, _, event: &InputEvent, cx| {
+            cx.subscribe(input, |ui, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
-                    cx.notify()
+                    ui.apply_lighting(cx)
                 }
             })
             .detach();
@@ -173,6 +176,7 @@ impl Center {
             linked: true,
             temporary_dpi: false,
             lamp: Zone::default(),
+            lamp_dirty: false,
             light_speed: Self::light_speed(cx),
             first_color,
             second_color,
@@ -253,6 +257,7 @@ impl Center {
         }
         let v = &self.state.values;
         let profile_changed = reset || switched || self.state.board.active != prev.board.active;
+        let lights_off = v.brightness == Some(0) && prev.values.brightness != v.brightness;
         let stages_changed = v.stages != prev.values.stages
             || self.state.preferences.disabled_stages != prev.preferences.disabled_stages;
         if profile_changed || (stages_changed && self.page != 1) {
@@ -268,7 +273,12 @@ impl Center {
                 self.set_number(field, value, window, cx);
             }
         }
-        if reset || reconcile || prev.lighting != self.state.lighting {
+        if profile_changed || reconcile || lights_off {
+            self.lamp_dirty = false;
+            self.load_lighting(window, cx);
+        } else if self.lamp_dirty {
+            self.apply_lighting(cx);
+        } else if prev.lighting != self.state.lighting {
             self.load_lighting(window, cx);
         }
     }

@@ -15,15 +15,14 @@ const EFFECTS: [(Effect, &str); 9] = [
     (Audio, "音频计"),
 ];
 
-fn color(input: &Entity<InputState>, cx: &App) -> Result<u32, String> {
+fn color(input: &Entity<InputState>, cx: &App) -> Option<u32> {
     let value = input.read(cx).value();
-    let text = value.trim().trim_start_matches('#');
-    if text.len() == 6
-        && let Ok(c) = u32::from_str_radix(text, 16)
-    {
-        return Ok(c);
+    let text = value.trim();
+    let text = text.strip_prefix('#').unwrap_or(text);
+    if text.len() != 6 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
     }
-    Err("颜色应为六位十六进制，例如 35D6A0".into())
+    u32::from_str_radix(text, 16).ok()
 }
 
 impl Center {
@@ -32,7 +31,7 @@ impl Center {
         cx.subscribe(&speed, |ui, _, event, cx| {
             if let SliderEvent::Change(value) = event {
                 ui.lamp.speed = value.end() as u8;
-                cx.notify();
+                ui.apply_lighting(cx);
             }
         })
         .detach();
@@ -56,7 +55,20 @@ impl Center {
         });
     }
 
-    fn draft(&self, cx: &App) -> Result<Lighting, String> {
+    pub(super) fn apply_lighting(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        self.lamp_dirty = true;
+        if self.pending || self.state.lights_hidden || self.state.values.brightness == Some(0) {
+            return;
+        }
+        let Some(lights) = self.draft(cx) else { return };
+        self.lamp_dirty = false;
+        if self.state.lighting.as_ref() != Some(&lights) {
+            self.submit(Command::Lights(Box::new(lights)), cx);
+        }
+    }
+
+    fn draft(&self, cx: &App) -> Option<Lighting> {
         let mut zone = self.lamp;
         zone.brightness = 100;
         if matches!(zone.effect, Static | Tide | Reactive | Breathing | Starlight) && !zone.random {
@@ -65,7 +77,7 @@ impl Center {
                 zone.second = Some(color(&self.second_color, cx)?);
             }
         }
-        Ok(Lighting { zones: [zone; 12] })
+        Some(Lighting { zones: [zone; 12] })
     }
 
     fn palette(&self, cx: &mut Context<Self>) -> Div {
@@ -73,17 +85,16 @@ impl Center {
         let c = theme.colors;
         let m = &theme.metrics;
         let mut colors = row().gap(m.spacing.md).flex_wrap().child(
-            ColorPicker::new("swatch", color(&self.first_color, cx).ok())
+            ColorPicker::new("swatch", color(&self.first_color, cx))
                 .label("主色")
                 .colors([
                     0x35D6A0, 0x44D62C, 0x38BDF8, 0x145AF2, 0xE84C1E, 0xFFCA16, 0xF43F5E, 0xFFFFFF,
                 ])
                 .swatch_size(px(24.))
-                .disabled(self.pending)
                 .on_change(cx.listener(|ui, &hex, window, cx| {
                     ui.first_color
                         .update(cx, |v, cx| v.set_value(format!("#{hex:06X}"), window, cx));
-                    cx.notify();
+                    ui.apply_lighting(cx);
                 })),
         );
         for (i, input) in [&self.first_color, &self.second_color].into_iter().enumerate() {
@@ -108,7 +119,7 @@ impl Center {
                     .child(
                         div()
                             .w(px(92.))
-                            .child(TextInput::new(input).surface(Surface::Inverse).invalid(value.is_err())),
+                            .child(TextInput::new(input).surface(Surface::Inverse).invalid(value.is_none())),
                     ),
             );
         }
@@ -144,7 +155,7 @@ impl Center {
                             if effect != Tide {
                                 ui.lamp.second = (mode == 1).then_some(0x3870EB);
                             }
-                            cx.notify();
+                            ui.apply_lighting(cx);
                         })),
                 );
             }
@@ -175,28 +186,13 @@ impl Center {
                     false,
                     cx.listener(|ui, &reverse, _, cx| {
                         ui.lamp.reverse = reverse;
-                        cx.notify();
+                        ui.apply_lighting(cx);
                     }),
                 ),
                 cx,
             ));
         }
-        let draft = self.draft(cx);
-        let status = match &draft {
-            Err(error) => hint(error.clone(), cx).text_color(theme.colors.danger),
-            Ok(lights) if lights.native() => hint("由设备运行", cx),
-            Ok(_) => hint("由后台驱动，退出后恢复设备灯效", cx),
-        };
-        let apply = primary_button("apply-lights", "应用灯效")
-            .disabled(self.pending || draft.is_err() || self.state.lights_hidden)
-            .on_click(cx.listener(|ui, _, _, cx| match ui.draft(cx) {
-                Ok(lights) => ui.submit(Command::Lights(Box::new(lights)), cx),
-                Err(error) => {
-                    ui.message = Err(error);
-                    cx.notify();
-                },
-            }));
-        settings.child(row().justify_between().child(status).child(apply))
+        settings
     }
 
     pub(super) fn lights(&self, compact: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -218,7 +214,7 @@ impl Center {
         for (i, (effect, name)) in EFFECTS.into_iter().enumerate() {
             let active = !off && self.lamp.effect == effect;
             effects.push(
-                chip(("lamp-effect-segment", i), name, active, self.pending, cx)
+                chip(("lamp-effect-segment", i), name, active, off && self.pending, cx)
                     .h(px(34.))
                     .px(padding)
                     .tab_stop(active)
@@ -229,16 +225,15 @@ impl Center {
                                 cx,
                             );
                         }
-                        if ui.lamp.effect == effect {
-                            return;
+                        if ui.lamp.effect != effect {
+                            ui.lamp.effect = effect;
+                            ui.lamp.random = false;
+                            ui.lamp.second = (effect == Tide).then_some(0x3870EB);
+                            ui.lamp.speed = 3;
+                            ui.lamp.reverse = false;
+                            ui.light_speed.update(cx, |speed, cx| speed.set_value(3., win, cx));
                         }
-                        ui.lamp.effect = effect;
-                        ui.lamp.random = false;
-                        ui.lamp.second = (effect == Tide).then_some(0x3870EB);
-                        ui.lamp.speed = 3;
-                        ui.lamp.reverse = false;
-                        ui.light_speed.update(cx, |speed, cx| speed.set_value(3., win, cx));
-                        cx.notify();
+                        ui.apply_lighting(cx);
                     })),
             );
         }
