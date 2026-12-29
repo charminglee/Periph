@@ -65,6 +65,7 @@ pub struct Center {
     thumbnail:     Arc<Image>,
     devices_open:  bool,
     fields:        Vec<NumberField>,
+    edit_stage:    Option<usize>,
     linked:        bool,
     temporary_dpi: bool,
     selected:      u16,
@@ -173,6 +174,7 @@ impl Center {
                 include_bytes!("../../assets/phantom-w-4.jpg").to_vec(),
             )),
             fields,
+            edit_stage: None,
             linked: true,
             temporary_dpi: false,
             selected: 4095,
@@ -260,7 +262,13 @@ impl Center {
             }
         }
         let v = &self.state.values;
-        if reset || reconcile || v.dpi != prev.values.dpi || v.stages != prev.values.stages {
+        let profile_changed = reset || switched || self.state.board.active != prev.board.active;
+        let stages_changed = v.stages != prev.values.stages
+            || self.state.preferences.disabled_stages != prev.preferences.disabled_stages;
+        if profile_changed || (stages_changed && self.page != 1) {
+            self.edit_stage = None;
+        }
+        if profile_changed || stages_changed || reconcile || v.dpi != prev.values.dpi {
             self.load_dpi(window, cx);
         }
         for field in Field::ALL {

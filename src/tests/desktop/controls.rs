@@ -33,12 +33,13 @@ fn temporary_dpi_preserves_saved_values_and_restores_the_selected_stage(cx: &mut
     let (view, cx, mut commands) = setup(cx);
     click(cx, "性能");
     click(cx, "temporary-dpi");
-    cx.update(|window, cx| {
-        view.update(cx, |ui, cx| {
-            assert!(ui.temporary_dpi && ui.linked);
-            ui.set_number(Field::TempX, 1250, window, cx);
-            assert_eq!(ui.read(Field::X, cx), Ok(800));
-        });
+    click(cx, "临时 DPI-value");
+    cx.simulate_input("1250");
+    cx.update(|_, cx| {
+        let ui = view.read(cx);
+        assert!(ui.temporary_dpi && ui.linked);
+        assert_eq!(ui.read(Field::X, cx), Ok(800));
+        assert_eq!(ui.read(Field::TempX, cx), Ok(1250));
     });
     assert!(commands.try_recv().is_err());
     click(cx, "apply-temporary");
@@ -95,11 +96,16 @@ fn a_paused_stage_keeps_its_original_slot_and_restores_by_pause_index(cx: &mut T
         });
     });
     click(cx, "性能");
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.click(("stage", 1usize), cx);
+    click(cx, "stage-1");
+    assert!(commands.try_recv().is_err());
+    cx.update(|_, cx| {
+        let ui = view.read(cx);
+        assert_eq!(ui.read(Field::X, cx), Ok(800));
+        assert!(!ui.temporary_dpi);
     });
-    cx.run_until_parked();
+    click(cx, "apply-dpi");
+    assert!(commands.try_recv().is_err());
+    click(cx, "stage-enabled");
     assert!(matches!(
         commands.try_recv(),
         Ok((
@@ -110,6 +116,113 @@ fn a_paused_stage_keeps_its_original_slot_and_restores_by_pause_index(cx: &mut T
             }
         ))
     ));
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
+fn selecting_a_stage_only_changes_the_editor_and_saves_to_that_stage(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    w.simulate_resize(size(px(870.), px(610.)));
+    click(w, "性能");
+    assert!(w.debug_bounds("stage-enabled").unwrap().bottom() < w.debug_bounds("split-dpi").unwrap().top());
+    assert!(w.debug_bounds("more").is_none());
+    assert!(w.debug_bounds("less").is_none());
+    click(w, "stage-3");
+    w.update(|_, cx| {
+        let ui = view.read(cx);
+        assert_eq!(ui.read(Field::X, cx), Ok(3200));
+        assert_eq!(ui.read(Field::TempX, cx), Ok(800));
+        assert!(!ui.temporary_dpi);
+    });
+    click(w, "DPI-value");
+    w.simulate_input("3350");
+    assert!(commands.try_recv().is_err());
+    click(w, "apply-dpi");
+    let (_, Command::EditStages { expected, edit }) = commands.try_recv().unwrap() else {
+        panic!("保存应更新选中的档位")
+    };
+    assert_eq!(expected.active, 1);
+    assert!(matches!(edit, StageEdit::Update(3, Dpi { x: 3350, y: 3350 })));
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
+fn toggling_an_inactive_stage_keeps_the_selected_slot_and_current_dpi(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    click(w, "性能");
+    click(w, "stage-0");
+    assert!(commands.try_recv().is_err());
+    click(w, "stage-enabled");
+    let (_, Command::EditStages { expected, edit }) = commands.try_recv().unwrap() else {
+        panic!("应停用第一个档位")
+    };
+    assert!(matches!(edit, StageEdit::DisableAt(0)));
+    w.update(|window, cx| {
+        view.update(cx, |ui, cx| {
+            let mut snapshot = ui.state.clone();
+            let stages = expected
+                .edited(edit, &mut snapshot.preferences.disabled_stages)
+                .unwrap();
+            assert_eq!(snapshot.values.dpi, Some(stages.values[stages.active]));
+            snapshot.values.stages = Some(stages);
+            ui.pending = false;
+            ui.sync(snapshot, false, window, cx);
+            assert_eq!(ui.read(Field::X, cx), Ok(400));
+            assert!(!ui.temporary_dpi);
+            cx.notify();
+        });
+    });
+    click(w, "设备概览");
+    click(w, "stage-0");
+    assert!(commands.try_recv().is_err());
+    w.update(|_, cx| assert_eq!(view.read(cx).page, 1));
+    click(w, "stage-enabled");
+    assert!(matches!(
+        commands.try_recv(),
+        Ok((
+            _,
+            Command::EditStages {
+                edit: StageEdit::Enable(0),
+                ..
+            }
+        ))
+    ));
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
+fn disabling_the_current_stage_preserves_the_last_enabled_stage(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    click(w, "性能");
+    click(w, "stage-enabled");
+    let (
+        _,
+        Command::EditStages {
+            edit: StageEdit::Disable,
+            ..
+        },
+    ) = commands.try_recv().unwrap()
+    else {
+        panic!("应停用正在使用的档位")
+    };
+    w.update(|window, cx| {
+        view.update(cx, |ui, cx| {
+            let mut snapshot = ui.state.clone();
+            let mut table = snapshot.values.stages.take().unwrap();
+            while table.values.len() > 1 {
+                table = table
+                    .edited(StageEdit::Disable, &mut snapshot.preferences.disabled_stages)
+                    .unwrap();
+            }
+            snapshot.values.dpi = Some(table.values[0]);
+            snapshot.values.stages = Some(table);
+            ui.pending = false;
+            ui.sync(snapshot, false, window, cx);
+            cx.notify();
+        });
+    });
+    click(w, "stage-0");
+    click(w, "stage-enabled");
     assert!(commands.try_recv().is_err());
 }
 

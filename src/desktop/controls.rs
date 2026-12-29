@@ -5,6 +5,12 @@ use super::*;
 
 pub(super) const POLLING_RATES: [u16; 3] = [125, 500, 1000];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StageIndex {
+    Enabled(usize),
+    Paused(usize),
+}
+
 pub(super) struct NumberField {
     slider:  Entity<SliderState>,
     input:   Entity<InputState>,
@@ -150,11 +156,16 @@ impl Center {
         let theme = ThemeManager::current(cx);
         let c = theme.colors;
         let control = &self.fields[field as usize];
-        let disabled = self.pending || (matches!(field, TempX | TempY) && !self.temporary_dpi);
+        let disabled = self.pending
+            || match field {
+                TempX | TempY => !self.temporary_dpi,
+                X | Y => matches!(self.selected_stage(), Some((_, _, StageIndex::Paused(_)))),
+                _ => false,
+            };
         let value = control.slider.read(cx).value().start() as u16;
         let label = match (field, value) {
             (Idle | Alert, 0) => "关闭".to_owned(),
-            (X | Y, _) => value.to_string(),
+            _ if suffix.is_empty() => value.to_string(),
             _ if suffix == "%" => format!("{value}%"),
             _ => format!("{value} {suffix}"),
         };
@@ -176,7 +187,9 @@ impl Center {
                     .h(px(20.))
                     .min_w(px(48.))
                     .font_family(theme.typography.mono_family.clone())
-                    .when(matches!(field, X | Y), |el| el.font_weight(FontWeight::SEMIBOLD))
+                    .when(matches!(field, X | Y | TempX | TempY), |el| {
+                        el.font_weight(FontWeight::SEMIBOLD)
+                    })
                     .justify_end()
                     .rounded(px(4.))
                     .when(!disabled, |el| {
@@ -197,7 +210,15 @@ impl Center {
                     .child(label),
             )
         };
-        slider_row(name, readout, Slider::new(&control.slider, name).disabled(disabled), cx).w_full()
+        let caption = name.strip_prefix("临时 ").unwrap_or(name);
+        slider_row(
+            caption,
+            readout,
+            Slider::new(&control.slider, name).disabled(disabled),
+            cx,
+        )
+        .debug_selector(|| name.to_owned())
+        .w_full()
     }
 
     pub(super) fn read(&self, field: Field, cx: &App) -> Result<u16, String> {
@@ -258,8 +279,8 @@ impl Center {
                 let dpi = Dpi { x, y };
                 if temporary && self.temporary_dpi {
                     self.submit(Command::Apply(Setting::Dpi(dpi)), cx);
-                } else if !temporary && let Some(stages) = &self.state.values.stages {
-                    self.edit_stages(StageEdit::Update(stages.active, dpi), cx);
+                } else if !temporary && let Some((_, _, StageIndex::Enabled(index))) = self.selected_stage() {
+                    self.edit_stages(StageEdit::Update(index, dpi), cx);
                 }
                 return;
             },
@@ -280,15 +301,53 @@ impl Center {
         self.submit(command, cx);
     }
 
-    pub(super) fn load_dpi(&mut self, window: &mut Window, cx: &mut App) {
-        let values = &self.state.values;
-        let stage = values.stages.as_ref().and_then(|s| s.values.get(s.active)).copied();
-        self.temporary_dpi = values.dpi.is_some() && values.dpi != stage;
-        self.linked = stage.into_iter().chain(values.dpi).all(|dpi| dpi.x == dpi.y);
-        if let Some(dpi) = stage {
+    fn stage_slots(&self) -> Vec<(Dpi, StageIndex)> {
+        let Some(stages) = &self.state.values.stages else {
+            return Vec::new();
+        };
+        let mut slots = Vec::with_capacity(5);
+        slots.extend(
+            stages
+                .values
+                .iter()
+                .enumerate()
+                .map(|(i, &dpi)| (dpi, StageIndex::Enabled(i))),
+        );
+        for (i, paused) in self.state.preferences.disabled_stages.iter().enumerate() {
+            slots.insert(paused.slot.min(slots.len()), (paused.dpi, StageIndex::Paused(i)));
+        }
+        slots
+    }
+
+    fn selected_stage(&self) -> Option<(usize, Dpi, StageIndex)> {
+        let stages = self.state.values.stages.as_ref()?;
+        let slots = self.stage_slots();
+        let slot = self.edit_stage.filter(|&i| i < slots.len()).or_else(|| {
+            slots
+                .iter()
+                .position(|&(_, target)| target == StageIndex::Enabled(stages.active))
+        })?;
+        let (dpi, index) = slots[slot];
+        Some((slot, dpi, index))
+    }
+
+    fn load_stage(&mut self, window: &mut Window, cx: &mut App) {
+        let selected = self.selected_stage().map(|(_, dpi, _)| dpi);
+        self.linked = selected
+            .into_iter()
+            .chain(self.state.values.dpi)
+            .all(|dpi| dpi.x == dpi.y);
+        if let Some(dpi) = selected {
             self.set_number(X, dpi.x, window, cx);
             self.set_number(Y, dpi.y, window, cx);
         }
+    }
+
+    pub(super) fn load_dpi(&mut self, window: &mut Window, cx: &mut App) {
+        self.load_stage(window, cx);
+        let values = &self.state.values;
+        let stage = values.stages.as_ref().and_then(|s| s.values.get(s.active)).copied();
+        self.temporary_dpi = values.dpi.is_some() && values.dpi != stage;
         if let Some(dpi) = values.dpi {
             self.set_number(TempX, dpi.x, window, cx);
             self.set_number(TempY, dpi.y, window, cx);
@@ -319,26 +378,24 @@ impl Center {
         let Some(stages) = &self.state.values.stages else {
             return row();
         };
-        let mut slots: Vec<_> = stages
-            .values
-            .iter()
-            .enumerate()
-            .map(|(i, dpi)| (*dpi, StageEdit::Select(i)))
-            .collect();
-        for (i, paused) in self.state.preferences.disabled_stages.iter().enumerate() {
-            slots.insert(paused.slot.min(slots.len()), (paused.dpi, StageEdit::Enable(i)));
-        }
+        let slots = self.stage_slots();
+        let selection = self.edit_stage.filter(|&i| !compact && i < slots.len());
         let mut bar = row()
             .min_w_0()
             .max_w_full()
             .when(!compact, |el| el.w_full())
             .gap(if compact { m.spacing.sm } else { px(10.) })
             .when(compact, |el| el.flex_wrap());
-        for (slot, (dpi, edit)) in slots.into_iter().enumerate() {
-            let active = matches!(edit, StageEdit::Select(i) if i == stages.active);
-            let paused = matches!(edit, StageEdit::Enable(_));
-            let disabled = self.pending || (paused && stages.values.len() >= 5);
-            let name = format!("档 {}", slot + 1);
+        for (slot, (dpi, index)) in slots.into_iter().enumerate() {
+            let current = index == StageIndex::Enabled(stages.active);
+            let active = selection.map_or(current, |i| i == slot);
+            let paused = matches!(index, StageIndex::Paused(_));
+            let disabled = self.pending;
+            let name = if current {
+                format!("档 {} · 使用中", slot + 1)
+            } else {
+                format!("档 {}", slot + 1)
+            };
             let id = ("stage", slot);
             let button = if compact {
                 pill(id, dpi.to_string(), active, disabled, cx)
@@ -388,14 +445,31 @@ impl Center {
                             .child(dpi.to_string()),
                     )
             };
-            let action = if paused { "恢复" } else { "切换到" };
+            let action = if paused {
+                "查看已停用的"
+            } else if compact {
+                "切换到"
+            } else {
+                "编辑"
+            };
             let button = button
                 .font_family(ty.mono_family.clone())
                 .accessibility_label(format!("{action}{name}，{dpi} DPI"))
-                .when(paused || disabled, |el| el.opacity(if compact { 0.35 } else { 0.38 }))
-                .on_click(cx.listener(move |ui, _, _, cx| {
+                .when((paused && !active) || disabled, |el| {
+                    el.opacity(if compact { 0.35 } else { 0.38 })
+                })
+                .on_click(cx.listener(move |ui, _, window, cx| {
                     cx.stop_propagation();
-                    ui.edit_stages(edit, cx)
+                    if compact && let StageIndex::Enabled(i) = index {
+                        ui.edit_stages(StageEdit::Select(i), cx);
+                    } else if !active {
+                        ui.edit_stage = Some(slot);
+                        ui.load_stage(window, cx);
+                        if compact {
+                            ui.navigate(1, window, cx);
+                        }
+                        cx.notify();
+                    }
                 }));
             bar = bar.child(button);
         }
@@ -404,16 +478,17 @@ impl Center {
 
     pub(super) fn performance(&self, cx: &Context<Self>) -> Div {
         let theme = ThemeManager::current(cx);
-        let m = &theme.metrics;
         let values = &self.state.values;
         let mut page = column().gap(px(14.));
+        let selected = self.selected_stage();
+        let paused = matches!(selected, Some((_, _, StageIndex::Paused(_))));
         let split = switch_line(
             "独立 X / Y 轴",
             switch(
                 "split-dpi",
                 "独立 X / Y 轴",
                 !self.linked,
-                self.pending,
+                self.pending || paused,
                 cx.listener(|ui, &split, window, cx| {
                     if split {
                         for (x, y) in [(X, Y), (TempX, TempY)] {
@@ -428,12 +503,25 @@ impl Center {
             ),
             cx,
         );
-        let mut split = Some(split.mt(px(4.)));
+        let mut split = Some(split);
         if let Some(stages) = &values.stages
-            && let Some(&current) = stages.values.get(stages.active)
+            && let Some((slot, _, index)) = selected
         {
-            let total = stages.values.len() + self.state.preferences.disabled_stages.len();
-            let more = values.dpi.unwrap_or(current);
+            let (edit, blocked) = match index {
+                StageIndex::Paused(i) => (StageEdit::Enable(i), stages.values.len() >= 5),
+                StageIndex::Enabled(i) if i == stages.active => (StageEdit::Disable, stages.values.len() <= 1),
+                StageIndex::Enabled(i) => (StageEdit::DisableAt(i), false),
+            };
+            let enabled = switch(
+                "stage-enabled",
+                "启用",
+                !paused,
+                self.pending || blocked,
+                cx.listener(move |ui, _, _, cx| {
+                    ui.edit_stage = Some(slot);
+                    ui.edit_stages(edit, cx);
+                }),
+            );
             page = page.child(
                 section("DPI 档位表")
                     .action(
@@ -442,31 +530,16 @@ impl Center {
                             .font_family(theme.typography.mono_family.clone()),
                     )
                     .child(self.stage_choices(false, cx))
+                    .child(switch_line("启用", enabled, cx).mt(px(4.)))
                     .children(split.take())
-                    .child(self.number(X, if self.linked { "当前档 DPI" } else { "X 轴 DPI" }, "DPI", cx))
-                    .when(!self.linked, |el| el.child(self.number(Y, "Y 轴 DPI", "DPI", cx)))
+                    .child(self.number(X, if self.linked { "DPI" } else { "X 轴 DPI" }, "", cx))
+                    .when(!self.linked, |el| el.child(self.number(Y, "Y 轴 DPI", "", cx)))
                     .child(
-                        row()
-                            .gap(m.spacing.md)
-                            .flex_wrap()
-                            .child(
-                                action_button("less", "停用当前档")
-                                    .disabled(self.pending || stages.values.len() == 1)
-                                    .on_click(cx.listener(|ui, _, _, cx| ui.edit_stages(StageEdit::Disable, cx))),
-                            )
-                            .child(
-                                action_button("more", "添加档位")
-                                    .disabled(self.pending || total >= 5)
-                                    .on_click(
-                                        cx.listener(move |ui, _, _, cx| ui.edit_stages(StageEdit::Add(more), cx)),
-                                    ),
-                            )
-                            .child(div().flex_1())
-                            .child(
-                                primary_button("apply-dpi", "保存当前档")
-                                    .disabled(self.pending)
-                                    .on_click(cx.listener(|ui, _, _, cx| ui.commit_number(X, cx))),
-                            ),
+                        row().justify_end().child(
+                            primary_button("apply-dpi", "保存")
+                                .disabled(self.pending || paused)
+                                .on_click(cx.listener(|ui, _, _, cx| ui.commit_number(X, cx))),
+                        ),
                     ),
             );
         }
@@ -495,8 +568,8 @@ impl Center {
                     ))
                 })
                 .children(split)
-                .child(self.number(TempX, if self.linked { "临时灵敏度" } else { "临时 X 轴" }, "DPI", cx))
-                .when(!self.linked, |el| el.child(self.number(TempY, "临时 Y 轴", "DPI", cx)))
+                .child(self.number(TempX, if self.linked { "临时 DPI" } else { "临时 X 轴 DPI" }, "", cx))
+                .when(!self.linked, |el| el.child(self.number(TempY, "临时 Y 轴 DPI", "", cx)))
                 .when(self.temporary_dpi, |el| {
                     el.child(
                         row().justify_end().child(
