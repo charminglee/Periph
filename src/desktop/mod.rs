@@ -341,6 +341,48 @@ impl Center {
         self.state.values.battery.map_or("—".into(), |v| format!("{v}%"))
     }
 
+    fn charging_status(&self) -> &'static str {
+        match self.state.values.charging {
+            Some(true) => "充电中",
+            Some(false) => "未充电",
+            None => "充电状态未知",
+        }
+    }
+
+    fn battery_meter(&self, cx: &App) -> Div {
+        let theme = ThemeManager::current(cx);
+        let c = theme.colors;
+        let battery = f32::from(self.state.values.battery.unwrap_or_default().min(100));
+        column()
+            .w_full()
+            .gap(px(10.))
+            .child(
+                row()
+                    .gap(px(9.))
+                    .child(self.battery_icon(px(24.), c.success))
+                    .child(
+                        div()
+                            .font_family(theme.typography.mono_family.clone())
+                            .text_size(px(18.))
+                            .line_height(px(27.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(self.battery()),
+                    )
+                    .child(div().text_color(c.on_inverse_muted).child(self.charging_status())),
+            )
+            .child(
+                gpui::base::Progress::new("battery")
+                    .debug_selector(|| "battery".to_owned())
+                    .accessibility_label("电量")
+                    .value(battery)
+                    .w_full()
+                    .h(px(5.))
+                    .rounded_full()
+                    .bg(rgb(0x232327))
+                    .child(div().w(relative(battery / 100.)).h_full().rounded_full().bg(c.success)),
+            )
+    }
+
     fn battery_icon(&self, width: Pixels, color: Hsla) -> Canvas<()> {
         let level = f32::from(self.state.values.battery.unwrap_or_default().min(100)) / 100.;
         let unit = width / 22.;
@@ -429,29 +471,7 @@ impl Render for Center {
                     actions = Some(self.profile_actions(cx).into_any_element());
                     self.profiles(cx)
                 },
-                _ => {
-                    actions = Some(
-                        row()
-                            .id("power-status")
-                            .gap(px(12.))
-                            .when_some(self.state.values.updated, |el, stamp| {
-                                el.child(
-                                    hint(format!("更新于 {}", local_time(stamp)), cx)
-                                        .invisible()
-                                        .group_hover("power", |s| s.visible()),
-                                )
-                            })
-                            .group("power")
-                            .child(
-                                div()
-                                    .font_family(ty.mono_family.clone())
-                                    .text_color(colors.success)
-                                    .child(format!("电量 {}", self.battery())),
-                            )
-                            .into_any_element(),
-                    );
-                    self.power(cx)
-                },
+                _ => self.power(cx),
             }
         };
         let notice = self.message.as_ref().ok().filter(|text| {

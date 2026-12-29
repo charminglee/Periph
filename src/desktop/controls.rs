@@ -697,6 +697,11 @@ impl Center {
 
     pub(super) fn power(&self, cx: &Context<Self>) -> Div {
         let values = &self.state.values;
+        let battery = section("电量")
+            .when_some(values.updated, |card, stamp| {
+                card.action(hint(format!("更新于 {}", local_time(stamp)), cx))
+            })
+            .child(self.battery_meter(cx));
         let mut full = self.state.preferences.clone();
         full.full_alert = !full.full_alert;
         let mut display = self.state.preferences.clone();
@@ -723,6 +728,9 @@ impl Center {
                 self.toggle("熄屏同步熄灯", !display.display_off, Command::Preferences(display), cx),
                 cx,
             ));
-        row().items_stretch().gap(px(14.)).child(wireless).child(lighting)
+        column()
+            .gap(px(14.))
+            .child(battery)
+            .child(row().items_stretch().gap(px(14.)).child(wireless).child(lighting))
     }
 }

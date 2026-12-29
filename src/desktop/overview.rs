@@ -8,12 +8,6 @@ impl Center {
         let c = theme.colors;
         let mono = theme.typography.mono_family.clone();
         let v = &self.state.values;
-        let battery = f32::from(v.battery.unwrap_or_default().min(100));
-        let charging = match v.charging {
-            Some(true) => "充电中",
-            Some(false) => "未充电",
-            None => "充电状态未知",
-        };
         let model_size = if compact {
             24.
         } else if window.viewport_size().width < px(1040.) {
@@ -67,7 +61,11 @@ impl Center {
                     )
                     .child(
                         gpui::base::Button::new("go-power")
-                            .accessibility_label(format!("电量 {}，{charging}，查看电源设置", self.battery()))
+                            .accessibility_label(format!(
+                                "电量 {}，{}，查看电源设置",
+                                self.battery(),
+                                self.charging_status()
+                            ))
                             .debug_selector(|| "go-power".to_string())
                             .flex()
                             .flex_col()
@@ -75,36 +73,11 @@ impl Center {
                             .w_full()
                             .max_w(px(280.))
                             .mt(px(28.))
-                            .gap(px(10.))
                             .cursor_pointer()
                             .rounded(px(8.))
                             .focus_visible(|el| el.shadow(theme.metrics.focus_ring(c.focus)))
                             .on_click(cx.listener(|ui, _, window, cx| ui.navigate(7, window, cx)))
-                            .child(
-                                row()
-                                    .gap(px(9.))
-                                    .child(self.battery_icon(px(24.), c.success))
-                                    .child(
-                                        div()
-                                            .font_family(mono.clone())
-                                            .text_size(px(18.))
-                                            .line_height(px(27.))
-                                            .font_weight(FontWeight::BOLD)
-                                            .child(self.battery()),
-                                    )
-                                    .child(div().text_color(c.on_inverse_muted).child(charging)),
-                            )
-                            .child(
-                                gpui::base::Progress::new("battery")
-                                    .debug_selector(|| "battery".to_owned())
-                                    .accessibility_label("电量")
-                                    .value(battery)
-                                    .w_full()
-                                    .h(px(5.))
-                                    .rounded_full()
-                                    .bg(rgb(0x232327))
-                                    .child(div().w(relative(battery / 100.)).h_full().rounded_full().bg(c.success)),
-                            ),
+                            .child(self.battery_meter(cx)),
                     ),
             )
             .child(

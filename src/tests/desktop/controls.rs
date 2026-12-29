@@ -383,3 +383,20 @@ fn clicking_the_slider_discards_the_uncommitted_text(cx: &mut TestAppContext) {
     assert!(matches!(commands.try_recv(), Ok((_, Command::Preferences(prefs))) if prefs.low_alert == 50));
     assert!(commands.try_recv().is_err());
 }
+
+#[gpui::test]
+fn power_card_spans_both_settings_columns_at_minimum_width(cx: &mut TestAppContext) {
+    let (_, w, mut commands) = setup(cx);
+    w.simulate_resize(size(px(870.), px(610.)));
+    click(w, "go-power");
+    let battery = w.debug_bounds("battery").unwrap();
+    let sleep = w.debug_bounds("无线休眠").unwrap();
+    let idle = w.debug_bounds("闲置熄灯").unwrap();
+    assert!(battery.top() > w.debug_bounds("titlebar-drag").unwrap().bottom());
+    assert!(battery.bottom() < sleep.top());
+    assert_eq!(sleep.top(), idle.top());
+    assert_eq!(battery.left(), sleep.left());
+    assert_eq!(battery.right(), idle.right());
+    assert!(w.debug_bounds("充满提醒").unwrap().bottom() < px(610.));
+    assert!(commands.try_recv().is_err());
+}
