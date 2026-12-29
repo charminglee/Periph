@@ -34,22 +34,18 @@ fn background() -> (
     (tx, rx)
 }
 
-async fn sync_agent(
-    mut requests: mpsc::Receiver<(u64, Command)>,
-    out: async_channel::Sender<Update>,
-) {
+async fn sync_agent(mut requests: mpsc::Receiver<(u64, Command)>, out: async_channel::Sender<Update>) {
     let mut attempts = 0;
     loop {
         let mut client = match Client::connect().await {
             Ok(c) => c,
             Err(e) => {
                 attempts += 1;
-                if attempts == 1
-                    && let Err(error) = launch("agent.exe")
-                {
-                    let _ = out.send(Update::Disconnected(error.to_string())).await;
-                }
-                if attempts == 12 {
+                if attempts == 1 && let Err(error) = launch::agent() {
+                    attempts = 12;
+                    let reason = format!("{error:#}，请点击刷新重试");
+                    let _ = out.send(Update::Disconnected(reason)).await;
+                } else if attempts == 12 {
                     let reason = format!("无法连接后台，请点击刷新重试。{e}");
                     let _ = out.send(Update::Disconnected(reason)).await;
                 }

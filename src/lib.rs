@@ -1,16 +1,14 @@
 pub mod ipc;
+pub mod launch;
 pub mod platform;
 pub mod worker;
 
-use anyhow::{Context, Result};
-use std::{
-    os::windows::io::{FromRawHandle, OwnedHandle},
-    ptr::null,
-};
-use windows_sys::Win32::{
-    Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
-    System::Threading::CreateMutexW,
-};
+use std::os::windows::io::{FromRawHandle, OwnedHandle};
+use std::ptr::null;
+
+use anyhow::Result;
+use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+use windows_sys::Win32::System::Threading::CreateMutexW;
 
 pub const DEVICE_LOCK: &str = "Local\\PeripheralCenter.Device";
 
@@ -25,12 +23,4 @@ pub fn single_instance(name: &str) -> Result<Option<OwnedHandle>> {
         let handle = OwnedHandle::from_raw_handle(handle);
         Ok((error != ERROR_ALREADY_EXISTS).then_some(handle))
     }
-}
-
-pub fn launch(program: &str) -> Result<()> {
-    let path = std::env::current_exe()?.with_file_name(program);
-    std::process::Command::new(&path)
-        .spawn()
-        .with_context(|| format!("无法启动 {}", path.display()))?;
-    Ok(())
 }

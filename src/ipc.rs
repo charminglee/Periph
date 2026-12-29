@@ -1,23 +1,20 @@
+use std::ptr::null_mut;
+use std::time::Duration;
+
 use anyhow::{Context, Result, bail, ensure};
 use device_core::{Command, Snapshot};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{ptr::null_mut, time::Duration};
-use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions},
-    sync::{mpsc, oneshot, watch},
-    time::timeout,
-};
-use windows_sys::{
-    Win32::{
-        Foundation::LocalFree,
-        Security::{
-            Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW,
-            SECURITY_ATTRIBUTES,
-        },
-    },
-    core::w,
-};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::timeout;
+use windows::core::HSTRING;
+use windows_sys::Win32::Foundation::LocalFree;
+use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+
+use crate::launch::user_sid;
 
 const NAME: &str = r"\\.\pipe\PeripheralCenter.v2";
 const VERSION: u8 = 2;
@@ -80,11 +77,13 @@ async fn receive<T: DeserializeOwned>(stream: &mut (impl AsyncRead + Unpin)) -> 
     Ok(serde_json::from_slice(&bytes)?)
 }
 
-fn create(first: bool) -> Result<NamedPipeServer> {
+fn create(name: &str, first: bool) -> Result<NamedPipeServer> {
+    // 提权后的默认所有者可能是管理员组。只允许同一用户的中等及以上完整性进程读写。
+    let access = HSTRING::from(format!("D:P(A;;GRGW;;;{})S:(ML;;NWNR;;;ME)", user_sid()?));
     unsafe {
         let mut descriptor = null_mut();
         if ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            w!("D:P(A;;GA;;;OW)"),
+            access.as_ptr(),
             1,
             &mut descriptor,
             null_mut(),
@@ -100,7 +99,7 @@ fn create(first: bool) -> Result<NamedPipeServer> {
         let pipe = ServerOptions::new()
             .reject_remote_clients(true)
             .first_pipe_instance(first)
-            .create_with_security_attributes_raw(NAME, (&raw mut attrs).cast());
+            .create_with_security_attributes_raw(name, (&raw mut attrs).cast());
         LocalFree(descriptor);
         Ok(pipe?)
     }
@@ -142,10 +141,10 @@ async fn session(
 }
 
 pub async fn serve(queue: Queue, state: watch::Receiver<Snapshot>) -> Result<()> {
-    let mut pipe = create(true)?;
+    let mut pipe = create(NAME, true)?;
     loop {
         pipe.connect().await?;
-        let next = create(false)?;
+        let next = create(NAME, false)?;
         let tx = queue.clone();
         let rx = state.clone();
         tokio::spawn(async move {

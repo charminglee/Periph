@@ -1,24 +1,17 @@
 #![windows_subsystem = "windows"]
+use std::ptr::null_mut;
+use std::time::{Duration, Instant};
+
 use anyhow::{Context, Result};
 use device_core::{Command, Connection, Snapshot};
-use peripheral_center::{
-    DEVICE_LOCK,
-    ipc::{self, Request},
-    launch, platform, single_instance, worker,
-};
-use std::{
-    ptr::null_mut,
-    time::{Duration, Instant},
-};
+use peripheral_center::ipc::{self, Request};
+use peripheral_center::{launch, platform, worker};
 use tokio::sync::oneshot;
-use tray_icon::{
-    Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent,
-    menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
-};
-use windows_sys::{
-    Win32::UI::{Shell::*, WindowsAndMessaging::*},
-    core::GUID,
-};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use windows_sys::Win32::UI::Shell::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use windows_sys::core::GUID;
 
 const TRAY: u128 = 0x5a970f58_2f0a_4a08_8639_797c1e52f61e;
 
@@ -118,7 +111,7 @@ impl Alerts {
 }
 
 fn run() -> Result<()> {
-    let Some(_lock) = single_instance(DEVICE_LOCK)? else {
+    let Some(_lock) = launch::agent_instance()? else {
         return Ok(());
     };
     platform::register_events()?;
@@ -172,7 +165,7 @@ fn run() -> Result<()> {
             if item.id == quit.id() {
                 action = Some(Command::Shutdown)
             } else if item.id == open.id() {
-                if let Err(e) = launch("peripheral-center.exe") {
+                if let Err(e) = launch::desktop() {
                     notify(hwnd, &e.to_string())
                 }
             } else if item.id == refresh.id() {
@@ -188,7 +181,7 @@ fn run() -> Result<()> {
                     button_state: MouseButtonState::Up,
                     ..
                 } => {
-                    if let Err(e) = launch("peripheral-center.exe") {
+                    if let Err(e) = launch::desktop() {
                         notify(hwnd, &e.to_string())
                     }
                 }
