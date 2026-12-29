@@ -6,6 +6,7 @@ mod navigation;
 mod overview;
 mod profiles;
 mod theme;
+mod widgets;
 
 use std::sync::Arc;
 
@@ -20,6 +21,7 @@ use nyui::gpui::{self, *};
 use nyui::theme::ThemeManager;
 pub use theme::config;
 use tokio::sync::mpsc;
+use widgets::*;
 
 use crate::Update;
 
@@ -367,8 +369,9 @@ impl Render for Center {
         let online = self.state.connection == Connection::Online;
         let available = online || (self.connected && matches!(self.page, 5 | 6));
         let compact = window.viewport_size().width < px(980.);
-        let mut head = row().justify_between().gap_2().child(
+        let mut head = row().justify_between().gap(px(16.)).child(
             div()
+                .font_family(theme::DISPLAY)
                 .text_size(ty.heading.size)
                 .line_height(ty.heading.line_height)
                 .font_weight(ty.heading.weight)
@@ -455,8 +458,8 @@ impl Render for Center {
             .size_full()
             .bg(colors.canvas)
             .font_family(ty.family.clone())
-            .text_size(ty.body.size)
-            .line_height(ty.body.line_height)
+            .text_size(px(13.))
+            .line_height(px(19.5))
             .text_color(colors.text)
             .child(self.navigation(compact, cx))
             .child(

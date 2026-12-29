@@ -1,11 +1,15 @@
 use super::*;
 
 impl Center {
-    pub(super) fn refresh_button(&self, id: &'static str, cx: &Context<Self>) -> Button {
+    fn refresh_button(&self, id: &'static str, cx: &Context<Self>) -> Button {
         Button::new(id)
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Small)
-            .icon_only(IconName::RefreshCw, "刷新设备状态")
+            .icon_only(IconName::RotateCw, "刷新设备状态")
+            .token_override(ButtonOverride {
+                foreground: Some(ThemeManager::current(cx).colors.text_muted),
+                ..Default::default()
+            })
             .disabled(self.pending)
             .on_click(cx.listener(|ui, _, _, cx| ui.submit(Command::Refresh, cx)))
     }
@@ -22,13 +26,19 @@ impl Center {
             .flex()
             .items_center()
             .w_full()
-            .gap(px(10.))
-            .py(px(9.))
-            .px(px(10.))
+            .gap(px(if popup { 9. } else { 10. }))
+            .py(px(if popup { 8. } else { 9. }))
+            .px(px(if popup { 9. } else { 10. }))
             .cursor_pointer()
-            .rounded(px(12.))
+            .rounded(px(if popup { 8. } else { 12. }))
             .when(!popup, |el| el.bg(c.surface).border_1().border_color(c.rule))
-            .hover(|el| el.bg(c.surface_hover))
+            .hover(move |el| {
+                if popup {
+                    el.bg(c.surface_hover)
+                } else {
+                    el.bg(c.surface_muted).border_color(c.border)
+                }
+            })
             .focus_visible(|el| el.border_1().border_color(c.focus))
             .on_click(cx.listener(move |ui, _, window, cx| {
                 ui.stop_recording(window, cx);
@@ -36,10 +46,15 @@ impl Center {
                 cx.notify()
             }))
             .child(
-                img(self.thumbnail.clone())
+                div()
                     .size(px(if popup { 24. } else { 28. }))
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(c.rule)
+                    .p(px(2.))
+                    .bg(rgb(0x111111))
                     .flex_shrink_0()
-                    .object_fit(ObjectFit::Contain),
+                    .child(img(self.thumbnail.clone()).size_full().object_fit(ObjectFit::Contain)),
             )
             .child(
                 column()
@@ -62,6 +77,7 @@ impl Center {
                                 hint(subtitle.to_owned(), cx)
                                     .min_w_0()
                                     .truncate()
+                                    .text_color(c.on_inverse_muted)
                                     .text_size(px(11.))
                                     .line_height(px(14.)),
                             ),
@@ -71,7 +87,7 @@ impl Center {
                 if popup {
                     IconSource::from(IconName::Check).render(px(14.), c.success)
                 } else {
-                    IconSource::from(IconName::ChevronsUpDown).render(px(14.), c.text_muted)
+                    IconSource::from(IconName::ChevronsUpDown).render(px(14.), c.on_inverse_muted)
                 },
             )
     }
@@ -87,23 +103,46 @@ impl Center {
             IconName::Sun,
             IconName::Code,
             IconName::List,
-            IconName::BatteryMedium,
+            IconName::Battery,
         ];
         let items = icons.into_iter().enumerate().map(|(i, icon)| {
-            NavigationItem::new(PAGES[i], PAGES[i])
-                .surface(Surface::Panel)
-                .icon(icon)
-                .on_select(cx.listener(move |ui, _, window, cx| ui.navigate(i, window, cx)))
+            let active = i == self.page;
+            let label = PAGES[i];
+            gpui::base::Button::new(label)
+                .debug_selector(|| label.to_owned())
+                .accessibility_label(label)
+                .aria_selected(active)
+                .selected(active)
+                .h(theme.metrics.nav_item_height)
+                .w_full()
+                .justify_start()
+                .gap(px(10.))
+                .px(px(10.))
+                .rounded(theme.metrics.radius.sm)
+                .font_weight(FontWeight::NORMAL)
+                .text_color(if active { c.text } else { c.text_muted })
+                .when(active, |el| el.bg(c.surface_muted))
+                .when(!active, |el| {
+                    el.hover(|s| s.bg(c.text.opacity(0.04)).text_color(c.text))
+                })
+                .focus_visible(|s| s.shadow(theme.metrics.focus_ring(c.focus)))
+                .cursor_pointer()
+                .child(IconSource::from(icon).render(
+                    theme.metrics.icon_size,
+                    if active { c.text } else { c.on_inverse_muted },
+                ))
+                .child(label)
+                .on_click(cx.listener(move |ui, _, window, cx| ui.navigate(i, window, cx)))
         });
         let mark = div()
             .relative()
-            .size(px(18.))
-            .children([(2., 3., 1.), (10., 3., 0.45), (6., 11., 1.)].map(|(x, y, a)| {
+            .size(px(22.))
+            .children([(4., 5., 1.), (12., 5., 0.45), (8., 12., 1.)].map(|(x, y, a)| {
                 div()
                     .absolute()
                     .left(px(x))
                     .top(px(y))
-                    .size(px(5.))
+                    .size(px(4.5))
                     .rounded(px(1.))
                     .bg(c.text.opacity(a))
             }));
@@ -120,17 +159,20 @@ impl Center {
             .gap(px(14.))
             .child(
                 row()
+                    .pt(px(2.))
+                    .pb(px(4.))
                     .px(px(6.))
                     .gap(px(9.))
                     .child(mark)
-                    .child(title("外设中心", cx))
+                    .child(title("外设中心", cx).font_family(theme::DISPLAY))
                     .child(div().flex_1())
                     .child(self.refresh_button("refresh", cx)),
             )
             .child(
-                NavList::new("pages")
-                    .active_key(Some(PAGES[self.page].into()))
-                    .items(items),
+                column()
+                    .debug_selector(|| "pages".to_string())
+                    .gap(px(2.))
+                    .children(items),
             )
             .child(div().flex_1())
             .child(
@@ -150,8 +192,13 @@ impl Center {
                         .child(
                             Card::new()
                                 .p(px(6.))
-                                .gap(px(5.))
-                                .bg(c.surface_muted)
+                                .gap(px(4.))
+                                .rounded(px(12.))
+                                .shadow(vec![
+                                    BoxShadow::new(px(0.), px(12.), Hsla::from(rgb(0)).opacity(0.55))
+                                        .blur_radius(px(32.)),
+                                ])
+                                .bg(rgb(0x161619))
                                 .border_color(c.border)
                                 .child(
                                     row()
@@ -175,14 +222,13 @@ impl Center {
                                         .px(px(8.))
                                         .py(px(4.))
                                         .child(hint("登录自启", cx))
-                                        .child(
-                                            Toggle::switch("auto", "登录自启")
-                                                .checked(self.state.autostart)
-                                                .disabled(!self.connected || self.pending)
-                                                .on_change(cx.listener(|ui, on: &bool, _, cx| {
-                                                    ui.submit(Command::Autostart(*on), cx)
-                                                })),
-                                        ),
+                                        .child(switch(
+                                            "auto",
+                                            "登录自启",
+                                            self.state.autostart,
+                                            !self.connected || self.pending,
+                                            cx.listener(|ui, on: &bool, _, cx| ui.submit(Command::Autostart(*on), cx)),
+                                        )),
                                 ),
                         )
                     })

@@ -47,8 +47,7 @@ impl Center {
         row()
             .gap(px(8.))
             .child(
-                Button::new("overwrite")
-                    .label("用当前设置覆盖")
+                action_button("overwrite", "用当前设置覆盖")
                     .disabled(disabled || self.profile_id.is_none())
                     .on_click(cx.listener(|ui, _, window, cx| {
                         if let Some(id) = ui.profile_id
@@ -68,9 +67,7 @@ impl Center {
                     })),
             )
             .child(
-                Button::new("capture")
-                    .label("以当前设置新建")
-                    .variant(ButtonVariant::Primary)
+                primary_button("capture", "以当前设置新建")
                     .disabled(disabled)
                     .on_click(cx.listener(|ui, _, _, cx| {
                         let mut name = ui.profile_name.read(cx).value().trim().to_string();
@@ -92,7 +89,10 @@ impl Center {
         let theme = ThemeManager::current(cx);
         let library = &self.state.library;
         let online = self.state.connection == Connection::Online;
-        let manual = library.manual.and_then(|id| library.profile(id).ok());
+        let manual = library
+            .manual
+            .filter(|&id| Some(id) != self.state.current_profile)
+            .and_then(|id| library.profile(id).ok());
         let mut list = column().gap(px(8.));
         for p in &library.profiles {
             let id = p.id;
@@ -102,6 +102,7 @@ impl Center {
                 .focus_visible(|style| style.shadow(theme.metrics.focus_ring(theme.colors.focus)))
                 .flex_1()
                 .min_w_0()
+                .h(px(32.))
                 .cursor_pointer()
                 .disabled(self.pending)
                 .child(
@@ -112,77 +113,77 @@ impl Center {
                         .child(p.name.clone()),
                 )
                 .on_click(cx.listener(move |ui, _, w, cx| ui.load_profile(Some(id), w, cx)));
-            let activate = Button::new(("activate", id as usize))
-                .label(if active { "生效中" } else { "切换" })
-                .variant(
-                    if active {
-                        ButtonVariant::Primary
-                    } else {
-                        ButtonVariant::Secondary
-                    },
-                )
-                .disabled(self.pending || !online)
-                .on_click(cx.listener(move |ui, _, _, cx| ui.edit(Edit::Activate(id), cx)));
+            let activate = if active {
+                primary_button(("activate", id as usize), "生效中")
+            } else {
+                action_button(("activate", id as usize), "切换")
+            }
+            .disabled(self.pending || !online)
+            .on_click(cx.listener(move |ui, _, _, cx| ui.edit(Edit::Activate(id), cx)));
             list = list.child(library_row(self.profile_id == Some(id), cx).child(item).child(activate));
         }
-        let mut local = Section::new("本地配置")
-            .flex_1()
-            .px(px(20.))
-            .when_some(manual, |section, p| {
-                section.action(hint(format!("手动 · {}", p.name), cx).max_w(px(135.)).truncate())
-            })
-            .child(list)
-            .child(TextInput::new(&self.profile_name).disabled(self.pending));
+        let mut local = section("本地配置").flex_1().when_some(manual, |section, p| {
+            section.action(hint(format!("手动 · {}", p.name), cx).max_w(px(135.)).truncate())
+        });
+        if !library.profiles.is_empty() {
+            local = local.child(list);
+        }
+        let name = TextInput::new(&self.profile_name)
+            .surface(Surface::Inverse)
+            .disabled(self.pending);
         if let Some(id) = self.profile_id {
-            local = local
-                .child(
-                    row()
-                        .gap(px(6.))
-                        .flex_wrap()
-                        .child(
-                            Button::new("rename")
-                                .label("改名")
-                                .size(ButtonSize::Small)
-                                .disabled(self.pending)
-                                .on_click(cx.listener(move |ui, _, _, cx| {
-                                    let name = ui.profile_name.read(cx).value().trim().to_string();
-                                    ui.edit(Edit::Rename { id, name }, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("copy")
-                                .label("复制")
-                                .size(ButtonSize::Small)
-                                .disabled(self.pending)
-                                .on_click(cx.listener(move |ui, _, _, cx| {
-                                    let mut name = ui.profile_name.read(cx).value().trim().to_string();
-                                    if ui.state.library.profile(id).is_ok_and(|p| p.name == name) {
-                                        name.push_str(" 副本")
-                                    }
-                                    ui.edit(Edit::Duplicate { id, name }, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("remove")
-                                .label("删除")
-                                .size(ButtonSize::Small)
-                                .disabled(self.pending)
-                                .on_click(cx.listener(move |ui, _, window, cx| {
-                                    if let Ok(p) = ui.state.library.profile(id) {
-                                        ui.confirm_edit(
-                                            "删除本地配置",
-                                            format!("删除「{}」和它的程序关联？", p.name),
-                                            Edit::Delete(id),
-                                            window,
-                                            cx,
-                                        );
-                                    }
-                                })),
-                        ),
-                )
-                .child(hint("切换会写入当前槽。复制时不带程序关联。", cx));
+            local = local.child(
+                row()
+                    .gap(px(6.))
+                    .flex_wrap()
+                    .child(div().flex_1().min_w(px(90.)).child(name))
+                    .child(
+                        action_button("rename", "改名")
+                            .size(ButtonSize::Compact)
+                            .disabled(self.pending)
+                            .on_click(cx.listener(move |ui, _, _, cx| {
+                                let name = ui.profile_name.read(cx).value().trim().to_string();
+                                ui.edit(Edit::Rename { id, name }, cx)
+                            })),
+                    )
+                    .child(
+                        action_button("copy", "复制")
+                            .size(ButtonSize::Compact)
+                            .disabled(self.pending)
+                            .on_click(cx.listener(move |ui, _, _, cx| {
+                                let mut name = ui.profile_name.read(cx).value().trim().to_string();
+                                if ui.state.library.profile(id).is_ok_and(|p| p.name == name) {
+                                    name.push_str(" 副本")
+                                }
+                                ui.edit(Edit::Duplicate { id, name }, cx)
+                            })),
+                    )
+                    .child(
+                        action_button("remove", "删除")
+                            .size(ButtonSize::Compact)
+                            .disabled(self.pending)
+                            .on_click(cx.listener(move |ui, _, window, cx| {
+                                if let Ok(p) = ui.state.library.profile(id) {
+                                    ui.confirm_edit(
+                                        "删除本地配置",
+                                        format!("删除「{}」和它的程序关联？", p.name),
+                                        Edit::Delete(id),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            })),
+                    )
+                    .child(library_help(
+                        "本地配置说明",
+                        "切换会写入当前槽。复制时不带程序关联。",
+                        cx,
+                    )),
+            );
         } else {
-            local = local.child(hint("连接鼠标后，点击「以当前设置新建」保存本地副本。", cx));
+            local = local
+                .child(name)
+                .child(hint("连接鼠标后，点击「以当前设置新建」保存本地副本。", cx));
         }
         local
     }
@@ -190,7 +191,7 @@ impl Center {
     fn onboard_profiles(&self, cx: &mut Context<Self>) -> Section {
         let theme = ThemeManager::current(cx);
         let board = &self.state.board;
-        let mut card = Section::new("鼠标板载配置").flex_1().px(px(20.));
+        let mut card = section("鼠标板载配置").flex_1();
         if self.state.connection != Connection::Online {
             return card.child(EmptyState::new("鼠标未连接").description("连接后可以查看和写入板载槽位。"));
         }
@@ -225,31 +226,42 @@ impl Center {
         );
         let mut menu = write_menu.title("选择写入槽位");
         let mut list = column().gap(px(8.));
-        for &slot in &board.slots {
+        let mut free = (3..=6).filter(|slot| board.error.is_none() && !board.slots.contains(slot));
+        for slot in board.slots.iter().copied().chain(free.clone()) {
             let active = Some(slot) == board.active;
-            let name = board
-                .slot_names
-                .get(&slot)
-                .cloned()
-                .unwrap_or_else(|| format!("配置 {slot}"));
+            let empty = !board.slots.contains(&slot);
+            let name = if empty {
+                "空槽位".to_owned()
+            } else {
+                board
+                    .slot_names
+                    .get(&slot)
+                    .cloned()
+                    .unwrap_or_else(|| format!("配置 {slot}"))
+            };
             let label = format!("槽 {slot} · {name}");
-            menu = menu.option(("save-slot", slot as usize), label.clone(), Some((slot, false)));
+            if !empty {
+                menu = menu.option(("save-slot", slot as usize), label.clone(), Some((slot, false)));
+            }
             let select = gpui::base::Button::new(("slot", slot as usize))
                 .flex_1()
                 .min_w_0()
+                .h(px(19.5))
                 .accessibility_label(label)
                 .focus_visible(|style| style.shadow(theme.metrics.focus_ring(theme.colors.focus)))
-                .disabled(self.pending || active)
-                .when(!active && !self.pending, |el| el.cursor_pointer())
+                .disabled(self.pending || active || empty)
+                .when(!active && !self.pending && !empty, |el| el.cursor_pointer())
                 .child(
                     row()
                         .w_full()
                         .gap(px(10.))
+                        .line_height(px(19.5))
                         .child(
                             hint(format!("槽 {slot}"), cx)
                                 .flex_shrink_0()
                                 .text_size(px(11.))
-                                .font_family(ThemeManager::current(cx).typography.mono_family.clone()),
+                                .text_color(theme.colors.on_inverse_muted)
+                                .font_family(theme.typography.mono_family.clone()),
                         )
                         .child(
                             div()
@@ -261,14 +273,11 @@ impl Center {
                         ),
                 )
                 .on_click(cx.listener(move |ui, _, _, cx| ui.edit(Edit::SelectSlot(slot), cx)));
-            let mut line = library_row(active, cx).child(select);
+            let mut line = library_row(active, cx).when(empty, |s| s.opacity(0.5)).child(select);
             if board.managed_slots.contains(&slot) && !active {
                 line = line.child(
-                    Button::new(("remove-slot", slot as usize))
-                        .label("删除")
-                        .size(ButtonSize::Compact)
-                        .disabled(self.pending)
-                        .on_click(cx.listener(move |ui, _, window, cx| {
+                    library_delete(("remove-slot", slot as usize), self.pending, cx).on_click(cx.listener(
+                        move |ui, _, window, cx| {
                             ui.confirm_edit(
                                 "删除板载槽位",
                                 format!("删除外设中心创建的板载槽位 {slot}？本地配置会保留。"),
@@ -276,72 +285,87 @@ impl Center {
                                 window,
                                 cx,
                             );
-                        })),
+                        },
+                    )),
                 );
             }
             list = list.child(line);
         }
-        let free = (3..=6).find(|s| !board.slots.contains(s));
+        let free = free.next();
         if let Some(slot) = free {
             menu = menu.option("new-slot", format!("槽 {slot} · 保存到空槽"), Some((slot, true)));
         }
-        let write = Button::new("write-slot")
-            .label("写入")
-            .size(ButtonSize::Small)
-            .disabled(
-                self.pending
-                    || self.profile_id.is_none()
-                    || board.error.is_some()
-                    || (board.slots.is_empty() && free.is_none()),
-            );
-        card = card.action(Select::new(write, "选择写入槽位").menu(menu)).child(list);
+        let write = action_button("write-slot", "写入").size(ButtonSize::Small).disabled(
+            self.pending
+                || self.profile_id.is_none()
+                || board.error.is_some()
+                || (board.slots.is_empty() && free.is_none()),
+        );
+        card = card
+            .action(
+                row()
+                    .gap(px(6.))
+                    .child(library_help(
+                        "板载配置说明",
+                        "点击槽位即可切换。写入时使用左侧选中的本地配置。",
+                        cx,
+                    ))
+                    .child(
+                        Select::new(write, "选择写入槽位")
+                            .trigger_with(|button, open, _, _| button.toggled(open))
+                            .menu(menu),
+                    ),
+            )
+            .child(list);
         if let Some(err) = &board.error {
             card = card.child(hint(err.clone(), cx));
         }
-        card.child(hint("点击槽位即可切换。写入时使用左侧选中的本地配置。", cx))
+        card
     }
 
     pub(super) fn profiles(&self, cx: &mut Context<Self>) -> Div {
         let library = &self.state.library;
         let active = self.state.board.active;
-        let status = match library.automatic_slot {
-            Some(slot) if Some(slot) != active => format!("已暂停，切回槽位 {slot} 后恢复"),
-            Some(slot) => format!("仅在槽位 {slot} 生效，未匹配时保持当前配置"),
-            None => "开启后仅更改当前槽，未匹配时保持当前配置".into(),
-        };
-        let switch = Toggle::switch("auto-profile", "按前台程序切换")
-            .inline_label(false)
-            .checked(library.automatic_slot.is_some())
-            .disabled(
-                self.pending || library.manual.is_none() || (active.is_none() && library.automatic_slot.is_none()),
-            )
-            .on_change(
-                cx.listener(move |ui, on: &bool, _, cx| ui.edit(Edit::Automatic(if *on { active } else { None }), cx)),
-            );
-        let mut automatic = Section::new("前台程序关联")
-            .action(switch)
-            .px(px(20.))
-            .child(hint(status, cx));
+        let status = library.automatic_slot.map(|slot| {
+            if Some(slot) != active {
+                format!("已暂停，切回槽位 {slot} 后恢复")
+            } else {
+                format!("仅在槽位 {slot} 生效")
+            }
+        });
+        let help = library_help(
+            "前台程序关联说明",
+            concat!(
+                "开启后仅更改当前槽，未匹配时保持当前配置。\n",
+                "每行填写文件名、完整路径或以 re: 开头的正则表达式。留空保存可解除关联。\n",
+                r"正则示例  re:\\Games\\v\d+\\game\.exe$"
+            ),
+            cx,
+        );
+        let switch = switch(
+            "auto-profile",
+            "按前台程序切换",
+            library.automatic_slot.is_some(),
+            self.pending || library.manual.is_none() || (active.is_none() && library.automatic_slot.is_none()),
+            cx.listener(move |ui, on: &bool, _, cx| ui.edit(Edit::Automatic(if *on { active } else { None }), cx)),
+        );
+        let mut automatic = section("前台程序关联").action(
+            row()
+                .gap(px(10.))
+                .when_some(status, |row, status| row.child(hint(status, cx)))
+                .child(help)
+                .child(switch),
+        );
         if let Some(p) = self.profile_id.and_then(|id| library.profile(id).ok()) {
             let id = p.id;
             automatic = automatic
-                .child(hint(
-                    format!(
-                        "关联到「{}」 · 每行填写文件名、完整路径或以 re: 开头的正则表达式",
-                        p.name
-                    ),
-                    cx,
-                ))
-                .child(TextArea::new(&self.programs).height(px(150.)).disabled(self.pending))
+                .child(library_editor(&self.programs, "关联程序", self.pending, cx))
                 .child(
                     row()
-                        .justify_between()
                         .gap(px(10.))
-                        .child(hint(r"正则示例  re:\\Games\\v\d+\\game\.exe$  ·  留空保存可解除关联", cx).min_w_0())
+                        .child(hint(format!("关联到「{}」", p.name), cx).flex_1().min_w_0().truncate())
                         .child(
-                            Button::new("save-programs")
-                                .label("保存关联")
-                                .variant(ButtonVariant::Primary)
+                            primary_button("save-programs", "保存关联")
                                 .disabled(self.pending)
                                 .on_click(cx.listener(move |ui, _, _, cx| {
                                     match parse_programs(&ui.programs.read(cx).value()) {
@@ -375,9 +399,54 @@ pub(super) fn library_row(active: bool, cx: &App) -> Div {
         .px(px(12.))
         .py(px(11.))
         .gap(px(12.))
+        .line_height(px(20.))
         .rounded(theme.metrics.radius.sm)
         .border(theme.metrics.border)
         .border_color(if active { c.input_border } else { c.rule })
-        .bg(if active { c.surface_muted } else { c.surface })
+        .bg(if active { c.surface_muted } else { rgb(0x151518).into() })
         .hover(move |style| style.bg(c.surface_hover))
+}
+
+pub(super) fn library_delete(id: impl Into<ElementId>, disabled: bool, cx: &App) -> gpui::base::Button {
+    let theme = ThemeManager::current(cx);
+    let c = theme.colors;
+    let id = id.into();
+    gpui::base::Button::new(id.clone())
+        .debug_selector(|| id.to_string())
+        .accessibility_label("删除")
+        .disabled(disabled)
+        .h(px(20.))
+        .px(px(6.))
+        .rounded(theme.metrics.radius.sm)
+        .text_size(px(12.))
+        .line_height(px(18.))
+        .text_color(c.text_muted)
+        .when(disabled, |el| el.opacity(theme.elevation.disabled_opacity))
+        .when(!disabled, |el| el.cursor_pointer())
+        .focus_visible(|s| s.shadow(theme.metrics.focus_ring(c.focus)))
+        .hover(|s| s.bg(c.surface_hover).text_color(c.danger))
+        .child("删除")
+}
+
+pub(super) fn library_help(label: &'static str, text: &'static str, cx: &App) -> gpui::base::Popover {
+    let theme = ThemeManager::current(cx);
+    let c = theme.colors;
+    gpui::base::Popover::new(label)
+        .offset(px(4.))
+        .trigger(
+            gpui::base::Button::new("help")
+                .debug_selector(|| label.to_owned())
+                .accessibility_label(label)
+                .size(px(20.))
+                .cursor_pointer()
+                .rounded(theme.metrics.radius.sm)
+                .hover(|s| s.bg(c.surface_hover))
+                .focus_visible(|s| s.shadow(theme.metrics.focus_ring(c.focus)))
+                .child(IconSource::from(IconName::Info).render(px(14.), c.text_muted)),
+        )
+        .content(move |_, _, cx| {
+            popup_menu_surface(&theme, px(0.), 1., false, hint(text, cx))
+                .w(px(320.))
+                .p(px(12.))
+        })
 }

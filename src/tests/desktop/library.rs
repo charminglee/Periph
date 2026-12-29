@@ -134,3 +134,25 @@ fn local_macro_delete_requires_confirmation_even_after_escape(cx: &mut TestAppCo
     ));
     assert!(commands.try_recv().is_err());
 }
+
+#[gpui::test]
+fn multiline_editors_accept_keyboard_input_and_preserve_drafts_across_pages(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    click(w, "宏");
+    click(w, "宏步骤");
+    w.simulate_input("Ctrl+C");
+    w.simulate_keystrokes("enter");
+    w.simulate_input("Ctrl+V");
+    click(w, "配置文件");
+    click(w, "关联程序");
+    w.simulate_input("game.exe");
+    w.simulate_keystrokes("enter");
+    w.simulate_input("edit.exe");
+    click(w, "宏");
+    w.update(|_, cx| {
+        let ui = view.read(cx);
+        assert_eq!(ui.sequence.read(cx).value(), "Ctrl+C\nCtrl+V");
+        assert_eq!(ui.programs.read(cx).value(), "game.exe\nedit.exe");
+    });
+    assert!(commands.try_recv().is_err());
+}
