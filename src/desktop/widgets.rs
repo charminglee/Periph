@@ -66,6 +66,20 @@ pub(super) fn chip(
         .child(div().min_w_0().truncate().child(label))
 }
 
+pub(super) fn pill(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    active: bool,
+    disabled: bool,
+    cx: &App,
+) -> gpui::base::Button {
+    chip(id, label, active, disabled, cx)
+        .rounded_full()
+        .px(px(10.))
+        .h(px(30.))
+        .when(!active, |el| el.font_weight(FontWeight::MEDIUM))
+}
+
 pub(super) fn choice_group(
     id: impl Into<ElementId>,
     label: &'static str,
@@ -105,6 +119,23 @@ pub(super) fn choice_group(
             cx.stop_propagation();
         }
     })
+}
+
+pub(super) fn slider_row(label: &'static str, readout: Div, slider: Slider, cx: &App) -> Div {
+    column()
+        .min_w_0()
+        .debug_selector(|| label.to_owned())
+        .child(
+            row()
+                .justify_between()
+                .child(
+                    div()
+                        .text_color(ThemeManager::current(cx).colors.text_muted)
+                        .child(label),
+                )
+                .child(readout),
+        )
+        .child(div().mx(px(-5.)).mt(px(4.)).mb(px(-8.)).child(slider))
 }
 
 #[derive(IntoElement)]

@@ -41,11 +41,16 @@ impl Center {
         speed
     }
 
-    pub(super) fn light_switch(&self, cx: &mut Context<Self>) -> Toggle {
+    pub(super) fn light_switch(&self, cx: &mut Context<Self>) -> gpui::base::Switch {
         let on = self.state.values.brightness.is_some_and(|b| b > 0);
         let target = if on { 0 } else { self.state.preferences.last_brightness };
-        self.toggle("灯光总开关", on, Command::Apply(Setting::Brightness(target)), cx)
-            .disabled(self.pending || self.state.values.brightness.is_none())
+        switch(
+            "灯光总开关",
+            "灯光总开关",
+            on,
+            self.pending || self.state.values.brightness.is_none(),
+            cx.listener(move |ui, _, _, cx| ui.submit(Command::Apply(Setting::Brightness(target)), cx)),
+        )
     }
 
     pub(super) fn load_zone(&mut self, z: Zone, win: &mut Window, cx: &mut App) {
@@ -206,7 +211,7 @@ impl Center {
                             })),
                     ),
             )
-            .child(self.number(Field::ZonePower, "分区亮度", "%"))
+            .child(self.number(Field::ZonePower, "分区亮度", "%", cx))
             .when(mixed, |el| {
                 el.child(hint("选区设置不同，仅调整亮度会保留各区灯效。", cx))
             })
@@ -335,7 +340,7 @@ impl Center {
         let effect = self.lamp.effect;
         let mut settings = Section::new("亮度与色彩");
         if self.state.values.brightness.is_some() {
-            settings = settings.child(self.number(Field::Brightness, "总亮度", "%"));
+            settings = settings.child(self.number(Field::Brightness, "总亮度", "%", cx));
         }
         if matches!(effect, Breathing | Starlight | Tide) {
             let selected = if self.lamp.random {

@@ -64,7 +64,7 @@ pub struct Center {
     mouse:         Arc<Image>,
     thumbnail:     Arc<Image>,
     devices_open:  bool,
-    fields:        Vec<Entity<NumberSliderState>>,
+    fields:        Vec<NumberField>,
     linked:        bool,
     temporary_dpi: bool,
     selected:      u16,
@@ -403,9 +403,9 @@ impl Render for Center {
             )
         } else {
             match self.page {
-                0 => self.overview(compact, cx),
+                0 => self.overview(compact, window, cx),
                 1 => self.performance(cx),
-                2 => self.scroll(cx),
+                2 => self.scroll(window, cx),
                 3 => self.buttons(window, cx),
                 4 => {
                     head = head.child(self.light_switch(cx));
@@ -420,17 +420,24 @@ impl Render for Center {
                     self.profiles(cx)
                 },
                 _ => {
-                    let stamp = self
-                        .state
-                        .values
-                        .updated
-                        .map_or(String::new(), |s| format!("更新于 {}", local_time(s)));
                     head = head.child(
-                        row().gap_3().child(hint(stamp, cx)).child(
-                            div()
-                                .text_color(colors.success)
-                                .child(format!("电量 {}", self.battery())),
-                        ),
+                        row()
+                            .id("power-status")
+                            .gap(px(12.))
+                            .when_some(self.state.values.updated, |el, stamp| {
+                                el.child(
+                                    hint(format!("更新于 {}", local_time(stamp)), cx)
+                                        .invisible()
+                                        .group_hover("power", |s| s.visible()),
+                                )
+                            })
+                            .group("power")
+                            .child(
+                                div()
+                                    .font_family(ty.mono_family.clone())
+                                    .text_color(colors.success)
+                                    .child(format!("电量 {}", self.battery())),
+                            ),
                     );
                     self.power(cx)
                 },

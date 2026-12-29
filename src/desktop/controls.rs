@@ -3,6 +3,14 @@ use device_core::{Dpi, StageEdit};
 
 use super::*;
 
+pub(super) const POLLING_RATES: [u16; 3] = [125, 500, 1000];
+
+pub(super) struct NumberField {
+    slider:  Entity<SliderState>,
+    input:   Entity<InputState>,
+    editing: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Field {
     X,
@@ -41,67 +49,187 @@ impl Field {
         }
     }
 
-    pub fn create(self, window: &mut Window, cx: &mut Context<Center>) -> Entity<NumberSliderState> {
+    fn accepts(self, value: u16) -> bool {
+        let (min, max, step) = self.limits();
+        (min..=max).contains(&value) && (value - min).is_multiple_of(step)
+    }
+
+    pub fn create(self, window: &mut Window, cx: &mut Context<Center>) -> NumberField {
         let (min, max, step) = self.limits();
         let dpi = matches!(self, X | Y | TempX | TempY);
-        let slider = SliderState::new()
-            .min(min as f32)
-            .max(max as f32)
-            .step(step as f32)
-            .mapping(
-                if dpi {
-                    ValueMapping::Logarithmic
-                } else {
-                    ValueMapping::Linear
-                },
-            )
-            .default_value(if self == ZonePower { 100. } else { min as f32 });
-        let field = cx.new(|cx| NumberSliderState::new(slider, window, cx));
-        cx.subscribe(&field, move |ui, _, event: &NumberSliderEvent, cx| {
+        let slider = cx.new(|_| {
+            SliderState::new()
+                .min(min as f32)
+                .max(max as f32)
+                .step(step as f32)
+                .mapping(
+                    if dpi {
+                        ValueMapping::Logarithmic
+                    } else {
+                        ValueMapping::Linear
+                    },
+                )
+                .default_value(if self == ZonePower { 100. } else { min as f32 })
+        });
+        cx.subscribe(&slider, move |ui, _, event, cx| {
             if ui.pending {
                 return;
             }
             match event {
-                NumberSliderEvent::Change(_) if self == ZonePower => {
-                    ui.level_edited = true;
+                SliderEvent::Change(_) => {
+                    ui.fields[self as usize].editing = false;
+                    if self == ZonePower {
+                        ui.level_edited = true;
+                    }
                     cx.notify();
                 },
-                NumberSliderEvent::Release(_) if !dpi && self != ZonePower => ui.commit_number(self, cx),
-                NumberSliderEvent::PressEnter(_) if self != ZonePower => ui.commit_number(self, cx),
-                NumberSliderEvent::Invalid => {
-                    ui.message = Err(format!("请输入 {min}～{max} 的整数，步长 {step}"));
-                    cx.notify();
-                },
+                SliderEvent::Release(_) if !dpi && self != ZonePower => ui.commit_number(self, cx),
                 _ => {},
             }
         })
         .detach();
-        field
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_text_align(TextAlign::Right, cx);
+            input
+        });
+        cx.subscribe_in(&input, window, move |ui, _, event: &InputEvent, window, cx| {
+            if !ui.fields[self as usize].editing {
+                return;
+            }
+            if self == ZonePower && matches!(event, InputEvent::Change) && ui.read(self, cx).is_ok() {
+                ui.level_edited = true;
+            }
+            let enter = matches!(event, InputEvent::PressEnter { .. });
+            if enter || matches!(event, InputEvent::Blur) {
+                let value = ui.read(self, cx);
+                if enter && let Err(error) = &value {
+                    ui.message = Err(error.clone());
+                    cx.notify();
+                    return;
+                }
+                ui.fields[self as usize].editing = false;
+                if enter {
+                    window.focus_next(cx);
+                }
+                if !ui.pending
+                    && let Ok(value) = value
+                {
+                    let changed = ui.fields[self as usize].slider.read(cx).value().start() != f32::from(value);
+                    ui.set_number(self, value, window, cx);
+                    if self != ZonePower && (enter || (!dpi && changed)) {
+                        ui.commit_number(self, cx);
+                    }
+                }
+            }
+            cx.notify();
+        })
+        .detach();
+        NumberField {
+            slider,
+            input,
+            editing: false,
+        }
     }
 }
 
-impl Center {
-    pub(super) fn number(&self, field: Field, name: &'static str, suffix: &'static str) -> Div {
-        column().w_full().min_w_0().gap(px(5.)).child(name).child(
-            NumberSlider::new(&self.fields[field as usize], name)
-                .suffix(suffix)
-                .disabled(self.pending || (matches!(field, TempX | TempY) && !self.temporary_dpi)),
+fn switch_line(name: &'static str, toggle: gpui::base::Switch, cx: &App) -> Div {
+    row()
+        .justify_between()
+        .py(px(6.))
+        .child(
+            div()
+                .text_color(ThemeManager::current(cx).colors.text_muted)
+                .child(name),
         )
+        .child(toggle)
+}
+
+impl Center {
+    pub(super) fn number(&self, field: Field, name: &'static str, suffix: &'static str, cx: &Context<Self>) -> Div {
+        let theme = ThemeManager::current(cx);
+        let c = theme.colors;
+        let control = &self.fields[field as usize];
+        let disabled = self.pending || (matches!(field, TempX | TempY) && !self.temporary_dpi);
+        let value = control.slider.read(cx).value().start() as u16;
+        let label = match (field, value) {
+            (Idle | Alert, 0) => "关闭".to_owned(),
+            (X | Y, _) => value.to_string(),
+            _ if suffix == "%" => format!("{value}%"),
+            _ => format!("{value} {suffix}"),
+        };
+        let readout = if control.editing {
+            div().relative().w(px(92.)).h(px(20.)).child(
+                div().absolute().w_full().top(px(-7.)).child(
+                    TextInput::new(&control.input)
+                        .surface(Surface::Inverse)
+                        .disabled(disabled)
+                        .invalid(self.read(field, cx).is_err()),
+                ),
+            )
+        } else {
+            div().child(
+                gpui::base::Button::new(("value", field as usize))
+                    .debug_selector(|| format!("{name}-value"))
+                    .accessibility_label(format!("{name}，{label}，点击输入数值"))
+                    .disabled(disabled)
+                    .h(px(20.))
+                    .min_w(px(48.))
+                    .font_family(theme.typography.mono_family.clone())
+                    .when(matches!(field, X | Y), |el| el.font_weight(FontWeight::SEMIBOLD))
+                    .justify_end()
+                    .rounded(px(4.))
+                    .when(!disabled, |el| {
+                        el.cursor_text()
+                            .hover(|s| s.bg(c.surface_hover))
+                            .focus_visible(|s| s.shadow(theme.metrics.focus_ring(c.focus)))
+                    })
+                    .on_click(cx.listener(move |ui, _, window, cx| {
+                        let control = &mut ui.fields[field as usize];
+                        control.editing = true;
+                        control.input.update(cx, |input, cx| {
+                            input.set_value(value.to_string(), window, cx);
+                            input.focus(window, cx);
+                            input.select_all(window, cx);
+                        });
+                        cx.notify();
+                    }))
+                    .child(label),
+            )
+        };
+        slider_row(name, readout, Slider::new(&control.slider, name).disabled(disabled), cx).w_full()
     }
 
     pub(super) fn read(&self, field: Field, cx: &App) -> Result<u16, String> {
-        self.fields[field as usize]
+        let control = &self.fields[field as usize];
+        if !control.editing {
+            return Ok(control.slider.read(cx).value().start() as u16);
+        }
+        let (min, max, step) = field.limits();
+        control
+            .input
             .read(cx)
-            .value(cx)
-            .map(|value| value as u16)
-            .ok_or_else(|| {
-                let (min, max, step) = field.limits();
-                format!("请输入 {min}～{max} 的整数，步长 {step}")
-            })
+            .value()
+            .trim()
+            .parse::<u16>()
+            .ok()
+            .filter(|&v| field.accepts(v))
+            .ok_or_else(|| format!("请输入 {min}～{max} 的整数，步长 {step}"))
     }
 
     pub(super) fn set_number(&self, field: Field, value: u16, window: &mut Window, cx: &mut App) {
-        self.fields[field as usize].update(cx, |state, cx| state.set_value(value as f32, window, cx));
+        if !field.accepts(value) {
+            return;
+        }
+        let control = &self.fields[field as usize];
+        control
+            .slider
+            .update(cx, |state, cx| state.set_value(value as f32, window, cx));
+        if control.editing {
+            control
+                .input
+                .update(cx, |input, cx| input.set_value(value.to_string(), window, cx));
+        }
     }
 
     fn commit_number(&mut self, field: Field, cx: &mut Context<Self>) {
@@ -173,11 +301,14 @@ impl Center {
         }
     }
 
-    pub(super) fn toggle(&self, name: &'static str, on: bool, command: Command, cx: &Context<Self>) -> Toggle {
-        Toggle::switch(name, name)
-            .checked(on)
-            .disabled(self.pending)
-            .on_change(cx.listener(move |ui, _, _, cx| ui.submit(command.clone(), cx)))
+    fn toggle(&self, name: &'static str, on: bool, command: Command, cx: &Context<Self>) -> gpui::base::Switch {
+        switch(
+            name,
+            name,
+            on,
+            self.pending,
+            cx.listener(move |ui, _, _, cx| ui.submit(command.clone(), cx)),
+        )
     }
 
     pub(super) fn stage_choices(&self, compact: bool, cx: &Context<Self>) -> Div {
@@ -207,54 +338,61 @@ impl Center {
             let active = matches!(edit, StageEdit::Select(i) if i == stages.active);
             let paused = matches!(edit, StageEdit::Enable(_));
             let disabled = self.pending || (paused && stages.values.len() >= 5);
-            let name = if paused {
-                format!("恢复档 {}", slot + 1)
+            let name = format!("档 {}", slot + 1);
+            let id = ("stage", slot);
+            let button = if compact {
+                pill(id, dpi.to_string(), active, disabled, cx)
             } else {
-                format!("档 {}", slot + 1)
+                gpui::base::Button::new(id)
+                    .debug_selector(|| format!("stage-{slot}"))
+                    .aria_toggled(active.into())
+                    .disabled(disabled)
+                    .text_color(if active { c.on_accent } else { c.text })
+                    .bg(if active { c.accent } else { rgb(0x151518).into() })
+                    .border(m.border)
+                    .border_color(if active { c.accent } else { c.rule })
+                    .when(paused, |el| el.border_dashed())
+                    .when(!disabled, |el| {
+                        el.cursor_pointer()
+                            .focus_visible(|s| s.shadow(m.focus_ring(c.focus)))
+                            .hover(|s| {
+                                if active {
+                                    s.bg(c.accent_hover)
+                                } else {
+                                    s.bg(c.surface_muted).border_color(c.border)
+                                }
+                            })
+                    })
+                    .flex_1()
+                    .min_w_0()
+                    .flex_col()
+                    .items_start()
+                    .gap(m.spacing.sm)
+                    .rounded(m.radius.md)
+                    .py(px(14.))
+                    .px(px(12.))
+                    .child(
+                        div()
+                            .opacity(0.65)
+                            .text_size(ty.hint.size)
+                            .line_height(px(16.5))
+                            .child(name.clone()),
+                    )
+                    .child(
+                        div()
+                            .max_w_full()
+                            .truncate()
+                            .font_weight(ty.bold)
+                            .text_size(if dpi.x == dpi.y { px(20.) } else { ty.caption.size })
+                            .line_height(px(23.))
+                            .child(dpi.to_string()),
+                    )
             };
-            let button = gpui::base::Button::new(("stage", slot))
-                .debug_selector(|| format!("stage-{slot}"))
-                .accessibility_label(format!("{name}，{dpi} DPI"))
-                .aria_toggled(active.into())
-                .disabled(disabled)
+            let action = if paused { "恢复" } else { "切换到" };
+            let button = button
                 .font_family(ty.mono_family.clone())
-                .text_color(if active { c.on_accent } else { c.text })
-                .bg(if active { c.accent } else { c.surface_muted })
-                .border(m.border)
-                .border_color(if active { c.accent } else { c.rule })
-                .when(paused || disabled, |el| el.opacity(theme.elevation.disabled_opacity))
-                .when(!disabled, |el| {
-                    el.cursor_pointer()
-                        .focus_visible(|s| s.shadow(m.focus_ring(c.focus)))
-                        .hover(|s| s.bg(if active { c.accent_hover } else { c.surface_hover }).opacity(1.))
-                })
-                .when(compact, |el| {
-                    el.rounded_full()
-                        .px(m.spacing.md)
-                        .h(m.control_height_sm)
-                        .text_size(ty.caption.size)
-                        .child(dpi.to_string())
-                })
-                .when(!compact, |el| {
-                    el.flex_1()
-                        .min_w_0()
-                        .flex_col()
-                        .items_start()
-                        .gap(m.spacing.sm)
-                        .rounded(m.radius.md)
-                        .py(px(14.))
-                        .px(m.spacing.lg)
-                        .child(div().opacity(0.65).text_size(ty.hint.size).child(name))
-                        .child(
-                            div()
-                                .max_w_full()
-                                .truncate()
-                                .font_weight(ty.bold)
-                                .text_size(if dpi.x == dpi.y { px(20.) } else { ty.caption.size })
-                                .line_height(px(23.))
-                                .child(dpi.to_string()),
-                        )
-                })
+                .accessibility_label(format!("{action}{name}，{dpi} DPI"))
+                .when(paused || disabled, |el| el.opacity(if compact { 0.35 } else { 0.38 }))
                 .on_click(cx.listener(move |ui, _, _, cx| {
                     cx.stop_propagation();
                     ui.edit_stages(edit, cx)
@@ -264,28 +402,19 @@ impl Center {
         bar
     }
 
-    pub(super) fn polling_choices(&self, hz: u16, cx: &Context<Self>) -> Segmented<u16> {
-        Segmented::new("polling", hz)
-            .label("轮询率")
-            .options([125, 500, 1000].map(|rate| (format!("{rate} Hz"), rate)))
-            .disabled(self.pending)
-            .on_change(cx.listener(|ui, &rate, _, cx| {
-                cx.stop_propagation();
-                ui.submit(Command::Apply(Setting::Polling(rate)), cx)
-            }))
-    }
-
     pub(super) fn performance(&self, cx: &Context<Self>) -> Div {
         let theme = ThemeManager::current(cx);
         let m = &theme.metrics;
         let values = &self.state.values;
         let mut page = column().gap(px(14.));
-        let split = SettingRow::new(
+        let split = switch_line(
             "独立 X / Y 轴",
-            Toggle::switch("split-dpi", "独立 X / Y 轴")
-                .checked(!self.linked)
-                .disabled(self.pending)
-                .on_change(cx.listener(|ui, &split, window, cx| {
+            switch(
+                "split-dpi",
+                "独立 X / Y 轴",
+                !self.linked,
+                self.pending,
+                cx.listener(|ui, &split, window, cx| {
                     if split {
                         for (x, y) in [(X, Y), (TempX, TempY)] {
                             if let Ok(value) = ui.read(x, cx) {
@@ -295,36 +424,38 @@ impl Center {
                     }
                     ui.linked = !split;
                     cx.notify();
-                })),
+                }),
+            ),
+            cx,
         );
-        let mut split = Some(split);
+        let mut split = Some(split.mt(px(4.)));
         if let Some(stages) = &values.stages
             && let Some(&current) = stages.values.get(stages.active)
         {
             let total = stages.values.len() + self.state.preferences.disabled_stages.len();
             let more = values.dpi.unwrap_or(current);
             page = page.child(
-                Section::new("DPI 档位表")
-                    .action(hint("100 ～ 35000 DPI", cx).font_family(theme.typography.mono_family.clone()))
+                section("DPI 档位表")
+                    .action(
+                        hint("100 ～ 35000 DPI", cx)
+                            .text_color(theme.colors.on_inverse_muted)
+                            .font_family(theme.typography.mono_family.clone()),
+                    )
                     .child(self.stage_choices(false, cx))
                     .children(split.take())
-                    .child(self.number(X, if self.linked { "当前档 DPI" } else { "X 轴 DPI" }, "DPI"))
-                    .when(!self.linked, |el| el.child(self.number(Y, "Y 轴 DPI", "DPI")))
+                    .child(self.number(X, if self.linked { "当前档 DPI" } else { "X 轴 DPI" }, "DPI", cx))
+                    .when(!self.linked, |el| el.child(self.number(Y, "Y 轴 DPI", "DPI", cx)))
                     .child(
                         row()
                             .gap(m.spacing.md)
                             .flex_wrap()
                             .child(
-                                Button::new("less")
-                                    .label("停用当前档")
-                                    .size(ButtonSize::Small)
+                                action_button("less", "停用当前档")
                                     .disabled(self.pending || stages.values.len() == 1)
                                     .on_click(cx.listener(|ui, _, _, cx| ui.edit_stages(StageEdit::Disable, cx))),
                             )
                             .child(
-                                Button::new("more")
-                                    .label("添加档位")
-                                    .size(ButtonSize::Small)
+                                action_button("more", "添加档位")
                                     .disabled(self.pending || total >= 5)
                                     .on_click(
                                         cx.listener(move |ui, _, _, cx| ui.edit_stages(StageEdit::Add(more), cx)),
@@ -332,77 +463,85 @@ impl Center {
                             )
                             .child(div().flex_1())
                             .child(
-                                Button::new("apply-dpi")
-                                    .label("保存当前档")
-                                    .size(ButtonSize::Small)
-                                    .variant(ButtonVariant::Primary)
+                                primary_button("apply-dpi", "保存当前档")
                                     .disabled(self.pending)
                                     .on_click(cx.listener(|ui, _, _, cx| ui.commit_number(X, cx))),
                             ),
                     ),
             );
         }
-        let mut lower = row().items_start().gap(px(14.));
+        let mut lower = row().items_stretch().gap(px(14.));
         if values.dpi.is_some() {
-            let temp = Section::new("临时 DPI")
+            let temp = section("临时 DPI")
                 .flex_1()
                 .when(values.stages.is_some(), |el| {
-                    el.action(
-                        Toggle::switch("temporary-dpi", "临时 DPI")
-                            .checked(self.temporary_dpi)
-                            .disabled(self.pending)
-                            .on_change(cx.listener(|ui, &on, window, cx| {
-                                if on {
-                                    ui.temporary_dpi = true;
-                                } else if let Some(stages) = &ui.state.values.stages {
-                                    if stages.values.get(stages.active) != ui.state.values.dpi.as_ref() {
-                                        ui.edit_stages(StageEdit::Select(stages.active), cx);
-                                    } else {
-                                        ui.load_dpi(window, cx);
-                                    }
+                    el.action(switch(
+                        "temporary-dpi",
+                        "临时 DPI",
+                        self.temporary_dpi,
+                        self.pending,
+                        cx.listener(|ui, &on, window, cx| {
+                            if on {
+                                ui.temporary_dpi = true;
+                            } else if let Some(stages) = &ui.state.values.stages {
+                                if stages.values.get(stages.active) != ui.state.values.dpi.as_ref() {
+                                    ui.edit_stages(StageEdit::Select(stages.active), cx);
+                                } else {
+                                    ui.load_dpi(window, cx);
                                 }
-                                cx.notify();
-                            })),
-                    )
+                            }
+                            cx.notify();
+                        }),
+                    ))
                 })
                 .children(split)
-                .child(self.number(TempX, if self.linked { "临时灵敏度" } else { "临时 X 轴" }, "DPI"))
-                .when(!self.linked, |el| el.child(self.number(TempY, "临时 Y 轴", "DPI")))
-                .child(
-                    row().justify_end().child(
-                        Button::new("apply-temporary")
-                            .label("应用临时 DPI")
-                            .size(ButtonSize::Small)
-                            .disabled(self.pending || !self.temporary_dpi)
-                            .on_click(cx.listener(|ui, _, _, cx| ui.commit_number(TempX, cx))),
-                    ),
-                );
+                .child(self.number(TempX, if self.linked { "临时灵敏度" } else { "临时 X 轴" }, "DPI", cx))
+                .when(!self.linked, |el| el.child(self.number(TempY, "临时 Y 轴", "DPI", cx)))
+                .when(self.temporary_dpi, |el| {
+                    el.child(
+                        row().justify_end().child(
+                            action_button("apply-temporary", "应用临时 DPI")
+                                .disabled(self.pending)
+                                .on_click(cx.listener(|ui, _, _, cx| ui.commit_number(TempX, cx))),
+                        ),
+                    )
+                });
             lower = lower.child(temp);
         }
         if let Some(hz) = values.polling {
             lower = lower.child(
-                Section::new("无线轮询率")
-                    .flex_1()
-                    .child(self.polling_choices(hz, cx).full_width(true)),
+                section("无线轮询率").flex_1().child(
+                    Segmented::new("polling", hz)
+                        .label("轮询率")
+                        .full_width(true)
+                        .rounded(px(8.))
+                        .font_family(theme.typography.mono_family.clone())
+                        .options(POLLING_RATES.map(|rate| (format!("{rate} Hz"), rate)))
+                        .disabled(self.pending)
+                        .on_change(
+                            cx.listener(|ui, &rate, _, cx| ui.submit(Command::Apply(Setting::Polling(rate)), cx)),
+                        ),
+                ),
             );
         }
         page.when(values.dpi.is_some() || values.polling.is_some(), |el| el.child(lower))
     }
 
-    pub(super) fn scroll(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn scroll(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let values = &self.state.values;
         let mut page = column().gap(px(14.));
         if let Some(free) = values.free_spin {
             let modes = Segmented::new("scroll-mode", free)
                 .label("滚轮模式")
+                .rounded(px(8.))
                 .option("触觉滚动", false)
                 .option("自由滚动", true)
                 .full_width(true)
                 .disabled(self.pending)
                 .on_change(cx.listener(|ui, &on, _, cx| ui.submit(Command::Apply(Setting::FreeSpin(on)), cx)));
-            page = page.child(Section::new("滚轮模式").child(modes));
+            page = page.child(section("滚轮模式").child(modes));
         }
-        let mut levels = row().items_start().gap(px(14.));
+        let mut levels = row().items_stretch().gap(px(14.));
         for (smart, name, enabled, level) in [
             (true, "智能滚动", values.smart, values.smart_level),
             (false, "滚动加速", values.acceleration, values.acceleration_level),
@@ -413,26 +552,36 @@ impl Center {
             } else {
                 Setting::Acceleration(!on)
             };
-            let mut card = Section::new(name)
+            let mut card = section(name)
                 .flex_1()
                 .action(self.toggle(name, on, Command::Apply(setting), cx));
             if let Some(current) = level {
-                card = card.child(
-                    Segmented::new(("scroll-level", smart as usize), if on { current } else { 0 })
-                        .label(if smart { "切换灵敏度" } else { "加速倍率" })
-                        .options((1..=5).map(|i| (format!("档 {i}"), i)))
-                        .chips(true)
-                        .full_width(true)
-                        .disabled(!on || self.pending)
-                        .on_change(cx.listener(move |ui, &level, _, cx| {
-                            let action = if smart {
-                                Setting::SmartLevel(level)
-                            } else {
-                                Setting::AccelerationLevel(level)
-                            };
-                            ui.submit(Command::Apply(action), cx)
-                        })),
-                );
+                let id = ElementId::from(("scroll-level", smart as usize));
+                let label = if smart { "切换灵敏度" } else { "加速倍率" };
+                let mono = ThemeManager::current(cx).typography.mono_family.clone();
+                let buttons = (1..=5)
+                    .map(|level| {
+                        let active = on && current == level;
+                        let key = (id.clone(), format!("segment-{}", level - 1));
+                        chip(key, format!("档 {level}"), active, !on || self.pending, cx)
+                            .font_family(mono.clone())
+                            .tab_stop(active)
+                            .flex_1()
+                            .min_w_0()
+                            .px(px(2.))
+                            .on_click(cx.listener(move |ui, _, _, cx| {
+                                if !active {
+                                    let action = if smart {
+                                        Setting::SmartLevel(level)
+                                    } else {
+                                        Setting::AccelerationLevel(level)
+                                    };
+                                    ui.submit(Command::Apply(action), cx)
+                                }
+                            }))
+                    })
+                    .collect::<Vec<_>>();
+                card = card.child(choice_group(id, label, buttons, window, cx).gap(px(8.)));
             }
             levels = levels.child(card);
         }
@@ -447,28 +596,28 @@ impl Center {
         full.full_alert = !full.full_alert;
         let mut display = self.state.preferences.clone();
         display.display_off = !display.display_off;
-        let wireless = Section::new("无线休眠与低能耗")
+        let wireless = section("无线休眠与低能耗")
             .flex_1()
             .when(values.sleep_minutes.is_some(), |el| {
-                el.child(self.number(Sleep, "无线休眠", "分钟"))
+                el.child(self.number(Sleep, "无线休眠", "分钟", cx))
             })
             .when(values.low_power.is_some(), |el| {
-                el.child(self.number(Low, "硬件低能耗阈值", "%"))
+                el.child(self.number(Low, "硬件低能耗阈值", "%", cx))
             })
-            .child(self.number(Alert, "低电量提醒", "%"))
-            .child(hint("设为 0 可关闭低电量提醒。", cx))
-            .child(SettingRow::new(
+            .child(self.number(Alert, "低电量提醒", "%", cx))
+            .child(switch_line(
                 "充满提醒",
                 self.toggle("充满提醒", !full.full_alert, Command::Preferences(full), cx),
+                cx,
             ));
-        let lighting = Section::new("灯光节能")
+        let lighting = section("灯光节能")
             .flex_1()
-            .child(self.number(Idle, "闲置熄灯", "分钟"))
-            .child(hint("设为 0 可关闭闲置熄灯。", cx))
-            .child(SettingRow::new(
+            .child(self.number(Idle, "闲置熄灯", "分钟", cx))
+            .child(switch_line(
                 "熄屏同步熄灯",
                 self.toggle("熄屏同步熄灯", !display.display_off, Command::Preferences(display), cx),
+                cx,
             ));
-        row().items_start().gap(px(14.)).child(wireless).child(lighting)
+        row().items_stretch().gap(px(14.)).child(wireless).child(lighting)
     }
 }
