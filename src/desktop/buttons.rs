@@ -324,7 +324,6 @@ impl Center {
             .gap(px(14.))
             .action(
                 action_button("restore-key", "恢复默认")
-                    .size(ButtonSize::Small)
                     .disabled(disabled)
                     .on_click(cx.listener(move |ui, _, _, cx| ui.assign(button.standard(), cx))),
             )
