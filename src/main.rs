@@ -6,12 +6,12 @@ use desktop::Center;
 use device_core::profiles::Edit;
 use device_core::{Command, Snapshot};
 use nyui::gpui::{self, *};
+use nyui::windows_shell::instance::{InstanceAcquire, acquire_single_instance, wake_existing};
+use nyui::windows_shell::placement::apply_after_open;
 use peripheral_center::ipc::Client;
+use peripheral_center::launch;
 use peripheral_center::platform::window as placement;
-use peripheral_center::{launch, single_instance};
 use tokio::sync::mpsc;
-use windows_sys::Win32::UI::WindowsAndMessaging::*;
-use windows_sys::core::w;
 
 enum Update {
     State(Snapshot),
@@ -126,18 +126,12 @@ async fn sync_agent(mut requests: mpsc::Receiver<(u64, Command)>, out: async_cha
     }
 }
 
-fn main() {
-    let Ok(Some(_instance)) = single_instance("Local\\PeripheralCenter.Desktop") else {
-        unsafe {
-            let hwnd = FindWindowW(std::ptr::null(), w!("外设中心"));
-            if !hwnd.is_null() {
-                if IsIconic(hwnd) != 0 {
-                    ShowWindow(hwnd, SW_RESTORE);
-                }
-                SetForegroundWindow(hwnd);
-            }
-        }
-        return;
+fn main() -> std::io::Result<()> {
+    const INSTANCE: &str = "Local\\PeripheralCenter.Desktop";
+    const TITLE: &str = "外设中心";
+    let InstanceAcquire::Primary(_instance) = acquire_single_instance(INSTANCE)? else {
+        wake_existing(INSTANCE, Some(TITLE));
+        return Ok(());
     };
     gpui::application()
         .with_assets(nyui::CompositeAssets::builtin())
@@ -149,25 +143,20 @@ fn main() {
                 }
             })
             .detach();
-            let saved = placement::load(cx);
+            let restored = placement::load(cx);
             let options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
-                    title: Some("外设中心".into()),
+                    title: Some(TITLE.into()),
                     appears_transparent: true,
                     ..Default::default()
                 }),
-                display_id: saved.as_ref().map(|state| state.display_id),
-                window_bounds: Some(WindowBounds::Windowed(saved.as_ref().map_or_else(
-                    || Bounds::centered(None, size(px(1040.), px(732.)), cx),
-                    |state| state.bounds,
-                ))),
+                display_id: restored.display_id,
+                window_bounds: Some(restored.bounds),
                 window_min_size: Some(placement::MIN_SIZE),
                 ..Default::default()
             };
             nyui::open_window(options, cx, move |window, cx| {
-                if let Some(state) = saved {
-                    state.restore(window, cx);
-                }
+                apply_after_open(restored, window, cx);
                 window.on_window_should_close(cx, |window, cx| {
                     placement::save(window, cx);
                     true
@@ -178,4 +167,5 @@ fn main() {
             .detach_and_log_err(cx);
             cx.activate(true);
         });
+    Ok(())
 }

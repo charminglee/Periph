@@ -3,24 +3,14 @@ pub mod launch;
 pub mod platform;
 pub mod worker;
 
-use std::os::windows::io::{FromRawHandle, OwnedHandle};
-use std::ptr::null;
-
 use anyhow::Result;
-use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
-use windows_sys::Win32::System::Threading::CreateMutexW;
+use nyui_win32::instance::{InstanceAcquire, InstanceGuard, acquire_single_instance};
 
 pub const DEVICE_LOCK: &str = "Local\\PeripheralCenter.Device";
 
-pub fn single_instance(name: &str) -> Result<Option<OwnedHandle>> {
-    let name: Vec<_> = name.encode_utf16().chain([0]).collect();
-    unsafe {
-        let handle = CreateMutexW(null(), 0, name.as_ptr());
-        let error = GetLastError();
-        if handle.is_null() {
-            return Err(std::io::Error::from_raw_os_error(error as i32).into());
-        }
-        let handle = OwnedHandle::from_raw_handle(handle);
-        Ok((error != ERROR_ALREADY_EXISTS).then_some(handle))
-    }
+pub fn single_instance(name: &str) -> Result<Option<InstanceGuard>> {
+    Ok(match acquire_single_instance(name)? {
+        InstanceAcquire::Primary(guard) => Some(guard),
+        _ => None,
+    })
 }

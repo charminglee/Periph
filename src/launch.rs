@@ -5,6 +5,7 @@ use std::ptr::null_mut;
 use std::{env, io};
 
 use anyhow::{Context, Result, bail, ensure};
+use nyui_win32::instance::InstanceGuard;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::{
@@ -135,7 +136,7 @@ fn authorize_agent(admin: bool, request: Option<&OsStr>, elevate: impl FnOnce() 
     Ok(true)
 }
 
-pub fn agent_instance() -> Result<Option<OwnedHandle>> {
+pub fn agent_instance() -> Result<Option<InstanceGuard>> {
     let admin = unsafe { IsUserAnAdmin() } != 0;
     if !authorize_agent(admin, env::args_os().nth(1).as_deref(), agent)? {
         return Ok(None);

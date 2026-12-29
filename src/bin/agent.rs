@@ -4,18 +4,16 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use device_core::{Command, Connection, Snapshot};
+use muda::{CheckMenuItem, ContextMenu as _, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use nyui_win32::tray::{TrayConfig, TrayEvent, TrayHandle};
 use peripheral_center::ipc::{self, Request};
 use peripheral_center::{launch, platform, worker};
 use tokio::sync::oneshot;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
-use windows_sys::core::GUID;
 
-const TRAY: u128 = 0x5a970f58_2f0a_4a08_8639_797c1e52f61e;
+const TRAY: u128 = 0x5A970F58_2F0A_4A08_8639_797C1E52F61E;
 
-fn icon(state: &Snapshot) -> Result<Icon> {
+fn icon(state: &Snapshot) -> Vec<u8> {
     let mut rgba = vec![0; 32 * 32 * 4];
     let v = &state.values;
     let level = v.battery.unwrap_or_default();
@@ -43,50 +41,12 @@ fn icon(state: &Snapshot) -> Result<Icon> {
             rgba[index..index + 4].copy_from_slice(&pixel);
         }
     }
-    Ok(Icon::from_rgba(rgba, 32, 32)?)
-}
-
-fn set_tip(hwnd: windows_sys::Win32::Foundation::HWND, text: &str) -> std::io::Result<()> {
-    // 使用 GUID 注册的图标也要带同一 GUID 更新提示。
-    let mut data = NOTIFYICONDATAW {
-        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-        hWnd: hwnd,
-        uFlags: NIF_GUID | NIF_TIP,
-        guidItem: GUID::from_u128(TRAY),
-        ..Default::default()
-    };
-    for (p, ch) in data.szTip[..127].iter_mut().zip(text.encode_utf16()) {
-        *p = ch
-    }
-    if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-fn notify(hwnd: windows_sys::Win32::Foundation::HWND, message: &str) {
-    let mut data = NOTIFYICONDATAW {
-        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-        hWnd: hwnd,
-        uFlags: NIF_GUID | NIF_INFO,
-        guidItem: GUID::from_u128(TRAY),
-        dwInfoFlags: NIIF_INFO,
-        ..Default::default()
-    };
-    for (p, ch) in data.szInfoTitle.iter_mut().zip("外设中心".encode_utf16()) {
-        *p = ch
-    }
-    for (p, ch) in data.szInfo[..255].iter_mut().zip(message.encode_utf16()) {
-        *p = ch
-    }
-    unsafe {
-        Shell_NotifyIconW(NIM_MODIFY, &data);
-    }
+    rgba
 }
 
 #[derive(Default)]
 struct Alerts {
-    low: bool,
+    low:  bool,
     full: bool,
 }
 impl Alerts {
@@ -136,15 +96,9 @@ fn run() -> Result<()> {
         &PredefinedMenuItem::separator(),
         &quit,
     ])?;
-    let tray = TrayIconBuilder::new()
-        .with_icon(icon(&state.borrow())?)
-        .with_guid(TRAY)
-        .with_tooltip("外设中心")
-        .with_menu_on_left_click(false)
-        .with_menu(Box::new(menu))
-        .build()
-        .context("创建托盘")?;
-    let hwnd = tray.window_handle();
+    let (mut tray, events) =
+        TrayHandle::create_with_guid(TrayConfig::new("Local\\PeripheralCenter.Agent.Tray", "外设中心"), TRAY)
+            .context("创建托盘")?;
     let mut alerts = Alerts::default();
     let mut last_hover = Instant::now();
     let mut pending = Vec::new();
@@ -161,35 +115,38 @@ fn run() -> Result<()> {
             break;
         }
         let mut action = None;
+        while let Ok(event) = events.try_recv() {
+            match event {
+                TrayEvent::PrimaryClick => {
+                    if let Err(e) = launch::desktop() {
+                        tray.notify("外设中心", &e.to_string());
+                    }
+                },
+                TrayEvent::ContextMenu => unsafe {
+                    // 菜单与托盘都在当前消息线程创建，弹出期间窗口保持存活。
+                    let hwnd = tray.message_hwnd();
+                    menu.show_context_menu_for_hwnd(hwnd, None);
+                    PostMessageW(hwnd as _, WM_NULL, 0, 0);
+                },
+                TrayEvent::PointerEntered if last_hover.elapsed() > Duration::from_secs(3) => {
+                    action.get_or_insert(Command::Refresh);
+                    last_hover = Instant::now();
+                },
+                _ => {},
+            }
+        }
+        // 菜单会同步切换复选状态，先取出命令，再处理可能覆盖它的设备快照。
         while let Ok(item) = MenuEvent::receiver().try_recv() {
             if item.id == quit.id() {
                 action = Some(Command::Shutdown)
             } else if item.id == open.id() {
                 if let Err(e) = launch::desktop() {
-                    notify(hwnd, &e.to_string())
+                    tray.notify("外设中心", &e.to_string());
                 }
             } else if item.id == refresh.id() {
                 action = Some(Command::Refresh)
             } else if item.id == auto.id() {
                 action = Some(Command::Autostart(auto.is_checked()))
-            }
-        }
-        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
-            match event {
-                TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                } => {
-                    if let Err(e) = launch::desktop() {
-                        notify(hwnd, &e.to_string())
-                    }
-                }
-                TrayIconEvent::Enter { .. } if last_hover.elapsed() > Duration::from_secs(3) => {
-                    action.get_or_insert(Command::Refresh);
-                    last_hover = Instant::now();
-                }
-                _ => {}
             }
         }
         if let Some(command) = action {
@@ -201,11 +158,11 @@ fn run() -> Result<()> {
         pending.retain_mut(|rx| match rx.try_recv() {
             Ok(reply) => {
                 if let Some(error) = reply.error {
-                    notify(hwnd, &error);
+                    tray.notify("外设中心", &error);
                     auto.set_checked(reply.state.autostart)
                 }
                 false
-            }
+            },
             Err(oneshot::error::TryRecvError::Empty) => true,
             _ => false,
         });
@@ -230,14 +187,11 @@ fn run() -> Result<()> {
             };
             summary.set_text(&status);
             auto.set_checked(s.autostart);
-            if let Err(e) = set_tip(hwnd, &format!("{}\n{status}", s.model)) {
-                eprintln!("托盘提示 {e}")
-            }
-            if let Err(e) = tray.set_icon(Some(icon(&s)?)) {
+            if let Err(e) = tray.update_rgba(icon(&s), 32, 32, &format!("{}\n{status}", s.model)) {
                 eprintln!("托盘图标 {e}")
             }
             if let Some(message) = alerts.check(&s) {
-                notify(hwnd, &message)
+                tray.notify("外设中心", &message);
             }
         }
         unsafe {

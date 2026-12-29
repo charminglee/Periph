@@ -47,3 +47,24 @@ fn unknown_charging_and_disabled_alerts_are_silent() {
     s.values.charging = Some(true);
     assert!(a.check(&s).is_none());
 }
+
+#[test]
+fn battery_icon_keeps_unknown_empty_low_and_charging_distinct() {
+    let mut state = Snapshot::default();
+    state.preferences.low_alert = 20;
+    let pixel = |state: &Snapshot| {
+        let image = icon(state);
+        assert_eq!(image.len(), 32 * 32 * 4);
+        let i = (15 * 32 + 5) * 4;
+        [image[i], image[i + 1], image[i + 2], image[i + 3]]
+    };
+    assert_eq!(pixel(&state), [160, 160, 160, 255]);
+    state.values.battery = Some(0);
+    assert_eq!(pixel(&state), [0; 4]);
+    state.values.battery = Some(20);
+    assert_eq!(pixel(&state), [255, 139, 69, 255]);
+    state.values.battery = Some(50);
+    assert_eq!(pixel(&state), [52, 218, 157, 255]);
+    state.values.charging = Some(true);
+    assert_eq!(pixel(&state), [64, 190, 255, 255]);
+}

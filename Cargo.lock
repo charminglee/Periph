@@ -4687,6 +4687,18 @@ name = "nyui"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "nyui-win32",
+ "raw-window-handle",
+ "serde",
+ "windows 0.62.2",
+]
+
+[[package]]
+name = "nyui-win32"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -5275,14 +5287,14 @@ dependencies = [
  "async-channel",
  "device-core",
  "jiff 1.1.1",
+ "muda",
  "nyui",
- "raw-window-handle",
+ "nyui-win32",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
- "tray-icon",
  "vendor-razer",
  "windows 0.62.2",
  "windows-sys 0.61.2",
@@ -7446,24 +7458,6 @@ dependencies = [
  "thread_local",
  "tracing-core",
  "tracing-log",
-]
-
-[[package]]
-name = "tray-icon"
-version = "0.28.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c4ea5f492c12baa44222dfec8412992f5f5ddec759282c5d270e52ab0211ebd"
-dependencies = [
- "crossbeam-channel",
- "muda",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation 0.3.2",
- "png",
- "thiserror 2.0.21",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
