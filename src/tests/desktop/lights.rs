@@ -257,3 +257,57 @@ fn lighting_waits_for_wake_and_drops_edits_on_reconnect(cx: &mut TestAppContext)
     );
     assert!(commands.try_recv().is_err());
 }
+
+#[gpui::test]
+fn dual_color_effects_align_independent_palettes_and_hide_unused_rows(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    w.simulate_resize(size(px(870.), px(610.)));
+    click(w, "灯光");
+    for effect in [Effect::Breathing, Effect::Starlight, Effect::Tide] {
+        for (random, second) in [(true, None), (false, None), (false, Some(0x3870EB))] {
+            w.update(|window, cx| {
+                view.update(cx, |ui, cx| {
+                    let mut state = ui.state.clone();
+                    let zone = Zone {
+                        effect,
+                        random,
+                        second,
+                        ..Default::default()
+                    };
+                    state.lighting = Some(Lighting { zones: [zone; 12] });
+                    ui.sync(state, false, window, cx);
+                    cx.notify();
+                });
+            });
+            w.run_until_parked();
+            let first = w.debug_bounds("swatch");
+            let second_row = w.debug_bounds("second-swatch");
+            assert_eq!(first.is_some(), !random);
+            assert_eq!(
+                second_row.is_some(),
+                !random && (second.is_some() || effect == Effect::Tide)
+            );
+            if let (Some(first), Some(second_row)) = (first, second_row) {
+                assert!(first.bottom() < second_row.top());
+                assert_eq!(first.left(), second_row.left());
+                assert_eq!(first.right(), second_row.right());
+                assert_eq!(
+                    w.debug_bounds("swatch-7").unwrap().top(),
+                    w.debug_bounds("swatch-0").unwrap().top()
+                );
+            }
+        }
+    }
+    assert!(commands.try_recv().is_err());
+    click(w, "second-swatch-1");
+    let (_, Command::Lights(lights)) = commands.try_recv().unwrap() else {
+        panic!("修改副色应自动应用灯效");
+    };
+    assert!(
+        lights
+            .zones
+            .iter()
+            .all(|z| z.color == 0x35D6A0 && z.second == Some(0x44D62C))
+    );
+    assert!(commands.try_recv().is_err());
+}

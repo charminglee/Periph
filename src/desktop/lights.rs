@@ -80,50 +80,43 @@ impl Center {
         Some(Lighting { zones: [zone; 12] })
     }
 
-    fn palette(&self, cx: &mut Context<Self>) -> Div {
+    fn palette(
+        &self,
+        label: &'static str,
+        id: &'static str,
+        input: &Entity<InputState>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let theme = ThemeManager::current(cx);
-        let c = theme.colors;
-        let m = &theme.metrics;
-        let mut colors = row().gap(m.spacing.md).flex_wrap().child(
-            ColorPicker::new("swatch", color(&self.first_color, cx))
-                .label("主色")
-                .colors([
-                    0x35D6A0, 0x44D62C, 0x38BDF8, 0x145AF2, 0xE84C1E, 0xFFCA16, 0xF43F5E, 0xFFFFFF,
-                ])
-                .swatch_size(px(24.))
-                .on_change(cx.listener(|ui, &hex, window, cx| {
-                    ui.first_color
-                        .update(cx, |v, cx| v.set_value(format!("#{hex:06X}"), window, cx));
-                    ui.apply_lighting(cx);
-                })),
-        );
-        for (i, input) in [&self.first_color, &self.second_color].into_iter().enumerate() {
-            if i == 1 && self.lamp.second.is_none() {
-                continue;
-            }
-            let value = color(input, cx);
-            colors = colors.child(
-                row()
-                    .gap(px(8.))
-                    .flex_shrink_0()
-                    .when(i == 1, |el| {
-                        el.ml(px(4.)).child(hint("副色", cx)).child(
-                            div()
-                                .size(px(28.))
-                                .rounded(px(6.))
-                                .border(m.border)
-                                .border_color(c.border)
-                                .bg(rgb(*value.as_ref().unwrap_or(&0))),
-                        )
-                    })
-                    .child(
-                        div()
-                            .w(px(92.))
-                            .child(TextInput::new(input).surface(Surface::Inverse).invalid(value.is_none())),
-                    ),
-            );
-        }
-        colors
+        let value = color(input, cx);
+        let field = input.clone();
+        let picker = ColorPicker::new(id, value)
+            .label(label)
+            .colors([
+                0x35D6A0, 0x44D62C, 0x38BDF8, 0x145AF2, 0xE84C1E, 0xFFCA16, 0xF43F5E, 0xFFFFFF,
+            ])
+            .swatch_size(px(24.))
+            .on_change(cx.listener(move |ui, &hex, window, cx| {
+                field.update(cx, |v, cx| v.set_value(format!("#{hex:06X}"), window, cx));
+                ui.apply_lighting(cx);
+            }));
+        row()
+            .gap(theme.metrics.spacing.md)
+            .child(div().flex_1().text_color(theme.colors.text_muted).child(label))
+            .child(picker)
+            .child(
+                div()
+                    .size(px(28.))
+                    .rounded(px(6.))
+                    .border(theme.metrics.border)
+                    .border_color(theme.colors.border)
+                    .bg(rgb(value.unwrap_or_default())),
+            )
+            .child(
+                div()
+                    .w(px(84.))
+                    .child(TextInput::new(input).surface(Surface::Inverse).invalid(value.is_none())),
+            )
     }
 
     fn light_settings(&self, cx: &mut Context<Self>) -> Section {
@@ -133,33 +126,38 @@ impl Center {
         if self.state.values.brightness.is_some() {
             settings = settings.child(self.number(Field::Brightness, "亮度", "%", cx).mb(px(3.)));
         }
-        if matches!(effect, Static | Reactive | Tide | Breathing | Starlight) {
-            let mut colors = if self.lamp.random { row() } else { self.palette(cx) };
-            if matches!(effect, Breathing | Starlight | Tide) {
-                let selected = if self.lamp.random {
-                    2
-                } else {
-                    usize::from(effect == Tide || self.lamp.second.is_some())
-                };
-                let choices = ["单色", "双色", "随机"]
-                    .into_iter()
-                    .enumerate()
-                    .skip(usize::from(effect == Tide))
-                    .map(|(i, name)| (name, i));
-                colors = colors.child(
-                    Segmented::new("color-mode", selected)
-                        .label("色彩模式")
-                        .options(choices)
-                        .on_change(cx.listener(move |ui, &mode, _, cx| {
-                            ui.lamp.random = mode == 2;
-                            if effect != Tide {
-                                ui.lamp.second = (mode == 1).then_some(0x3870EB);
-                            }
-                            ui.apply_lighting(cx);
-                        })),
-                );
+        if matches!(effect, Breathing | Starlight | Tide) {
+            let dual = effect == Tide || self.lamp.second.is_some();
+            let selected = if self.lamp.random { 2 } else { usize::from(dual) };
+            let choices = ["单色", "双色", "随机"]
+                .into_iter()
+                .enumerate()
+                .skip(usize::from(effect == Tide))
+                .map(|(i, name)| (name, i));
+            let mode = Segmented::new("color-mode", selected)
+                .label("色彩模式")
+                .options(choices)
+                .on_change(cx.listener(move |ui, &mode, _, cx| {
+                    ui.lamp.random = mode == 2;
+                    if effect != Tide {
+                        ui.lamp.second = (mode == 1).then_some(0x3870EB);
+                    }
+                    ui.apply_lighting(cx);
+                }));
+            settings = settings.child(
+                row()
+                    .justify_between()
+                    .child(div().text_color(theme.colors.text_muted).child("色彩"))
+                    .child(mode),
+            );
+            if !self.lamp.random {
+                settings = settings.child(self.palette("主色", "swatch", &self.first_color, cx));
+                if dual {
+                    settings = settings.child(self.palette("副色", "second-swatch", &self.second_color, cx));
+                }
             }
-            settings = settings.child(colors);
+        } else if matches!(effect, Static | Reactive) {
+            settings = settings.child(self.palette("色彩", "swatch", &self.first_color, cx));
         }
         if effect != Static {
             let caption = match effect {
