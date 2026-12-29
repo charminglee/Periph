@@ -648,7 +648,12 @@ impl Center {
                     .collect::<Vec<_>>();
                 card = card.child(choice_group(id, label, buttons, window, cx).gap(px(8.)));
             }
-            levels = levels.child(card);
+            let description = if smart {
+                "快速拨动时自由滚动，减速后恢复触觉滚动。"
+            } else {
+                "滚轮转得越快，页面滚动的距离越长。"
+            };
+            levels = levels.child(card.child(hint(description, cx)));
         }
         page.when(values.smart.is_some() || values.acceleration.is_some(), |el| {
             el.child(levels)
