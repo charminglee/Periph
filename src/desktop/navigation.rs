@@ -257,7 +257,7 @@ impl Center {
                                 .border_color(c.border)
                                 .child(
                                     row()
-                                        .px(px(8.))
+                                        .pl(px(8.))
                                         .justify_between()
                                         .child(hint(
                                             if self.state.connection == Connection::Online {

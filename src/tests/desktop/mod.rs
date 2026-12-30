@@ -123,7 +123,10 @@ fn device_menu_and_offline_recovery_work_at_minimum_size(cx: &mut TestAppContext
     let (view, w, mut commands) = setup(cx);
     w.simulate_resize(size(px(870.), px(610.)));
     click(w, "device-switcher");
-    assert!(w.debug_bounds("devices-refresh").is_some());
+    assert_eq!(
+        w.debug_bounds("devices-refresh").unwrap().right(),
+        w.debug_bounds("current-device").unwrap().right()
+    );
     click(w, "auto");
     assert!(matches!(commands.try_recv(), Ok((3, Command::Autostart(true)))));
     w.update(|window, cx| {
