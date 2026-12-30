@@ -427,7 +427,7 @@ impl Center {
             "宏步骤说明",
             "用空格或换行分隔步骤，例如 Ctrl+C 150ms Ctrl+V 或 +Ctrl +C 20ms -C -Ctrl。\n\
              等待时间为 1～65535 ms。WheelUp / WheelDown 表示滚轮向上或向下。\n\
-             保存后在「按键映射」中绑定或重新绑定。",
+             宏默认保存到本机，由托盘后台执行。将配置写入板载时，会一并写入该配置绑定的宏。",
             cx,
         );
         let clear = Button::new("clear-sequence")

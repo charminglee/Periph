@@ -249,7 +249,7 @@ impl Center {
         let header = library_header(
             "鼠标板载配置",
             "板载配置说明",
-            "点击槽位即可切换。写入时使用左侧选中的本地配置。",
+            "点击槽位即可切换。写入时会将左侧选中的配置和它绑定的宏一起保存到鼠标。",
             cx,
         );
         if self.state.connection != Connection::Online {
@@ -267,7 +267,7 @@ impl Center {
                 if create {
                     ui.confirm_edit(
                         "新建板载槽位",
-                        format!("将「{}」保存到空闲的板载槽位 {slot}？", p.name),
+                        format!("将「{}」和它绑定的宏保存到空闲的板载槽位 {slot}？", p.name),
                         Edit::CreateSlot { id, slot },
                         window,
                         cx,
@@ -276,7 +276,7 @@ impl Center {
                     ui.confirm_edit(
                         "写入板载配置",
                         format!(
-                            "把「{}」写入鼠标槽位 {slot}？将替换该槽的按键、宏、DPI 档位和亮度。",
+                            "把「{}」写入鼠标槽位 {slot}？将替换该槽的按键、DPI 档位和亮度，并写入配置绑定的宏。",
                             p.name
                         ),
                         Edit::StoreSlot { id, slot },

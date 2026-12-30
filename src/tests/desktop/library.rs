@@ -2,6 +2,7 @@ use device_core::macros::{Macro, Playback, parse_sequence};
 use device_core::profiles::Edit;
 
 use super::*;
+use crate::{RequestKind, Update};
 
 #[gpui::test]
 fn macro_steps_validate_as_typed_and_quick_edits_can_be_undone(cx: &mut TestAppContext) {
@@ -107,7 +108,8 @@ fn inline_recording_captures_only_the_recording_area_at_minimum_size(cx: &mut Te
 
 #[gpui::test]
 fn recording_appends_steps_releases_held_keys_and_saves_once(cx: &mut TestAppContext) {
-    let (view, w, mut commands) = setup(cx);
+    let (events, updates) = async_channel::unbounded();
+    let (view, w, mut commands) = setup_with_updates(cx, updates);
     click(w, "宏");
     assert!(w.debug_bounds("record").is_none());
     assert!(w.debug_bounds("empty-new-macro").is_none());
@@ -160,18 +162,71 @@ fn recording_appends_steps_releases_held_keys_and_saves_once(cx: &mut TestAppCon
         .collect::<Vec<_>>();
     assert_eq!(tokens, ["Ctrl+C", "+A", "-A"]);
     assert!(commands.try_recv().is_err());
-    w.update(|window, cx| {
-        view.update(cx, |ui, cx| {
-            let mut state = ui.state.clone();
-            state.library = Arc::new(state.library.edited(Edit::SaveMacro(recorded), None).unwrap());
-            ui.pending = false;
-            ui.sync(state, false, window, cx);
-            assert_eq!(ui.editing_macro, Some(6));
-        })
-    });
-    click(w, "back-macros");
+    let mut state = online();
+    state.library = Arc::new(state.library.edited(Edit::SaveMacro(recorded), None).unwrap());
+    events.try_send(Update::State(state.clone())).unwrap();
+    w.run_until_parked();
+    w.update(|_, cx| assert_eq!(view.read(cx).editing_macro, Some(0)));
+    events
+        .try_send(Update::Result(state, Ok("已保存".into()), RequestKind::SaveMacro(0)))
+        .unwrap();
+    w.run_until_parked();
     assert!(w.debug_bounds("macro-6").is_some());
     assert!(w.debug_bounds("save-macro").is_none());
+}
+
+#[gpui::test]
+fn existing_macro_stays_open_on_failure_and_returns_to_the_grid_after_retry(cx: &mut TestAppContext) {
+    let (events, updates) = async_channel::unbounded();
+    let (view, w, mut commands) = setup_with_updates(cx, updates);
+    let mut state = online();
+    let m = Macro {
+        id:       0,
+        name:     "复制".into(),
+        sequence: "Ctrl+C".into(),
+        playback: Playback::Once,
+    };
+    state.library = Arc::new(state.library.edited(Edit::SaveMacro(m), None).unwrap());
+    events.try_send(Update::State(state.clone())).unwrap();
+    click(w, "宏");
+    click(w, "macro-6");
+    click(w, "insert-150ms");
+    click(w, "save-macro");
+    let (
+        _,
+        Command::Edit {
+            edit: Edit::SaveMacro(edited),
+            ..
+        },
+    ) = commands.try_recv().unwrap()
+    else {
+        panic!("未收到保存宏命令");
+    };
+    assert_eq!(edited.id, 6);
+    events
+        .try_send(Update::Result(
+            state.clone(),
+            Err("保存失败".into()),
+            RequestKind::SaveMacro(6),
+        ))
+        .unwrap();
+    w.run_until_parked();
+    w.update(|_, cx| {
+        let ui = view.read(cx);
+        assert_eq!(ui.editing_macro, Some(6));
+        assert_eq!(ui.sequence.read(cx).value(), "Ctrl+C 150ms");
+    });
+    click(w, "save-macro");
+    assert!(matches!(commands.try_recv(), Ok((_, Command::Edit { edit: Edit::SaveMacro(m), .. })) if m == edited));
+    state.library = Arc::new(state.library.edited(Edit::SaveMacro(edited), None).unwrap());
+    events
+        .try_send(Update::Result(state, Ok("已保存".into()), RequestKind::SaveMacro(6)))
+        .unwrap();
+    w.run_until_parked();
+    assert!(w.debug_bounds("macro-6").is_some());
+    assert!(w.debug_bounds("back-macros").is_none());
+    click(w, "macro-6");
+    w.update(|_, cx| assert_eq!(view.read(cx).sequence.read(cx).value(), "Ctrl+C 150ms"));
 }
 
 #[gpui::test]

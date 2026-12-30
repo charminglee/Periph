@@ -84,11 +84,18 @@ fn online() -> Snapshot {
 }
 
 fn setup(cx: &mut TestAppContext) -> (Entity<Center>, &mut VisualTestContext, mpsc::Receiver<(u64, Command)>) {
+    setup_with_updates(cx, async_channel::unbounded().1)
+}
+
+fn setup_with_updates(
+    cx: &mut TestAppContext,
+    updates: async_channel::Receiver<crate::Update>,
+) -> (Entity<Center>, &mut VisualTestContext, mpsc::Receiver<(u64, Command)>) {
     cx.update(|cx| nyui::init(config(), cx).unwrap());
     let (send, commands) = mpsc::channel(8);
     let mut view = None;
     let (_, w) = cx.add_window_view(|window, cx| {
-        let center = cx.new(|cx| Center::new(send, async_channel::unbounded().1, window, cx));
+        let center = cx.new(|cx| Center::new(send, updates, window, cx));
         view = Some(center.clone());
         Root::new(center, window, cx)
     });

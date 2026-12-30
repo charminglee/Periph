@@ -23,7 +23,7 @@ pub use theme::config;
 use tokio::sync::mpsc;
 use widgets::*;
 
-use crate::Update;
+use crate::{RequestKind, Update};
 
 const PAGES: [&str; 8] = ["设备概览", "性能", "滚轮", "按键映射", "灯光", "宏", "配置文件", "电源"];
 
@@ -118,16 +118,27 @@ impl Center {
                                 ui.message = Err(reason)
                             },
                             Update::State(state) => ui.sync(state, false, window, cx),
-                            Update::Result(state, message, refresh) => {
+                            Update::Result(state, message, request) => {
                                 ui.pending = false;
-                                ui.sync(state, refresh || message.is_err(), window, cx);
+                                if message.is_ok()
+                                    && let RequestKind::SaveMacro(id) = request
+                                    && ui.editing_macro == Some(id)
+                                {
+                                    ui.editing_macro = None;
+                                }
+                                ui.sync(
+                                    state,
+                                    matches!(request, RequestKind::Refresh) || message.is_err(),
+                                    window,
+                                    cx,
+                                );
                                 if !ui.pending {
-                                    if ui.page == 5
+                                    if matches!(ui.page, 3 | 5 | 6)
                                         && let Err(error) = &message
                                     {
                                         let error = error.clone();
                                         nyui::show_toast(window, cx, move || {
-                                            Toast::new("macro-error", ToastKind::Error, error.clone())
+                                            Toast::new("edit-error", ToastKind::Error, error.clone())
                                         });
                                     }
                                     ui.message = message;
@@ -295,20 +306,13 @@ impl Center {
                 self.load_profile(profile, window, cx);
             }
         }
-        if library_changed && let Some(id) = self.editing_macro {
-            let library = &self.state.library;
-            if id == 0
-                && !reset
-                && library.macros.len() > prev.library.macros.len()
-                && let Some(m) = library.macros.last()
-                && m.name == self.macro_name.read(cx).value().trim()
-                && m.sequence == self.sequence.read(cx).value().trim()
-            {
-                self.load_macro(m.id, window, cx);
-            } else if id != 0 && library.macro_by_id(id).is_err() {
-                self.stop_recording(window, cx);
-                self.editing_macro = None;
-            }
+        if library_changed
+            && let Some(id) = self.editing_macro
+            && id != 0
+            && self.state.library.macro_by_id(id).is_err()
+        {
+            self.stop_recording(window, cx);
+            self.editing_macro = None;
         }
         let v = &self.state.values;
         let profile_changed = reset || switched || self.state.board.active != prev.board.active;
@@ -485,11 +489,15 @@ impl Render for Center {
                     )
                     .description(
                         if !self.connected {
-                            "可点击刷新重新连接"
+                            self.message
+                                .as_ref()
+                                .err()
+                                .cloned()
+                                .unwrap_or_else(|| "可点击刷新重新连接".into())
                         } else if self.state.connection == Connection::Missing {
-                            "请插入鼠标的 HyperSpeed 2.4 GHz 接收器"
+                            "请插入鼠标的 HyperSpeed 2.4 GHz 接收器".into()
                         } else {
-                            "接收器已插入，请移动鼠标唤醒设备"
+                            "接收器已插入，请移动鼠标唤醒设备".into()
                         },
                     )
                     .action(

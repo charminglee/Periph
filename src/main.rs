@@ -14,9 +14,15 @@ use peripheral_center::launch;
 use peripheral_center::platform::window as placement;
 use tokio::sync::mpsc;
 
+enum RequestKind {
+    Refresh,
+    SaveMacro(u32),
+    Other,
+}
+
 enum Update {
     State(Snapshot),
-    Result(Snapshot, Result<String, String>, bool),
+    Result(Snapshot, Result<String, String>, RequestKind),
     Disconnected(String),
     Quit,
 }
@@ -87,7 +93,11 @@ async fn sync_agent(mut requests: mpsc::Receiver<(u64, Command)>, out: async_cha
                 }
                 job = requests.recv() => {
                     let Some((generation, command)) = job else { return };
-                    let refresh = matches!(command, Command::Refresh);
+                    let request = match &command {
+                        Command::Refresh => RequestKind::Refresh,
+                        Command::Edit { edit: Edit::SaveMacro(m), .. } => RequestKind::SaveMacro(m.id),
+                        _ => RequestKind::Other,
+                    };
                     let message = match &command {
                         Command::Lights(lights) if !lights.native() => "灯光帧已发送",
                         Command::Preferences(_) | Command::Autostart(_) => "偏好设置已保存",
@@ -109,7 +119,7 @@ async fn sync_agent(mut requests: mpsc::Receiver<(u64, Command)>, out: async_cha
                     };
                     let Ok(reply) = client.command(generation, command).await else { break };
                     let result = reply.error.map_or_else(|| Ok(message.to_string()), Err);
-                    Update::Result(reply.state, result, refresh)
+                    Update::Result(reply.state, result, request)
                 }
             };
             if client.state.stopping {
