@@ -17,7 +17,7 @@ use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use crate::launch::user_sid;
 
 const NAME: &str = r"\\.\pipe\PeripheralCenter.v2";
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 const MAX_FRAME: usize = 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -169,7 +169,7 @@ impl Client {
         let hello: Reply = timeout(Duration::from_secs(3), receive(&mut pipe)).await??;
         ensure!(
             hello.version == VERSION && hello.id == 0,
-            "不兼容的后台版本"
+            "后台版本不兼容，请退出旧版托盘后台再启动外设中心"
         );
         let (mut reader, pipe) = tokio::io::split(pipe);
         let (tx, events) = mpsc::channel(8);

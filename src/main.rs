@@ -3,6 +3,7 @@ mod desktop;
 use std::time::Duration;
 
 use desktop::Center;
+use device_core::buttons::Action;
 use device_core::profiles::Edit;
 use device_core::{Command, Snapshot};
 use nyui::gpui::{self, *};
@@ -92,12 +93,13 @@ async fn sync_agent(mut requests: mpsc::Receiver<(u64, Command)>, out: async_cha
                         Command::Preferences(_) | Command::Autostart(_) => "偏好设置已保存",
                         Command::Refresh => "已刷新",
                         Command::Edit { edit, .. } => match edit {
+                            Edit::Assign { action: Action::Macro(_), .. } => "已绑定本地宏，由托盘后台执行",
                             Edit::Assign { .. } => "已写入按键映射并读回",
                             Edit::SelectSlot(_) => "已切换板载配置",
                             Edit::StoreSlot { .. } | Edit::CreateSlot { .. } => "已写入板载配置并读回",
                             Edit::RemoveSlot(_) => "板载槽位已删除",
                             Edit::Activate(_) => "已切换本地配置",
-                            Edit::SaveMacro(_) => "宏已保存在本机，绑定后写入鼠标",
+                            Edit::SaveMacro(_) => "宏已保存到本机",
                             Edit::DeleteMacro(_) => "已删除本地宏",
                             Edit::CleanMacros => "已核对并清理未使用的板载宏副本",
                             Edit::Delete(_) => "已删除本地配置",

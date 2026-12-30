@@ -8,11 +8,12 @@ use anyhow::{Context, Result, bail, ensure};
 use device_core::{
     Connection, Setting,
     buttons::{Action, Bindings, Board, Button},
+    macros::Macro,
     profiles::{Edit, Library, Preset},
 };
-use vendor_razer::{HeldButton, Mouse, check_released};
+use vendor_razer::{HeldButton, LocalKey, Mouse, check_released};
 
-use super::{Device, platform};
+use super::{Device, platform, playback};
 use crate::platform::Foreground;
 
 pub(super) enum ProfileUpdate {
@@ -36,6 +37,7 @@ pub(super) struct Switching {
     interrupted_profile: Option<u32>,
     key_down: bool,
     check_profile_binding: bool,
+    discard_keys: bool,
 }
 
 impl Switching {
@@ -138,14 +140,19 @@ fn read_board(mouse: &Mouse, library: &Library) -> Board {
     board
 }
 
+enum Destination<'a> {
+    Local,
+    Onboard(&'a mut dyn FnMut(&Macro) -> Result<u16>),
+}
+
 fn prepare_bindings(
-    mouse: &Mouse,
     library: &Library,
     current: &Bindings,
     target: &Bindings,
+    mut destination: Destination,
 ) -> Result<Bindings> {
-    let mut installed = None;
     for (&button, &action) in target {
+        ensure!(action != Action::MacroTrigger, "请从本地宏列表选择");
         action.validate(button)?;
         let old = current
             .get(&button)
@@ -158,15 +165,6 @@ fn prepare_bindings(
         if let Action::Macro(id) = action {
             button.validate_playback(library.macro_by_id(id)?.playback)?;
         }
-        if let Action::OnboardMacro(id, _) = action {
-            if installed.is_none() {
-                installed = Some(mouse.macro_ids()?);
-            }
-            ensure!(
-                installed.as_ref().is_some_and(|ids| ids.contains(&id)),
-                "板载宏 #{id} 已不存在"
-            );
-        }
     }
     let mut mapped = current.clone();
     let mut macros = BTreeMap::new();
@@ -174,7 +172,13 @@ fn prepare_bindings(
         let action = if let Action::Macro(id) = action {
             if let std::collections::btree_map::Entry::Vacant(entry) = macros.entry(id) {
                 let m = library.macro_by_id(id)?;
-                entry.insert(Action::OnboardMacro(mouse.install_macro(m)?, m.playback));
+                entry.insert(match &mut destination {
+                    Destination::Local => {
+                        playback::local_steps(m)?;
+                        Action::MacroTrigger
+                    },
+                    Destination::Onboard(install) => Action::OnboardMacro(install(m)?, m.playback),
+                });
             }
             macros[&id]
         } else {
@@ -230,63 +234,96 @@ impl Device {
             self.state.lights_hidden = false;
             self.state.preview_zone = None;
         }
-        let mode = board.bindings.get(&Button::ScrollMode);
-        if mode == Some(&Action::CycleLocalBack)
-            && (board.active != self.state.board.active
-                || mode != self.state.board.bindings.get(&Button::ScrollMode))
-        {
-            // 只在改绑或切槽时丢弃旧报告。hidapi 在 Windows 缓冲 64 包，另有一次在途读取。
+        let changed = board.active != self.state.board.active || board.bindings != self.state.board.bindings;
+        self.state.board = board;
+        if std::mem::take(&mut self.switching.discard_keys) || changed {
             self.switching.key_down = false;
-            for _ in 0..=64 {
-                if !matches!(mouse.profile_key_down(), Ok(Some(_))) {
-                    break;
+            if let Err(err) = self.player.stop() {
+                self.state.error = Some(format!("停止本地宏失败 {err:#}"));
+            }
+            // 只在改绑或切槽时丢弃旧报告。hidapi 在 Windows 缓冲 64 包，另有一次在途读取。
+            if self.has_macro_keys() || self.state.binding(Button::ScrollMode) == Some(Action::CycleLocalBack) {
+                for _ in 0..=64 {
+                    if !matches!(mouse.local_key(), Ok(Some(_))) {
+                        break;
+                    }
                 }
             }
         }
         self.switching.check_profile_binding = true;
-        self.state.board = board;
     }
 
-    pub(super) fn check_profile_key(&mut self) -> Result<()> {
-        let Some(mouse) = &self.mouse else {
-            return Ok(());
-        };
-        let enabled =
-            self.state.board.bindings.get(&Button::ScrollMode) == Some(&Action::CycleLocalBack);
-        if !enabled {
+    pub(super) fn has_macro_keys(&self) -> bool {
+        self.state
+            .board
+            .bindings
+            .values()
+            .any(|&action| action == Action::MacroTrigger)
+    }
+
+    pub(super) fn check_local_keys(&mut self) -> Result<()> {
+        let Some(mouse) = &self.mouse else { return Ok(()) };
+        self.player.check()?;
+        let cycle = self.state.binding(Button::ScrollMode) == Some(Action::CycleLocalBack);
+        if !cycle && !self.has_macro_keys() {
             return Ok(());
         }
-        if std::mem::take(&mut self.switching.check_profile_binding) {
+        if cycle && std::mem::take(&mut self.switching.check_profile_binding) {
             let slot = self.state.board.active.context("无法取得当前板载槽位")?;
             mouse.ensure_profile_key(slot)?;
         }
-        while let Some(down) = mouse.profile_key_down()? {
-            if !self.switching.released(down) {
-                continue;
-            }
-            platform::mark_input();
-            if self.state.idle {
-                let slot = self.state.board.active;
-                self.refresh()?;
-                self.state.idle = false;
-                if slot != self.state.board.active
-                    || self.state.board.bindings.get(&Button::ScrollMode)
-                        != Some(&Action::CycleLocalBack)
-                {
-                    return Ok(());
+        loop {
+            let key = match self.mouse.as_ref().context("鼠标未连接")?.local_key() {
+                Ok(Some(key)) => key,
+                Ok(None) => return Ok(()),
+                Err(error) => {
+                    self.player.stop()?;
+                    return Err(error);
+                },
+            };
+            if key != LocalKey::Released {
+                platform::mark_input();
+                if self.state.idle {
+                    let slot = self.state.board.active;
+                    self.refresh()?;
+                    self.state.idle = false;
+                    if slot != self.state.board.active {
+                        return Ok(());
+                    }
                 }
             }
-            let library = &self.state.library;
-            let Some(id) = library.previous_profile(self.state.current_profile) else {
-                return Ok(());
-            };
-            if self.state.lights_hidden {
-                let mouse = self.mouse.as_ref().context("鼠标未连接")?;
-                self.lamps.visibility(mouse, &mut self.state, 0)?;
+            match key {
+                LocalKey::Profile => {
+                    self.player.release()?;
+                    self.switching.released(cycle);
+                },
+                LocalKey::Macro(slot, button) => {
+                    self.switching.key_down = false;
+                    if self.state.board.active != Some(slot) {
+                        self.refresh_board();
+                        return Ok(());
+                    }
+                    if let Some(Action::Macro(id)) = self.state.binding(button) {
+                        let m = self.state.library.macro_by_id(id)?;
+                        self.player.press(button, m, platform::send_macro_step)?;
+                    }
+                },
+                LocalKey::Released => {
+                    self.player.release()?;
+                    if !self.switching.released(false) {
+                        continue;
+                    }
+                    let Some(id) = self.state.library.previous_profile(self.state.current_profile) else {
+                        return Ok(());
+                    };
+                    if self.state.lights_hidden {
+                        let mouse = self.mouse.as_ref().context("鼠标未连接")?;
+                        self.lamps.visibility(mouse, &mut self.state, 0)?;
+                    }
+                    return self.edit(self.state.library.revision, Edit::Activate(id));
+                },
             }
-            return self.edit(self.state.library.revision, Edit::Activate(id));
         }
-        Ok(())
     }
 
     pub(super) fn check_program(&mut self) {
@@ -377,10 +414,16 @@ impl Device {
             "板载配置已变化，请刷新后重试"
         );
         let mut bindings = Bindings::new();
-        for (&button, &action) in &board.bindings {
+        for &button in board.bindings.keys() {
+            let action = self.state.binding(button).context("按键映射读取失败")?;
             if button == Button::Left || action == Action::Unknown {
                 continue;
             }
+            ensure!(
+                action != Action::MacroTrigger,
+                "{}的本地宏已丢失，请重新绑定",
+                button.label()
+            );
             let action = self
                 .state
                 .library
@@ -430,6 +473,9 @@ impl Device {
                 return Ok(());
             }
         }
+        if store.is_none_or(|slot| slot == active) {
+            self.player.stop()?;
+        }
         if self.state.current_profile != Some(id) {
             self.switching
                 .release_for_switch(&activation, platform::release_receiver_keys)?;
@@ -452,6 +498,18 @@ impl Device {
         if slot == active {
             check_released(&original, &preset.bindings)?;
         }
+        let mut installed = None;
+        for action in preset.bindings.values() {
+            if let Action::OnboardMacro(id, _) = action {
+                if installed.is_none() {
+                    installed = Some(mouse.macro_ids()?);
+                }
+                ensure!(
+                    installed.as_ref().is_some_and(|ids| ids.contains(id)),
+                    "板载宏 #{id} 已不存在"
+                );
+            }
+        }
         let mut still_current = || {
             let Activation::Automatic(target) = activation else {
                 return true;
@@ -465,13 +523,23 @@ impl Device {
                 platform::switch_input_active(),
             )
         };
-        // 准备按键时可能先安装板载宏，安装结束后还需在应用配置前再次确认。
         if !still_current() {
             return Ok(());
         }
-        let mapped = prepare_bindings(mouse, &library, &original, &preset.bindings)?;
+        let mut install = |m: &Macro| {
+            mouse
+                .install_macro(m)
+                .with_context(|| format!("写入板载宏「{}」失败", m.name))
+        };
+        let destination = if store.is_some() {
+            Destination::Onboard(&mut install)
+        } else {
+            Destination::Local
+        };
+        let mapped = prepare_bindings(&library, &original, &preset.bindings, destination)?;
         let mut prefs = self.state.preferences.clone();
         if store.is_none() {
+            prefs.update_macro_triggers(slot, &preset.bindings);
             prefs.disabled_stages.clone_from(&preset.disabled_stages);
             if let Some(power) = &preset.power {
                 prefs.set_power(power);
@@ -483,8 +551,10 @@ impl Device {
             {
                 prefs.last_brightness = *v;
             }
-            prefs.validate()?;
+        } else {
+            prefs.update_macro_triggers(slot, &mapped);
         }
+        prefs.validate()?;
         ensure!(mouse.active_slot()? == active, "板载槽已变化，请刷新");
         if !still_current() {
             return Ok(());
@@ -493,6 +563,7 @@ impl Device {
         let mut applied = 0;
         let mut rebound = false;
         let mut relit = false;
+        let triggers_changed = slot == active && self.state.preferences.macro_triggers != prefs.macro_triggers;
         let result = (|| -> Result<()> {
             for (_, setting) in &changes {
                 applied += 1;
@@ -506,20 +577,20 @@ impl Device {
                 })?;
                 rebound = true;
             }
-            if store.is_none() {
-                if let Some(lights) = &preset.lighting
-                    && Some(lights) != old_lighting.as_ref()
-                {
-                    self.lamps.apply(mouse, &mut self.state, lights.clone())?;
-                    relit = true;
-                }
-                if prefs != self.state.preferences {
-                    platform::save(&prefs)?;
-                    self.state.preferences = prefs;
-                }
+            if store.is_none()
+                && let Some(lights) = &preset.lighting
+                && Some(lights) != old_lighting.as_ref()
+            {
+                self.lamps.apply(mouse, &mut self.state, lights.clone())?;
+                relit = true;
+            }
+            if prefs != self.state.preferences {
+                platform::save(&prefs)?;
+                self.state.preferences = prefs;
             }
             Ok(())
         })();
+        self.switching.discard_keys = triggers_changed;
         let mut restored = true;
         if result.is_err() {
             if relit {
@@ -594,6 +665,29 @@ impl Device {
         self.switching.interrupted_profile = None;
     }
 
+    fn check_macro_bindings(&mut self, id: u32, replacement: Option<&Macro>) -> Result<()> {
+        let mut bound = false;
+        for (&slot, triggers) in &self.state.preferences.macro_triggers {
+            for (&button, &macro_id) in triggers {
+                if macro_id != id {
+                    continue;
+                }
+                let Some(m) = replacement else {
+                    bail!("槽位 {slot} 的{}仍在使用此宏，请先解除绑定", button.label());
+                };
+                button.validate_playback(m.playback)?;
+                bound = true;
+            }
+        }
+        if bound && let Some(m) = replacement {
+            playback::local_steps(m)?;
+            if self.player.playing(id) {
+                self.player.stop()?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn edit(&mut self, revision: u32, edit: Edit) -> Result<()> {
         ensure!(
             self.state.library_error.is_none(),
@@ -617,13 +711,12 @@ impl Device {
                     self.state.board.active == Some(*slot) && mouse.active_slot()? == *slot,
                     "当前板载槽已切换"
                 );
-                let current = &self.state.board.bindings;
                 ensure!(
-                    current.get(button) == Some(expected),
+                    self.state.binding(*button) == Some(*expected),
                     "按键映射已改变，请刷新"
                 );
                 ensure!(
-                    !matches!(action, Action::OnboardMacro(..)),
+                    !matches!(action, Action::OnboardMacro(..) | Action::MacroTrigger),
                     "请从本地宏列表选择"
                 );
                 ensure!(
@@ -633,14 +726,27 @@ impl Device {
                 let updated = profile
                     .map(|_| self.state.library.edited(edit.clone(), None))
                     .transpose()?;
-                let next = prepare_bindings(
-                    mouse,
-                    &self.state.library,
-                    current,
-                    &Bindings::from([(*button, *action)]),
-                )?;
+                let current = &self.state.board.bindings;
+                let target = Bindings::from([(*button, *action)]);
+                let next = prepare_bindings(&self.state.library, current, &target, Destination::Local)?;
+                let mut prefs = self.state.preferences.clone();
+                prefs.update_macro_triggers(*slot, &target);
+                self.player.stop()?;
                 ensure!(mouse.active_slot()? == *slot, "板载槽已切换，请刷新");
-                let result = mouse.set_bindings(*slot, current, &next, platform::receiver_key_down, || false);
+                let result = (|| -> Result<()> {
+                    mouse.set_bindings(*slot, current, &next, platform::receiver_key_down, || false)?;
+                    if prefs != self.state.preferences {
+                        if let Err(error) = platform::save(&prefs) {
+                            mouse
+                                .set_bindings(*slot, &next, current, platform::receiver_key_down, || false)
+                                .context("保存本地绑定失败，原按键未能还原")?;
+                            return Err(error);
+                        }
+                        self.state.preferences = prefs;
+                        self.switching.discard_keys = true;
+                    }
+                    Ok(())
+                })();
                 self.refresh_board();
                 result?;
                 self.switching.interrupted_profile = None;
@@ -675,6 +781,7 @@ impl Device {
             }
             Edit::SelectSlot(slot) => {
                 let mouse = self.mouse.as_ref().context("鼠标未连接")?;
+                self.player.stop()?;
                 self.lamps.restore(mouse)?;
                 self.state.lights_hidden = false;
                 self.state.preview_zone = None;
@@ -708,7 +815,11 @@ impl Device {
                 let mouse = self.mouse.as_ref().context("鼠标未连接")?;
                 let result = mouse.remove_slot(*slot);
                 self.refresh_board();
-                return result;
+                result?;
+                if self.state.preferences.macro_triggers.remove(slot).is_some() {
+                    platform::save(&self.state.preferences).context("槽位已删除，清除本地宏绑定失败")?;
+                }
+                return Ok(());
             }
             Edit::Capture { .. } => capture = Some(self.capture()?),
             Edit::Delete(id)
@@ -720,10 +831,22 @@ impl Device {
             _ => {}
         }
         let next = self.state.library.edited(edit.clone(), capture)?;
-        if let Edit::Activate(id) = edit {
-            self.activate(id, Activation::Manual)?;
+        match &edit {
+            Edit::SaveMacro(m) if m.id != 0 => self.check_macro_bindings(m.id, Some(m))?,
+            Edit::DeleteMacro(id) => self.check_macro_bindings(*id, None)?,
+            Edit::Activate(id) => self.activate(*id, Activation::Manual)?,
+            _ => {},
         }
         platform::save_library(&next)?;
+        if matches!(edit, Edit::SaveMacro(_) | Edit::DeleteMacro(_)) {
+            // 保存本地宏无需访问鼠标。内容改变后，旧板载副本不再关联到本地版本。
+            self.state.board.local_macros.retain(|_, id| {
+                matches!(
+                    (self.state.library.macro_by_id(*id), next.macro_by_id(*id)),
+                    (Ok(old), Ok(new)) if old.sequence == new.sequence && old.playback == new.playback
+                )
+            });
+        }
         if self.state.library.profiles.is_empty() && matches!(edit, Edit::Capture { .. }) {
             self.set_current_profile(next.manual);
         }
@@ -736,16 +859,6 @@ impl Device {
                 self.switching.interrupted_profile = None;
             }
             self.switching.reset_program();
-        }
-        if matches!(edit, Edit::SaveMacro(_) | Edit::DeleteMacro(_))
-            && self
-                .state
-                .board
-                .bindings
-                .values()
-                .any(|a| matches!(a, Action::OnboardMacro(..)))
-        {
-            self.refresh_board();
         }
         Ok(())
     }

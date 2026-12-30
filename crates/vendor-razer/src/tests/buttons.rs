@@ -2,6 +2,29 @@ use std::cell::Cell;
 
 use super::*;
 
+#[test]
+fn local_triggers_keep_slot_and_button_distinct_from_media_and_profile_keys() {
+    assert_eq!(local_key(PROFILE_USAGE), Some(LocalKey::Profile));
+    assert_eq!(local_key(0), Some(LocalKey::Released));
+    assert_eq!(local_key(0xE9), None);
+    assert!(encode(1, Button::Left, Action::MacroTrigger).is_err());
+    assert!(encode(0, Button::Back, Action::MacroTrigger).is_err());
+    for slot in 1..=6 {
+        for key in Button::ALL.into_iter().filter(|&b| b != Button::Left) {
+            let mut data = encode(slot, key, Action::MacroTrigger).unwrap();
+            assert_eq!(&data[3..5], &[10, 2]);
+            assert_eq!(decode(&data), Action::MacroTrigger);
+            let usage = u16::from_be_bytes([data[5], data[6]]);
+            assert_eq!(local_key(usage), Some(LocalKey::Macro(slot, key)));
+            data[0] = slot % 6 + 1;
+            assert_eq!(decode(&data), Action::Unknown);
+            data[0] = slot;
+            data[1] = input(Button::Left);
+            assert_eq!(decode(&data), Action::Unknown);
+        }
+    }
+}
+
 fn apply_changes(
     changes: &[(Button, Report, Report)],
     down: impl Fn(VIRTUAL_KEY) -> bool,

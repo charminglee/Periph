@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use anyhow::{Context, Result, ensure};
 use device_core::Preferences;
+use device_core::macros::{Input, Step};
 use device_core::profiles::Library;
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eMultimedia, eRender};
@@ -78,7 +79,7 @@ fn release_pressed(send: impl FnOnce(&[INPUT]) -> usize) -> Result<()> {
     keys.sort_by_key(|&(_, key, _)| matches!(key, VK_LSHIFT..=VK_RMENU | VK_LWIN | VK_RWIN));
     let events: Vec<_> = keys
         .iter()
-        .map(|&(_, key, extended)| release_event(key, extended))
+        .map(|&(_, key, extended)| key_event(key, extended, true))
         .collect();
     let sent = send(&events);
     for key in keys.into_iter().take(sent) {
@@ -88,20 +89,30 @@ fn release_pressed(send: impl FnOnce(&[INPUT]) -> usize) -> Result<()> {
     Ok(())
 }
 
-fn release_event(key: VIRTUAL_KEY, extended: bool) -> INPUT {
+fn key_event(key: VIRTUAL_KEY, extended: bool, up: bool) -> INPUT {
     let (flags, data) = match key {
-        VK_LBUTTON => (MOUSEEVENTF_LEFTUP, 0),
-        VK_RBUTTON => (MOUSEEVENTF_RIGHTUP, 0),
-        VK_MBUTTON => (MOUSEEVENTF_MIDDLEUP, 0),
-        VK_XBUTTON1 => (MOUSEEVENTF_XUP, XBUTTON1),
-        VK_XBUTTON2 => (MOUSEEVENTF_XUP, XBUTTON2),
+        VK_LBUTTON => (if up { MOUSEEVENTF_LEFTUP } else { MOUSEEVENTF_LEFTDOWN }, 0),
+        VK_RBUTTON => (if up { MOUSEEVENTF_RIGHTUP } else { MOUSEEVENTF_RIGHTDOWN }, 0),
+        VK_MBUTTON => (
+            if up {
+                MOUSEEVENTF_MIDDLEUP
+            } else {
+                MOUSEEVENTF_MIDDLEDOWN
+            },
+            0,
+        ),
+        VK_XBUTTON1 | VK_XBUTTON2 => (
+            if up { MOUSEEVENTF_XUP } else { MOUSEEVENTF_XDOWN },
+            if key == VK_XBUTTON1 { XBUTTON1 } else { XBUTTON2 },
+        ),
         _ => {
             return INPUT {
                 r#type:    INPUT_KEYBOARD,
                 Anonymous: INPUT_0 {
                     ki: KEYBDINPUT {
                         wVk: key,
-                        dwFlags: KEYEVENTF_KEYUP | if extended { KEYEVENTF_EXTENDEDKEY } else { 0 },
+                        dwFlags: if up { KEYEVENTF_KEYUP } else { 0 }
+                            | if extended { KEYEVENTF_EXTENDEDKEY } else { 0 },
                         ..Default::default()
                     },
                 },
@@ -118,6 +129,41 @@ fn release_event(key: VIRTUAL_KEY, extended: bool) -> INPUT {
             },
         },
     }
+}
+
+fn macro_event(step: Step) -> Result<INPUT> {
+    let up = matches!(step, Step::Up(_));
+    match step {
+        Step::Down(Input::Key(code)) | Step::Up(Input::Key(code)) => {
+            let key = vendor_razer::virtual_key(code);
+            ensure!(key != 0, "本机不支持按键 {}", Input::Key(code));
+            let extended = matches!(code, 70 | 73..=84 | 88 | 101 | 0xE3 | 0xE4 | 0xE6 | 0xE7);
+            Ok(key_event(key, extended, up))
+        },
+        Step::Down(Input::Mouse(id)) | Step::Up(Input::Mouse(id)) => {
+            let buttons = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2];
+            ensure!((1..=5).contains(&id), "鼠标按键编号无效");
+            Ok(key_event(buttons[usize::from(id - 1)], false, up))
+        },
+        Step::Wheel(delta) => Ok(INPUT {
+            r#type:    INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dwFlags: MOUSEEVENTF_WHEEL,
+                    mouseData: (i32::from(delta) * WHEEL_DELTA as i32) as u32,
+                    ..Default::default()
+                },
+            },
+        }),
+        Step::Wait(_) => anyhow::bail!("等待步骤不产生输入"),
+    }
+}
+
+pub(crate) fn send_macro_step(step: Step) -> Result<()> {
+    let event = macro_event(step)?;
+    let sent = unsafe { SendInput(1, &event, size_of::<INPUT>() as i32) };
+    ensure!(sent == 1, "本地宏无法向当前窗口发送输入");
+    Ok(())
 }
 
 fn input_blocks_switch(now: u64, down: impl Fn(VIRTUAL_KEY) -> bool) -> bool {

@@ -9,7 +9,7 @@ use device_core::{
     timestamp,
 };
 
-pub use buttons::{HeldButton, check_released};
+pub use buttons::{HeldButton, LocalKey, check_released, virtual_key};
 use protocol::Transport;
 pub use protocol::{Interface, inspect};
 

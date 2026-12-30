@@ -119,6 +119,7 @@ impl Preset {
             lights.validate()?;
         }
         for (&button, &action) in &self.bindings {
+            ensure!(action != Action::MacroTrigger, "配置中缺少本地宏编号");
             action.validate(button)?;
             if let Action::Macro(id) = action {
                 let m = macros
@@ -278,6 +279,9 @@ impl Library {
     }
 
     pub fn linked_macro(&self, board: &Board, action: Action) -> Option<&Macro> {
+        if let Action::Macro(id) = action {
+            return self.macro_by_id(id).ok();
+        }
         let Action::OnboardMacro(id, mode) = action else {
             return None;
         };

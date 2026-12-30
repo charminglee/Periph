@@ -36,7 +36,7 @@ impl Center {
     fn assign(&mut self, action: Action, cx: &mut Context<Self>) {
         let board = &self.state.board;
         let button = self.edit_button;
-        if let (Some(slot), Some(&expected)) = (board.active, board.bindings.get(&button)) {
+        if let (Some(slot), Some(expected)) = (board.active, self.state.binding(button)) {
             self.edit(
                 Edit::Assign {
                     profile: self.state.current_profile,
@@ -61,7 +61,7 @@ impl Center {
         for (i, (key, y, bend, x, target_y)) in CALLOUTS.into_iter().enumerate() {
             let left = bend < 430.;
             let active = key == self.edit_button;
-            let action = board.bindings.get(&key).copied();
+            let action = self.state.binding(key);
             let locked = key == Key::Left || matches!(action, None | Some(Action::Unknown));
             let custom = !locked && action != Some(key.standard());
             let label = match action {
@@ -69,7 +69,10 @@ impl Center {
                     .state
                     .library
                     .linked_macro(board, action)
-                    .map(|item| format!("宏 · {}", item.name))
+                    .map(|item| match action {
+                        Action::OnboardMacro(..) => format!("板载宏 · {}", item.name),
+                        _ => format!("本地宏 · {}", item.name),
+                    })
                     .unwrap_or_else(|| action.to_string()),
                 _ => key.label().to_owned(),
             };
@@ -264,7 +267,13 @@ impl Center {
             ("绑定宏 / 其他", macros),
         ];
         let mut body = column().gap(px(13.));
-        let available = |a| a != Action::CycleLocalBack || self.edit_button == Key::ScrollMode;
+        let available = |action| match action {
+            Action::CycleLocalBack => self.edit_button == Key::ScrollMode,
+            Action::Macro(id) => library
+                .macro_by_id(id)
+                .is_ok_and(|m| self.edit_button.validate_playback(m.playback).is_ok()),
+            _ => true,
+        };
         for (name, items) in groups {
             let tab_stop = items
                 .iter()
@@ -411,7 +420,7 @@ impl Center {
                 .child(action)
         };
         let page = column().gap(px(14.)).child(self.button_map(cx));
-        let Some(&current) = board.bindings.get(&button).filter(|&&a| a != Action::Unknown) else {
+        let Some(current) = self.state.binding(button).filter(|&a| a != Action::Unknown) else {
             return page.child(
                 card().child(
                     EmptyState::new("暂无可用映射")
@@ -428,6 +437,16 @@ impl Center {
                         .on_click(cx.listener(move |ui, _, _, cx| ui.assign(button.standard(), cx))),
                 )
                 .child(self.key_actions(current, disabled, window, cx))
+                .when(matches!(current, Action::Macro(_) | Action::MacroTrigger), |g| {
+                    g.child(hint(
+                        if current == Action::MacroTrigger {
+                            "找不到此键绑定的本地宏，请重新绑定或恢复默认。"
+                        } else {
+                            "本地宏由托盘后台执行。将配置写入板载后，鼠标即可独立播放。"
+                        },
+                        cx,
+                    ))
+                })
                 .when_some(board.error.clone(), |g, error| g.child(hint(error, cx)))
                 .when(button == Key::ScrollMode, |g| {
                     g.child(hint(

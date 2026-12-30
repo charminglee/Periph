@@ -13,6 +13,7 @@ use tokio::sync::{mpsc, watch};
 use vendor_razer::{MODEL, Mouse};
 
 mod lamps;
+mod playback;
 mod profiles;
 use lamps::Lamps;
 use profiles::ProfileUpdate;
@@ -21,11 +22,13 @@ struct Device {
     mouse: Option<Mouse>,
     state: Snapshot,
     lamps: Lamps,
+    player: playback::Player,
     switching: profiles::Switching,
 }
 
 impl Device {
     fn disconnect(&mut self, status: Connection, error: Option<String>) {
+        self.player = playback::Player::default();
         self.mouse = None;
         if self.state.connection == Connection::Online {
             // 无线鼠标断电时，USB 接收器仍在，未必会收到接口移除或松开事件。
@@ -157,7 +160,7 @@ impl Device {
             }
             Command::Shutdown => {
                 self.state.stopping = true;
-                return Ok(());
+                return self.player.stop();
             }
             _ => {}
         }
@@ -279,6 +282,7 @@ pub fn start(background: bool) -> (mpsc::Sender<Job>, watch::Receiver<Snapshot>,
             mouse: None,
             state: initial,
             lamps: Lamps::default(),
+            player: playback::Player::default(),
             switching: profiles::Switching::default(),
         };
         let mut topology = platform::TOPOLOGY.load(Relaxed);
@@ -394,8 +398,8 @@ pub fn start(background: bool) -> (mpsc::Sender<Job>, watch::Receiver<Snapshot>,
                     next_program = now + Duration::from_millis(50);
                     device.check_program();
                 }
-                if let Err(e) = device.check_profile_key() {
-                    device.state.error = Some(format!("滚轮模式键切换失败 {e:#}"));
+                if let Err(e) = device.check_local_keys() {
+                    device.state.error = Some(format!("本地按键执行失败 {e:#}"));
                 }
             }
             states.send_if_modified(|state| {
@@ -410,7 +414,9 @@ pub fn start(background: bool) -> (mpsc::Sender<Job>, watch::Receiver<Snapshot>,
                 break;
             }
             thread::sleep(Duration::from_millis(
-                if device.lamps.needs_frame(&device.state) {
+                if background && device.has_macro_keys() {
+                    5
+                } else if device.lamps.needs_frame(&device.state) {
                     10
                 } else {
                     50

@@ -1,6 +1,8 @@
+use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod buttons;
 pub mod lighting;
@@ -191,6 +193,8 @@ pub struct Preferences {
 
     pub last_brightness: u8,
     pub disabled_stages: Vec<DisabledStage>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub macro_triggers:  BTreeMap<u8, BTreeMap<buttons::Button, u32>>,
 }
 
 impl Default for Preferences {
@@ -202,11 +206,30 @@ impl Default for Preferences {
             lights_idle: 0,
             last_brightness: 50,
             disabled_stages: Vec::new(),
+            macro_triggers:  BTreeMap::new(),
         }
     }
 }
 
 impl Preferences {
+    pub fn update_macro_triggers(&mut self, slot: u8, bindings: &buttons::Bindings) {
+        let triggers = self.macro_triggers.entry(slot).or_default();
+        for (&button, &action) in bindings {
+            match action {
+                buttons::Action::Macro(id) => {
+                    triggers.insert(button, id);
+                },
+                buttons::Action::MacroTrigger => {},
+                _ => {
+                    triggers.remove(&button);
+                },
+            }
+        }
+        if triggers.is_empty() {
+            self.macro_triggers.remove(&slot);
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(self.disabled_stages.len() <= 4, "停用档位超出上限");
         ensure!(
@@ -225,6 +248,15 @@ impl Preferences {
                 && (1..=100).contains(&self.last_brightness),
             "偏好设置超出范围"
         );
+        for (&slot, triggers) in &self.macro_triggers {
+            ensure!(
+                (1..=6).contains(&slot)
+                    && triggers
+                        .iter()
+                        .all(|(&button, &id)| button != buttons::Button::Left && id != 0),
+                "本地宏触发键无效"
+            );
+        }
         Ok(())
     }
 }
@@ -255,6 +287,27 @@ pub struct Snapshot {
     pub current_profile: Option<u32>,
     pub library_error: Option<String>,
     pub error: Option<String>,
+}
+
+impl Snapshot {
+    pub fn binding(&self, button: buttons::Button) -> Option<buttons::Action> {
+        use buttons::Action;
+
+        let action = *self.board.bindings.get(&button)?;
+        if action == Action::MacroTrigger
+            && let Some(slot) = self.board.active
+            && let Some(&id) = self
+                .preferences
+                .macro_triggers
+                .get(&slot)
+                .and_then(|keys| keys.get(&button))
+            && let Ok(m) = self.library.macro_by_id(id)
+            && button.validate_playback(m.playback).is_ok()
+        {
+            return Some(Action::Macro(id));
+        }
+        Some(action)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

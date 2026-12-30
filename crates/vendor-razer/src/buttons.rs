@@ -21,7 +21,18 @@ impl fmt::Display for HeldButton {
 
 impl std::error::Error for HeldButton {}
 
-fn virtual_key(usage: u8) -> VIRTUAL_KEY {
+const MODIFIER_KEYS: [VIRTUAL_KEY; 8] = [
+    VK_LCONTROL,
+    VK_LSHIFT,
+    VK_LMENU,
+    VK_LWIN,
+    VK_RCONTROL,
+    VK_RSHIFT,
+    VK_RMENU,
+    VK_RWIN,
+];
+
+pub fn virtual_key(usage: u8) -> VIRTUAL_KEY {
     match usage {
         4..=29 => VK_A + u16::from(usage - 4),
         30..=38 => VK_1 + u16::from(usage - 30),
@@ -70,6 +81,7 @@ fn virtual_key(usage: u8) -> VIRTUAL_KEY {
         101 => VK_APPS,
         103 => VK_OEM_NEC_EQUAL,
         104..=115 => VK_F13 + u16::from(usage - 104),
+        0xE0..=0xE7 => MODIFIER_KEYS[usize::from(usage - 0xE0)],
         _ => 0,
     }
 }
@@ -83,18 +95,8 @@ fn held(action: Action, down: impl Fn(VIRTUAL_KEY) -> bool) -> bool {
         Action::Mouse(Button::Forward) => down(VK_XBUTTON2),
         Action::Keyboard(shortcut) => {
             let key = virtual_key(shortcut.key);
-            let modifiers = [
-                VK_LCONTROL,
-                VK_LSHIFT,
-                VK_LMENU,
-                VK_LWIN,
-                VK_RCONTROL,
-                VK_RSHIFT,
-                VK_RMENU,
-                VK_RWIN,
-            ];
             (key != 0 && down(key))
-                || modifiers
+                || MODIFIER_KEYS
                     .iter()
                     .enumerate()
                     .any(|(i, &vk)| shortcut.modifiers & (1 << i) != 0 && down(vk))
@@ -139,6 +141,28 @@ fn check_outputs(current: &Bindings, target: &Bindings, down: impl Fn(VIRTUAL_KE
 type Report = [u8; 10];
 // 驱动模式会屏蔽板载按键。普通模式下用接收器 MI_01 的 Consumer Control 报告传递切换信号。
 const PROFILE_USAGE: u16 = 0x03ff;
+// 物理切槽可能早于后台轮询，触发信号中同时携带槽位和按键。
+const MACRO_USAGE_BASE: u16 = 0x0380;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalKey {
+    Profile,
+    Macro(u8, Button),
+    Released,
+}
+
+fn local_key(usage: u16) -> Option<LocalKey> {
+    match usage {
+        PROFILE_USAGE => Some(LocalKey::Profile),
+        0 => Some(LocalKey::Released),
+        0x0390..=0x03EF => {
+            let slot = ((usage - MACRO_USAGE_BASE) >> 4) as u8;
+            let button = *Button::ALL.get(usize::from(usage & 0xF))?;
+            (button != Button::Left).then_some(LocalKey::Macro(slot, button))
+        },
+        _ => None,
+    }
+}
 
 fn input(button: Button) -> u8 {
     use Button::*;
@@ -196,6 +220,11 @@ fn encode(slot: u8, button: Button, action: Action) -> Result<Report> {
         CycleProfile => [7, 1, 4, 0, 0, 0, 0],
         CycleLocalBack => {
             let [hi, lo] = PROFILE_USAGE.to_be_bytes();
+            [10, 2, hi, lo, 0, 0, 0]
+        },
+        MacroTrigger => {
+            ensure!((1..=6).contains(&slot), "板载配置编号无效");
+            let [hi, lo] = (MACRO_USAGE_BASE + (u16::from(slot) << 4) + button as u16).to_be_bytes();
             [10, 2, hi, lo, 0, 0, 0]
         }
         VolumeUp => [10, 2, 0, 0xe9, 0, 0, 0],
@@ -262,6 +291,12 @@ fn decode(data: &Report) -> Action {
         {
             return CycleLocalBack;
         }
+        (10, 2, _)
+            if matches!(local_key(u16::from_be_bytes([a, b])), Some(LocalKey::Macro(slot, button))
+                if slot == data[0] && input(button) == data[1]) =>
+        {
+            MacroTrigger
+        },
         (10, 2, 0) => match b {
             0xe9 => VolumeUp,
             0xea => VolumeDown,
@@ -320,12 +355,10 @@ impl Mouse {
         Ok(())
     }
 
-    pub fn profile_key_down(&self) -> Result<Option<bool>> {
+    pub fn local_key(&self) -> Result<Option<LocalKey>> {
         while let Some(usage) = self.0.read_keys()? {
-            match usage {
-                PROFILE_USAGE => return Ok(Some(true)),
-                0 => return Ok(Some(false)),
-                _ => continue,
+            if let Some(key) = local_key(usage) {
+                return Ok(Some(key));
             }
         }
         Ok(None)
@@ -450,7 +483,7 @@ impl Mouse {
                 continue;
             }
             ensure!(
-                action != Action::CycleLocalBack || self.0.has_keys(),
+                !matches!(action, Action::CycleLocalBack | Action::MacroTrigger) || self.0.has_keys(),
                 "接收器的功能键接口不可用"
             );
             let new = encode(slot, button, action)?;

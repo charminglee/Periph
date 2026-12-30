@@ -1,6 +1,139 @@
 use super::*;
 use Foreground::{Process, StartMenu};
-use device_core::{Dpi, Stages, profiles::Profile};
+use device_core::{Dpi, Stages, macros::Playback, profiles::Profile};
+
+fn macro_library() -> Library {
+    let mut library = switching_library();
+    for (name, sequence, playback) in [
+        ("复制", "Ctrl+C", Playback::Once),
+        ("点击", "M1", Playback::Repeat(3)),
+        ("滚动", "WheelUp", Playback::Hold),
+    ] {
+        library = library
+            .edited(
+                Edit::SaveMacro(Macro {
+                    id: 0,
+                    name: name.into(),
+                    playback,
+                    sequence: sequence.into(),
+                }),
+                None,
+            )
+            .unwrap();
+    }
+    library
+}
+
+#[test]
+fn local_bindings_round_trip_by_slot_but_only_referenced_macros_go_onboard() {
+    let library = macro_library();
+    let current: Bindings = Button::ALL.into_iter().map(|b| (b, b.standard())).collect();
+    let target = Bindings::from([
+        (Button::Back, Action::Macro(3)),
+        (Button::Forward, Action::Macro(3)),
+        (Button::Clutch, Action::Macro(4)),
+        (Button::Right, Action::Disabled),
+    ]);
+    let local = prepare_bindings(&library, &current, &target, Destination::Local).unwrap();
+    let mut state = device_core::Snapshot {
+        library: Arc::new(library),
+        ..Default::default()
+    };
+    state.board.active = Some(1);
+    state.board.bindings = local;
+    state.preferences = serde_json::from_str("{}").unwrap();
+    state.preferences.update_macro_triggers(1, &target);
+    state
+        .preferences
+        .update_macro_triggers(2, &Bindings::from([(Button::Back, Action::Macro(5))]));
+    state.preferences.validate().unwrap();
+    let mut state: device_core::Snapshot = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+    for (&button, &action) in &target {
+        assert_eq!(state.binding(button), Some(action));
+    }
+    assert_eq!(state.board.bindings[&Button::Forward], Action::MacroTrigger);
+    assert_eq!(state.board.bindings[&Button::Left], Button::Left.standard());
+    state.board.active = Some(2);
+    assert_eq!(state.binding(Button::Back), Some(Action::Macro(5)));
+    assert_eq!(state.binding(Button::Forward), Some(Action::MacroTrigger));
+    state.board.active = Some(1);
+    let mut writes = Vec::new();
+    let onboard = prepare_bindings(
+        &state.library,
+        &state.board.bindings,
+        &target,
+        Destination::Onboard(&mut |m| {
+            writes.push(m.id);
+            Ok(m.id as u16 + 10)
+        }),
+    )
+    .unwrap();
+    assert_eq!(writes, [3, 4]);
+    assert_eq!(onboard[&Button::Back], Action::OnboardMacro(13, Playback::Once));
+    assert_eq!(onboard[&Button::Back], onboard[&Button::Forward]);
+    assert_eq!(onboard[&Button::Clutch], Action::OnboardMacro(14, Playback::Repeat(3)));
+    state.board.bindings = onboard;
+    assert_eq!(
+        state.binding(Button::Clutch),
+        Some(Action::OnboardMacro(14, Playback::Repeat(3)))
+    );
+}
+
+#[test]
+fn no_macro_writes_for_standard_actions_or_failed_preflight() {
+    let library = macro_library();
+    let current: Bindings = Button::ALL.into_iter().map(|b| (b, b.standard())).collect();
+    for action in [
+        Action::Macro(99),
+        Action::Macro(5),
+        Action::MacroTrigger,
+        Action::Unknown,
+    ] {
+        let target = Bindings::from([(Button::Back, Action::Macro(3)), (Button::WheelDown, action)]);
+        assert!(
+            prepare_bindings(
+                &library,
+                &current,
+                &target,
+                Destination::Onboard(&mut |_| unreachable!())
+            )
+            .is_err()
+        );
+    }
+    let target = Bindings::from([(Button::Back, Action::Disabled)]);
+    let mapped = prepare_bindings(
+        &library,
+        &current,
+        &target,
+        Destination::Onboard(&mut |_| unreachable!()),
+    )
+    .unwrap();
+    assert_eq!(mapped[&Button::Back], Action::Disabled);
+}
+
+#[test]
+fn replacing_one_local_binding_keeps_the_others_and_prevents_dangling_macros() {
+    let mut device = offline_device();
+    device.state.library = Arc::new(macro_library());
+    let revision = device.state.library.revision;
+    device.state.preferences.update_macro_triggers(
+        1,
+        &Bindings::from([(Button::Back, Action::Macro(3)), (Button::WheelUp, Action::Macro(4))]),
+    );
+    device
+        .state
+        .preferences
+        .update_macro_triggers(1, &Bindings::from([(Button::Back, Action::Disabled)]));
+    assert_eq!(
+        device.state.preferences.macro_triggers[&1],
+        BTreeMap::from([(Button::WheelUp, 4)])
+    );
+    assert!(device.check_macro_bindings(4, None).is_err());
+    let mut m = device.state.library.macro_by_id(4).unwrap().clone();
+    m.playback = Playback::Hold;
+    assert!(device.check_macro_bindings(m.id, Some(&m)).is_err());
+    assert_eq!(device.state.library.revision, revision);
+}
 
 #[test]
 fn profile_key_switches_only_on_release() {
@@ -315,6 +448,7 @@ fn offline_device() -> Device {
             ..Default::default()
         },
         lamps:     Default::default(),
+        player:    Default::default(),
         switching: Default::default(),
     }
 }
@@ -532,6 +666,7 @@ fn offline_edits_reject_stale_documents_and_hardware_commands() {
         mouse: None,
         state: Default::default(),
         lamps: Default::default(),
+        player: Default::default(),
         switching: Default::default(),
     };
     assert!(

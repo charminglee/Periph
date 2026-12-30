@@ -3,6 +3,37 @@ use super::*;
 static INPUT: Mutex<()> = Mutex::new(());
 
 #[test]
+fn macro_steps_map_to_keyboard_mouse_and_signed_wheel_events_without_sending() {
+    let right_ctrl = Input::Key(0xE4);
+    let press = macro_event(Step::Down(right_ctrl)).unwrap();
+    let release = macro_event(Step::Up(right_ctrl)).unwrap();
+    assert_eq!(press.r#type, INPUT_KEYBOARD);
+    let press = unsafe { press.Anonymous.ki };
+    assert_eq!((press.wVk, press.dwFlags), (VK_RCONTROL, KEYEVENTF_EXTENDEDKEY));
+    assert_eq!(
+        unsafe { release.Anonymous.ki.dwFlags },
+        KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP
+    );
+    for (id, down, up, data) in [
+        (1, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
+        (2, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
+        (3, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0),
+        (4, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, XBUTTON1),
+        (5, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, XBUTTON2),
+    ] {
+        for (step, flags) in [(Step::Down(Input::Mouse(id)), down), (Step::Up(Input::Mouse(id)), up)] {
+            let event = macro_event(step).unwrap();
+            assert_eq!(event.r#type, INPUT_MOUSE);
+            let mouse = unsafe { event.Anonymous.mi };
+            assert_eq!((mouse.dwFlags, mouse.mouseData), (flags, u32::from(data)));
+        }
+    }
+    let wheel = macro_event(Step::Wheel(-1)).unwrap();
+    assert_eq!(unsafe { wheel.Anonymous.mi.mouseData } as i32, -120);
+    assert!(macro_event(Step::Down(Input::Key(102))).is_err());
+}
+
+#[test]
 fn only_real_input_resets_idle_and_only_presses_trigger_lights() {
     let _guard = INPUT.lock().unwrap();
     LAST_INPUT.store(1, Relaxed);

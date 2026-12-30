@@ -98,6 +98,7 @@ pub enum Action {
     CycleProfile,
     CycleLocalBack,
     Macro(u32),
+    MacroTrigger,
     OnboardMacro(u16, Playback),
     Unknown,
 }
@@ -166,6 +167,7 @@ impl fmt::Display for Action {
             Self::CycleProfile => "循环板载配置",
             Self::CycleLocalBack => "反向循环本地配置",
             Self::Macro(id) => return write!(f, "宏 #{id}"),
+            Self::MacroTrigger => "本地宏触发键",
             Self::OnboardMacro(id, mode) => return write!(f, "板载宏 #{id} · {mode}"),
             Self::Unknown => "其他设备功能",
         })
