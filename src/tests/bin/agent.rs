@@ -49,22 +49,73 @@ fn unknown_charging_and_disabled_alerts_are_silent() {
 }
 
 #[test]
-fn battery_icon_keeps_unknown_empty_low_and_charging_distinct() {
-    let mut state = Snapshot::default();
-    state.preferences.low_alert = 20;
-    let pixel = |state: &Snapshot| {
-        let image = icon(state);
-        assert_eq!(image.len(), 32 * 32 * 4);
-        let i = (15 * 32 + 5) * 4;
+fn lowest_battery_prefers_minimum_known_and_discharging_device() {
+    let dev = |level, charging, low_alert| TrayBattery {
+        level,
+        charging,
+        low_alert,
+    };
+    assert_eq!(lowest_battery(&[]), TrayBattery::default());
+    assert_eq!(
+        lowest_battery(&[dev(None, false, 20), dev(None, true, 20)]),
+        dev(None, false, 20)
+    );
+    assert_eq!(
+        lowest_battery(&[dev(None, false, 20), dev(Some(82), false, 20), dev(Some(18), false, 20)]),
+        dev(Some(18), false, 20)
+    );
+    assert_eq!(
+        lowest_battery(&[dev(Some(20), true, 20), dev(Some(20), false, 20)]),
+        dev(Some(20), false, 20)
+    );
+    assert_eq!(
+        lowest_battery(&[dev(Some(15), false, 10), dev(Some(15), false, 20)]),
+        dev(Some(15), false, 20)
+    );
+}
+
+#[test]
+fn battery_icon_keeps_unknown_empty_low_normal_full_and_charging_distinct() {
+    let at = |image: &[u8], size: usize, x: usize, y: usize| {
+        assert_eq!(image.len(), size * size * 4);
+        let i = (y * size + x) * 4;
         [image[i], image[i + 1], image[i + 2], image[i + 3]]
     };
-    assert_eq!(pixel(&state), [160, 160, 160, 255]);
-    state.values.battery = Some(0);
-    assert_eq!(pixel(&state), [0; 4]);
-    state.values.battery = Some(20);
-    assert_eq!(pixel(&state), [255, 139, 69, 255]);
-    state.values.battery = Some(50);
-    assert_eq!(pixel(&state), [52, 218, 157, 255]);
-    state.values.charging = Some(true);
-    assert_eq!(pixel(&state), [64, 190, 255, 255]);
+    let dev = |level, charging| TrayBattery {
+        level,
+        charging,
+        low_alert: 20,
+    };
+
+    let unknown16 = render_icon(dev(None, false), 16, false);
+    assert!(at(&unknown16, 16, 4, 6)[3] > 120);
+    assert_eq!(at(&unknown16, 16, 8, 6), [0; 4]);
+    assert_eq!(at(&unknown16, 16, 8, 14), [255, 255, 255, 66]);
+    assert!(at(&unknown16, 16, 0, 13)[3] < at(&unknown16, 16, 8, 14)[3]);
+
+    let empty16 = render_icon(dev(Some(0), false), 16, false);
+    assert_eq!(at(&empty16, 16, 8, 14), [255, 255, 255, 66]);
+    assert_ne!(empty16, unknown16);
+
+    let low_dark = render_icon(dev(Some(15), false), 16, false);
+    assert_eq!(at(&low_dark, 16, 1, 14), [250, 204, 21, 255]);
+    assert_eq!(at(&low_dark, 16, 13, 14), [255, 255, 255, 66]);
+    assert!(at(&low_dark, 16, 0, 13)[3] < 200);
+    let low_light = render_icon(dev(Some(15), false), 16, true);
+    assert_eq!(at(&low_light, 16, 1, 14), [202, 138, 4, 255]);
+
+    let normal16 = render_icon(dev(Some(41), false), 16, false);
+    assert_eq!(at(&normal16, 16, 2, 14), [52, 211, 153, 255]);
+    assert_eq!(at(&normal16, 16, 13, 14), [255, 255, 255, 66]);
+
+    let full32 = render_icon(dev(Some(100), false), 32, false);
+    assert_eq!(at(&full32, 32, 28, 29), [52, 211, 153, 255]);
+    assert!(at(&full32, 32, 1, 27)[3] < 220);
+
+    let charging16 = render_icon(dev(Some(41), true), 16, false);
+    assert_eq!(at(&charging16, 16, 2, 14), [56, 189, 248, 255]);
+    let has_bolt = (0..12)
+        .flat_map(|y| (10..16).map(move |x| (x, y)))
+        .any(|(x, y)| at(&charging16, 16, x, y)[..3] == [125, 211, 252]);
+    assert!(has_bolt);
 }
