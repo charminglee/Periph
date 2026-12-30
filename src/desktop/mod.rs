@@ -74,7 +74,9 @@ pub struct Center {
     first_color:   Entity<InputState>,
     second_color:  Entity<InputState>,
     edit_button:   device_core::buttons::Button,
-    keyboard:      Entity<InputState>,
+    shortcut:      Option<device_core::macros::Shortcut>,
+    binding_focus: FocusHandle,
+    key_modifiers: u8,
     clutch_dpi:    Entity<InputState>,
     macro_id:      u32,
     macro_name:    Entity<InputState>,
@@ -156,11 +158,20 @@ impl Center {
             }
         })
         .detach();
+        let binding_focus = cx.focus_handle();
+        cx.on_blur(&binding_focus, window, |ui, _, cx| {
+            ui.key_modifiers = 0;
+            cx.notify();
+        })
+        .detach();
         let capture_focus = cx.focus_handle();
         cx.on_blur(&capture_focus, window, |ui, window, cx| ui.stop_recording(window, cx))
             .detach();
         cx.observe_window_activation(window, |ui, window, cx| {
             if !window.is_window_active() {
+                if ui.binding_focus.is_focused(window) {
+                    window.blur(cx);
+                }
                 ui.stop_recording(window, cx)
             }
         })
@@ -191,7 +202,9 @@ impl Center {
             first_color,
             second_color,
             edit_button: device_core::buttons::Button::Clutch,
-            keyboard: cx.new(|cx| InputState::new(window, cx).placeholder("Ctrl+C")),
+            shortcut: None,
+            binding_focus,
+            key_modifiers: 0,
             clutch_dpi: cx.new(|cx| InputState::new(window, cx).default_value("400")),
             macro_id: 0,
             macro_name: cx.new(|cx| InputState::new(window, cx).placeholder("宏名称")),
@@ -275,6 +288,12 @@ impl Center {
         }
         let v = &self.state.values;
         let profile_changed = reset || switched || self.state.board.active != prev.board.active;
+        if profile_changed {
+            self.shortcut = None;
+            if self.binding_focus.is_focused(window) {
+                window.blur(cx);
+            }
+        }
         let lights_off = v.brightness == Some(0) && prev.values.brightness != v.brightness;
         let stages_changed = v.stages != prev.values.stages
             || self.state.preferences.disabled_stages != prev.preferences.disabled_stages;

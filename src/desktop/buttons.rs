@@ -1,6 +1,6 @@
 use device_core::Dpi;
 use device_core::buttons::{Action, Button as Key};
-use device_core::macros::{Playback, Shortcut};
+use device_core::macros::{Playback, Shortcut, key_code};
 use device_core::profiles::Edit;
 
 use super::*;
@@ -123,6 +123,9 @@ impl Center {
                         }),
                 )
                 .on_click(cx.listener(move |ui, _, _, cx| {
+                    if ui.edit_button != key {
+                        ui.shortcut = None;
+                    }
                     ui.edit_button = key;
                     cx.notify();
                 }));
@@ -292,19 +295,119 @@ impl Center {
         body
     }
 
+    fn record_shortcut(&mut self, event: &RecorderEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let mask = |m: Modifiers| {
+            u8::from(m.control) | (u8::from(m.shift) << 1) | (u8::from(m.alt) << 2) | (u8::from(m.platform) << 3)
+        };
+        match event {
+            RecorderEvent::KeyDown(stroke) => {
+                let stroke = cx.keyboard_mapper().map_key_equivalent(stroke.clone(), false);
+                let Some(key) = key_code(stroke.key()).filter(|&key| key < 0xE0) else {
+                    self.key_modifiers = 0;
+                    cx.notify();
+                    return;
+                };
+                self.shortcut = Some(Shortcut {
+                    modifiers: mask(*stroke.modifiers()),
+                    key,
+                });
+            },
+            RecorderEvent::Modifiers(m) => {
+                let next = mask(*m);
+                if self.key_modifiers & !next == 0 {
+                    self.key_modifiers = next;
+                    cx.notify();
+                    return;
+                }
+                self.shortcut = Some(Shortcut {
+                    modifiers: self.key_modifiers,
+                    key:       0,
+                });
+            },
+            RecorderEvent::Stop => {},
+            _ => return,
+        }
+        window.blur(cx);
+        cx.notify();
+    }
+
+    fn shortcut_recorder(&self, disabled: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = ThemeManager::current(cx);
+        let c = theme.colors;
+        let m = &theme.metrics;
+        if self.binding_focus.is_focused(window) {
+            let prompt = if self.key_modifiers == 0 {
+                "请按下按键或组合键".to_owned()
+            } else {
+                Shortcut {
+                    modifiers: self.key_modifiers,
+                    key:       0,
+                }
+                .to_string()
+            };
+            return KeyRecorder::new(
+                "shortcut-recorder",
+                &self.binding_focus,
+                cx.listener(Self::record_shortcut),
+            )
+            .label("录制按键或组合键")
+            .h(px(34.))
+            .px(m.spacing.lg)
+            .justify_between()
+            .rounded(m.radius.sm)
+            .border(m.border)
+            .border_color(c.on_inverse)
+            .bg(c.inverse_surface)
+            .text_color(c.on_inverse)
+            .child(prompt)
+            .child(hint("Esc 取消", cx))
+            .into_any_element();
+        }
+        let label = self
+            .shortcut
+            .map_or_else(|| "点击录制按键或组合键".to_owned(), |key| key.to_string());
+        gpui::base::Button::new("record-shortcut")
+            .debug_selector(|| "record-shortcut".to_owned())
+            .accessibility_label(format!("录制按键，{label}"))
+            .disabled(disabled)
+            .w_full()
+            .h(px(34.))
+            .px(m.spacing.lg)
+            .justify_start()
+            .gap(m.spacing.md)
+            .rounded(m.radius.sm)
+            .border(m.border)
+            .border_color(c.inverse_border)
+            .bg(c.inverse_surface)
+            .text_color(
+                if self.shortcut.is_some() {
+                    c.on_inverse
+                } else {
+                    c.on_inverse_muted
+                },
+            )
+            .when(!disabled, |el| {
+                el.cursor_pointer()
+                    .hover(|s| s.border_color(c.input_border))
+                    .focus_visible(|s| s.shadow(m.focus_ring(c.focus)))
+            })
+            .child(IconSource::from(IconName::Keyboard).render(px(15.), c.on_inverse_muted))
+            .child(label)
+            .on_click(cx.listener(|ui, _, window, cx| {
+                window.focus(&ui.binding_focus, cx);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     pub(super) fn buttons(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let board = &self.state.board;
         let button = self.edit_button;
         let gap = ThemeManager::current(cx).metrics.spacing.md;
-        let input_row = |input: &Entity<InputState>, action: Button| {
+        let input_row = |input: AnyElement, action: Button| {
             row()
                 .gap(gap)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(TextInput::new(input).surface(Surface::Inverse)),
-                )
+                .child(div().flex_1().min_w_0().child(input))
                 .child(action)
         };
         let page = column().gap(px(14.)).child(self.button_map(cx));
@@ -333,21 +436,17 @@ impl Center {
                     ))
                 })
                 .child(binding_group("键盘", cx).child(input_row(
-                    &self.keyboard,
+                    self.shortcut_recorder(disabled, window, cx),
                     action_button("set-key", "绑定按键或组合键")
-                        .disabled(disabled)
+                        .disabled(disabled || self.shortcut.is_none() || self.binding_focus.is_focused(window))
                         .on_click(cx.listener(|ui, _, _, cx| {
-                            match Shortcut::parse(&ui.keyboard.read(cx).value()) {
-                                Ok(k) => ui.assign(Action::Keyboard(k), cx),
-                                Err(e) => {
-                                    ui.message = Err(e.to_string());
-                                    cx.notify()
-                                },
+                            if let Some(shortcut) = ui.shortcut {
+                                ui.assign(Action::Keyboard(shortcut), cx);
                             }
                         })),
                 )))
                 .child(binding_group("DPI", cx).child(input_row(
-                    &self.clutch_dpi,
+                    TextInput::new(&self.clutch_dpi).surface(Surface::Inverse).into_any_element(),
                     action_button("set-clutch", "按住切换 DPI")
                         .disabled(disabled)
                         .on_click(cx.listener(|ui, _, _, cx| {

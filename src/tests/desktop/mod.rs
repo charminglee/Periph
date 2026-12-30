@@ -21,6 +21,7 @@ use tokio::sync::mpsc;
 
 use super::{Center, Field, config};
 
+mod buttons;
 mod controls;
 mod library;
 mod lights;
