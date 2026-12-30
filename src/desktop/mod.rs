@@ -78,7 +78,7 @@ pub struct Center {
     binding_focus: FocusHandle,
     key_modifiers: u8,
     clutch_dpi:    Entity<InputState>,
-    macro_id:      u32,
+    editing_macro: Option<u32>,
     macro_name:    Entity<InputState>,
     sequence:      Entity<TextareaState>,
     mode:          device_core::macros::Playback,
@@ -158,6 +158,13 @@ impl Center {
             }
         })
         .detach();
+        let macro_name = cx.new(|cx| InputState::new(window, cx).placeholder("输入宏名称"));
+        cx.subscribe(&macro_name, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
         let binding_focus = cx.focus_handle();
         cx.on_blur(&binding_focus, window, |ui, _, cx| {
             ui.key_modifiers = 0;
@@ -206,11 +213,11 @@ impl Center {
             binding_focus,
             key_modifiers: 0,
             clutch_dpi: cx.new(|cx| InputState::new(window, cx).default_value("400")),
-            macro_id: 0,
-            macro_name: cx.new(|cx| InputState::new(window, cx).placeholder("宏名称")),
+            editing_macro: None,
+            macro_name,
             sequence: cx.new(|cx| TextareaState::new(window, cx).placeholder("Ctrl+C 150ms Ctrl+V")),
             mode: Default::default(),
-            repetitions: cx.new(|cx| InputState::new(window, cx).default_value("3")),
+            repetitions: cx.new(|cx| InputState::new(window, cx).placeholder("2～255").default_value("3")),
             capture_focus,
             recording: None,
             profile_id: None,
@@ -267,23 +274,19 @@ impl Center {
                 self.load_profile(profile, window, cx);
             }
         }
-        if library_changed {
+        if library_changed && let Some(id) = self.editing_macro {
             let library = &self.state.library;
-            if reset
-                && self.macro_id == 0
-                && self.macro_name.read(cx).value().is_empty()
-                && self.sequence.read(cx).value().is_empty()
-                && let Some(m) = library.macros.first()
-            {
-                self.load_macro(m.id, window, cx);
-            } else if !reset
+            if id == 0
+                && !reset
                 && library.macros.len() > prev.library.macros.len()
-                && self.macro_id == 0
                 && let Some(m) = library.macros.last()
+                && m.name == self.macro_name.read(cx).value().trim()
+                && m.sequence == self.sequence.read(cx).value().trim()
             {
                 self.load_macro(m.id, window, cx);
-            } else if self.macro_id != 0 && library.macro_by_id(self.macro_id).is_err() {
-                self.load_macro(0, window, cx);
+            } else if id != 0 && library.macro_by_id(id).is_err() {
+                self.stop_recording(window, cx);
+                self.editing_macro = None;
             }
         }
         let v = &self.state.values;
@@ -484,7 +487,7 @@ impl Render for Center {
                 4 => self.lights(compact, window, cx),
                 5 => {
                     actions = Some(self.macro_actions(cx).into_any_element());
-                    self.macros(cx)
+                    self.macros(compact, cx)
                 },
                 6 => {
                     actions = Some(self.profile_actions(cx).into_any_element());
@@ -503,6 +506,7 @@ impl Render for Center {
         let main = column()
             .w_full()
             .min_w_0()
+            .when(self.page == 5 && available, |el| el.min_h_full())
             .px(px(if compact { 18. } else { 26. }))
             .pb(px(32.))
             .child(content);

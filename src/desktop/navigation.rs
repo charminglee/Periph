@@ -18,27 +18,54 @@ impl Center {
         )
     }
 
-    pub(super) fn page_header(&self, actions: Option<AnyElement>, compact: bool, cx: &App) -> Div {
+    pub(super) fn page_header(&self, actions: Option<AnyElement>, compact: bool, cx: &Context<Self>) -> Div {
         let heading = ThemeManager::current(cx).typography.heading;
         let inset = px(if compact { 18. } else { 26. });
+        let editing = self.editing_macro.filter(|_| self.page == 5 && self.connected);
+        let name: SharedString = match editing {
+            None => PAGES[self.page].into(),
+            Some(0) => "新建宏".into(),
+            Some(_) => {
+                let name = self.macro_name.read(cx).value();
+                if name.trim().is_empty() {
+                    "编辑宏".into()
+                } else {
+                    name
+                }
+            },
+        };
         row()
             .mt(CAPTION_HEIGHT)
             .mb(px(10.))
             .h(HEADER_HEIGHT)
             .flex_shrink_0()
             .pr(inset)
+            .when(editing.is_some(), |el| {
+                el.child(
+                    div().pl(inset).child(
+                        action_button("back-macros", "返回")
+                            .icon(IconName::ChevronLeft)
+                            .disabled(self.pending || self.recording.is_some())
+                            .on_click(cx.listener(|ui, _, _, cx| {
+                                ui.editing_macro = None;
+                                cx.notify();
+                            })),
+                    ),
+                )
+            })
             .child(
                 row()
                     .debug_selector(|| "titlebar-drag".to_owned())
                     .window_control_area(WindowControlArea::Drag)
                     .h_full()
                     .flex_1()
-                    .pl(inset)
+                    .min_w_0()
+                    .pl(if editing.is_some() { px(10.) } else { inset })
                     .font_family(theme::DISPLAY)
                     .text_size(heading.size)
                     .line_height(heading.line_height)
                     .font_weight(heading.weight)
-                    .child(PAGES[self.page]),
+                    .child(div().min_w_0().truncate().child(name)),
             )
             .children(actions)
     }

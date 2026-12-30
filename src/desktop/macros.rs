@@ -1,9 +1,21 @@
 use std::time::Instant;
 
-use device_core::macros::{Input as Key, MAX_STEPS, Macro, Playback, key_code, parse_sequence};
+use device_core::macros::{Input as Key, MAX_STEPS, Macro, Playback, Step, key_code, parse_sequence};
 use device_core::profiles::Edit;
 
 use super::*;
+
+fn sequence_stats(sequence: &str) -> Result<(usize, u32), String> {
+    let steps = parse_sequence(sequence).map_err(|error| error.to_string())?;
+    let duration = steps
+        .iter()
+        .map(|step| match step {
+            Step::Wait(ms) => u32::from(*ms),
+            _ => 0,
+        })
+        .sum();
+    Ok((steps.len(), duration))
+}
 
 #[derive(Default)]
 pub(super) struct Recording {
@@ -63,7 +75,7 @@ impl Recording {
 impl Center {
     pub(super) fn load_macro(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.state.library.macro_by_id(id).ok();
-        self.macro_id = id;
+        self.editing_macro = Some(id);
         self.mode = m.map(|m| m.playback).unwrap_or_default();
         let count = if let Playback::Repeat(n) = self.mode { n } else { 3 };
         self.macro_name.update(cx, |s, cx| {
@@ -165,9 +177,10 @@ impl Center {
             self.mode
         };
         let name = self.macro_name.read(cx).value().trim().to_string();
+        let Some(id) = self.editing_macro else { return };
         self.edit(
             Edit::SaveMacro(Macro {
-                id: self.macro_id,
+                id,
                 name,
                 playback,
                 sequence,
@@ -176,101 +189,208 @@ impl Center {
         )
     }
 
-    pub(super) fn macro_actions(&self, cx: &mut Context<Self>) -> Div {
-        let busy = self.pending || self.recording.is_some();
-        let clean = action_button("clean-macros", "清理未用板载宏")
-            .disabled(busy || self.state.board.macro_space.is_none())
-            .on_click(cx.listener(|ui, _, window, cx| {
-                if let Some(space) = ui.state.board.macro_space {
-                    let prompt = format!(
-                        "板载剩余 {space} 字节。清理本应用写入且未绑定的宏副本？\
-                         会保留本地宏和配置直接引用的板载宏。"
+    fn delete_macro_button(&self, id: u32, cx: &Context<Self>) -> Button {
+        Button::new(("delete-macro", id as usize))
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Small)
+            .icon_only(IconName::Trash, "删除宏")
+            .token_override(ButtonOverride {
+                foreground: Some(ThemeManager::current(cx).colors.danger),
+                ..Default::default()
+            })
+            .disabled(self.pending || self.recording.is_some())
+            .on_click(cx.listener(move |ui, _, window, cx| {
+                if let Ok(m) = ui.state.library.macro_by_id(id) {
+                    ui.confirm_edit(
+                        "删除本地宏",
+                        format!("删除「{}」？已写入鼠标的副本会保留。", m.name),
+                        Edit::DeleteMacro(id),
+                        window,
+                        cx,
                     );
-                    ui.confirm_edit("清理未用板载宏", prompt, Edit::CleanMacros, window, cx);
                 }
-            }));
-        row().gap(px(8.)).child(clean).child(
-            primary_button("new-macro", "新建宏")
-                .disabled(busy)
-                .on_click(cx.listener(|ui, _, w, cx| ui.load_macro(0, w, cx))),
-        )
+            }))
     }
 
-    pub(super) fn macros(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn macro_actions(&self, cx: &Context<Self>) -> Div {
+        let actions = row().gap(px(8.));
+        if let Some(id) = self.editing_macro {
+            return actions
+                .when(id != 0, |row| row.child(self.delete_macro_button(id, cx)))
+                .child(
+                    primary_button("save-macro", "保存")
+                        .disabled(self.pending || self.recording.is_some())
+                        .on_click(cx.listener(|ui, _, _, cx| ui.save_macro(cx))),
+                );
+        }
+        actions
+            .when_some(self.state.board.macro_space, |row, space| {
+                row.child(
+                    Button::new("clean-macros")
+                        .variant(ButtonVariant::Ghost)
+                        .label("清理未用板载宏")
+                        .disabled(self.pending)
+                        .on_click(cx.listener(move |ui, _, window, cx| {
+                            let prompt = format!(
+                                "板载剩余 {space} 字节。清理本应用写入且未绑定的宏副本？\
+                                 会保留本地宏和配置直接引用的板载宏。"
+                            );
+                            ui.confirm_edit("清理未用板载宏", prompt, Edit::CleanMacros, window, cx);
+                        })),
+                )
+            })
+            .child(
+                primary_button("new-macro", "新建")
+                    .icon(IconName::Plus)
+                    .disabled(self.pending)
+                    .on_click(cx.listener(|ui, _, window, cx| ui.load_macro(0, window, cx))),
+            )
+    }
+
+    fn macro_grid(&self, compact: bool, cx: &Context<Self>) -> Div {
+        let theme = ThemeManager::current(cx);
+        let c = theme.colors;
+        let metrics = &theme.metrics;
+        let macros = &self.state.library.macros;
+        if macros.is_empty() {
+            return column().flex_grow_1().child(
+                card().flex_grow_1().justify_center().child(
+                    EmptyState::new("暂无本地宏")
+                        .image(IconSource::from(IconName::Code).render(metrics.control_height, c.text_muted))
+                        .description("新建并录制宏步骤，保存后即可在「按键映射」中绑定到鼠标按键。"),
+                ),
+            );
+        }
+        let cards = macros.iter().map(|m| {
+            let id = m.id;
+            let playback = match m.playback {
+                Playback::Once => "单次播放".into(),
+                mode => mode.to_string(),
+            };
+            let mut summary = match sequence_stats(&m.sequence) {
+                Ok((steps, ms)) => format!("{playback} · {steps} 步 / {ms} ms"),
+                Err(_) => format!("{playback} · 步骤无效"),
+            };
+            if let Some((slot, _)) = self.state.board.local_macros.iter().find(|(_, local)| **local == id) {
+                summary.push_str(&format!(" · 板载 #{slot}"));
+            }
+            let preview = m.sequence.split_whitespace().collect::<Vec<_>>().join(" ");
+            let open = gpui::base::Button::new(("macro", id as usize))
+                .debug_selector(|| format!("macro-{id}"))
+                .accessibility_label(format!("编辑宏「{}」，{summary}", m.name))
+                .disabled(self.pending)
+                .w_full()
+                .min_w_0()
+                .flex_col()
+                .items_stretch()
+                .gap(px(14.))
+                .px(px(20.))
+                .py(px(18.))
+                .rounded(metrics.radius.lg)
+                .border(metrics.border)
+                .border_color(c.rule)
+                .bg(c.surface)
+                .when(!self.pending, |el| {
+                    el.cursor_pointer()
+                        .hover(|s| s.bg(c.surface_muted).border_color(c.border))
+                        .active(|s| s.bg(c.surface_pressed))
+                        .focus_visible(|s| s.shadow(metrics.focus_ring(c.focus)))
+                })
+                .child(
+                    column()
+                        .pr(metrics.control_height)
+                        .gap(px(4.))
+                        .child(title(m.name.clone(), cx).truncate())
+                        .child(hint(summary, cx).truncate()),
+                )
+                .child(
+                    hint(preview, cx)
+                        .truncate()
+                        .font_family(theme.typography.mono_family.clone())
+                        .rounded(metrics.radius.sm)
+                        .bg(c.canvas)
+                        .border(metrics.border)
+                        .border_color(c.rule)
+                        .px(metrics.spacing.lg)
+                        .py(metrics.spacing.md),
+                )
+                .on_click(cx.listener(move |ui, _, window, cx| ui.load_macro(id, window, cx)));
+            div().relative().min_w_0().child(open).child(
+                div()
+                    .absolute()
+                    .top(px(14.))
+                    .right(px(14.))
+                    .occlude()
+                    .child(self.delete_macro_button(id, cx)),
+            )
+        });
+        div()
+            .grid()
+            .grid_cols(if compact { 1 } else { 2 })
+            .w_full()
+            .gap(px(14.))
+            .children(cards)
+    }
+
+    fn macro_settings(&self, cx: &Context<Self>) -> Card {
+        let disabled = self.pending || self.recording.is_some();
+        let repeat = matches!(self.mode, Playback::Repeat(_));
+        let mode = if repeat { Playback::Repeat(3) } else { self.mode };
+        let playback = Segmented::new("macro-playback", mode)
+            .label("播放方式")
+            .chips(true)
+            .option("单次播放", Playback::Once)
+            .option("重复次数", Playback::Repeat(3))
+            .option("按住循环", Playback::Hold)
+            .option("开关循环", Playback::Toggle)
+            .disabled(disabled)
+            .on_change(cx.listener(|ui, &mode, _, cx| {
+                ui.mode = mode;
+                cx.notify();
+            }));
+        let choices = row()
+            .w_full()
+            .flex_wrap()
+            .gap(px(12.))
+            .child(playback)
+            .when(repeat, |row| {
+                row.child(
+                    div().debug_selector(|| "repeat-count".into()).w(px(76.)).child(
+                        TextInput::new(&self.repetitions)
+                            .surface(Surface::Inverse)
+                            .disabled(disabled),
+                    ),
+                )
+                .child(hint("次", cx))
+            });
+        card()
+            .child(
+                FormField::new(
+                    "宏名称",
+                    TextInput::new(&self.macro_name)
+                        .surface(Surface::Inverse)
+                        .disabled(disabled),
+                )
+                .label_width(px(64.)),
+            )
+            .child(FormField::new("播放方式", choices).label_width(px(64.)))
+    }
+
+    pub(super) fn macros(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+        if self.editing_macro.is_none() {
+            return self.macro_grid(compact, cx);
+        }
         if self.recording.is_some() {
             return self.capture_area(cx);
         }
-        let library = &self.state.library;
-        let theme = ThemeManager::current(cx);
-        let selected = library.macro_by_id(self.macro_id).ok();
         let header = profiles::library_header(
-            "本地宏列表",
+            "宏步骤",
             "宏步骤说明",
             "用空格或换行分隔步骤，例如 Ctrl+C 150ms Ctrl+V 或 +Ctrl +C 20ms -C -Ctrl。\n\
              M1～M5 为左、右、中、后退、前进。WheelUp / WheelDown 为滚轮上下。\n\
              保存后在「按键映射」中绑定或重新绑定。",
             cx,
         );
-        let header = header.when_some(selected, |row, m| {
-            let id = m.id;
-            row.child(
-                profiles::library_delete("delete-macro", self.pending, cx).on_click(cx.listener(
-                    move |ui, _, window, cx| {
-                        if let Ok(m) = ui.state.library.macro_by_id(id) {
-                            ui.confirm_edit(
-                                "删除本地宏",
-                                format!("删除「{}」？已写入鼠标的副本会保留。", m.name),
-                                Edit::DeleteMacro(id),
-                                window,
-                                cx,
-                            );
-                        }
-                    },
-                )),
-            )
-        });
-        let mut list = card().flex_1().child(header);
-        let mut rows = column().gap(px(8.));
-        for m in &library.macros {
-            let id = m.id;
-            let mut playback = match m.playback {
-                Playback::Once => "单次播放".into(),
-                mode => mode.to_string(),
-            };
-            if let Some((slot, _)) = self.state.board.local_macros.iter().find(|(_, local)| **local == id) {
-                playback.push_str(&format!(" · 板载 #{slot}"));
-            }
-            rows = rows.child(
-                gpui::base::Button::new(("macro", id as usize))
-                    .accessibility_label(m.name.clone())
-                    .disabled(self.pending)
-                    .w_full()
-                    .cursor_pointer()
-                    .rounded(theme.metrics.radius.sm)
-                    .focus_visible(|style| style.shadow(theme.metrics.focus_ring(theme.colors.focus)))
-                    .child(
-                        profiles::library_row(id == self.macro_id, cx).w_full().child(
-                            column()
-                                .w_full()
-                                .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(m.name.clone()))
-                                .child(
-                                    hint(playback, cx)
-                                        .truncate()
-                                        .text_size(px(11.))
-                                        .line_height(px(16.))
-                                        .text_color(theme.colors.on_inverse_muted)
-                                        .font_family(theme.typography.mono_family.clone()),
-                                ),
-                        ),
-                    )
-                    .on_click(cx.listener(move |ui, _, w, cx| ui.load_macro(id, w, cx))),
-            );
-        }
-        list = if library.macros.is_empty() {
-            list.child(EmptyState::new("暂无本地宏").description("在右侧填写名称并录制步骤，保存后即可绑定到按键。"))
-        } else {
-            list.child(rows)
-        };
         let record = action_button("record", "追加录制")
             .disabled(self.pending)
             .on_click(cx.listener(|ui, _, window, cx| {
@@ -278,94 +398,15 @@ impl Center {
                 window.focus(&ui.capture_focus, cx);
                 cx.notify()
             }));
-        let save = primary_button("save-macro", "保存到本机")
-            .disabled(self.pending)
-            .on_click(cx.listener(|ui, _, _, cx| ui.save_macro(cx)));
-        let name = selected.map_or_else(|| "新建宏".to_owned(), |m| m.name.clone());
-        let mode = match self.mode {
-            Playback::Repeat(_) => Playback::Repeat(3),
-            mode => mode,
-        };
-        let label = match mode {
-            Playback::Once => "单次播放",
-            Playback::Repeat(_) => "重复指定次数",
-            Playback::Hold => "按住循环",
-            Playback::Toggle => "再次按下停止",
-        };
-        let menu = SelectMenu::single(
-            "macro-playback",
-            mode,
-            cx.listener(|ui, mode: &Playback, _, cx| {
-                ui.mode = *mode;
-                cx.notify();
-            }),
-        )
-        .option("once", "单次播放", Playback::Once)
-        .option("repeat", "重复指定次数", Playback::Repeat(3))
-        .option("hold", "按住循环", Playback::Hold)
-        .option("toggle", "再次按下停止", Playback::Toggle);
-        let pending = self.pending;
-        let playback = Select::new(Button::new("mode").disabled(pending), "播放方式")
-            .trigger_with(move |_, open, _, cx| {
-                let theme = ThemeManager::current(cx);
-                let c = theme.colors;
-                let arrow = if open {
-                    IconName::ChevronUp
-                } else {
-                    IconName::ChevronDown
-                };
-                row()
-                    .debug_selector(|| "mode".into())
-                    .w_full()
-                    .h(px(34.))
-                    .justify_between()
-                    .pl(px(14.))
-                    .pr(px(2.))
-                    .rounded(theme.metrics.radius.sm)
-                    .border_1()
-                    .border_color(if open { c.focus } else { c.border })
-                    .bg(c.canvas)
-                    .text_size(px(12.))
-                    .when(pending, |el| el.opacity(theme.elevation.disabled_opacity))
-                    .when(!pending, |el| {
-                        el.cursor_pointer().hover(|s| s.border_color(c.input_border))
-                    })
-                    .child(div().min_w_0().truncate().child(label))
-                    .child(IconSource::from(arrow).render(px(14.), c.text))
-            })
-            .menu(menu);
-        let mut fields = column().gap(px(10.)).child(
-            row()
-                .h(px(34.))
-                .gap(px(14.))
-                .child(
-                    div().flex_1().min_w_0().child(
-                        TextInput::new(&self.macro_name)
-                            .surface(Surface::Inverse)
-                            .disabled(self.pending),
-                    ),
-                )
-                .child(div().flex_1().min_w_0().child(playback)),
-        );
-        if matches!(self.mode, Playback::Repeat(_)) {
-            fields = fields.child(
-                SettingRow::new(
-                    "重复次数",
-                    div().w(px(76.)).child(
-                        TextInput::new(&self.repetitions)
-                            .surface(Surface::Inverse)
-                            .disabled(self.pending),
-                    ),
-                )
-                .description("2～255 次"),
-            );
-        }
-        let form = section(name)
-            .flex_1()
-            .min_h(px(283.))
-            .action(row().gap(px(6.)).child(record).child(save))
-            .child(fields.child(library_editor(&self.sequence, "宏步骤", self.pending, cx)));
-        row().items_stretch().gap(px(14.)).child(list).child(form)
+        let steps = card()
+            .flex_grow_1()
+            .child(header.child(record))
+            .child(library_editor(&self.sequence, "宏步骤输入框", self.pending, cx).flex_grow_1());
+        column()
+            .flex_grow_1()
+            .gap(px(14.))
+            .child(self.macro_settings(cx))
+            .child(steps)
     }
 }
 

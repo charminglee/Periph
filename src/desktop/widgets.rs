@@ -207,7 +207,7 @@ pub(super) fn library_editor(
     label: &'static str,
     disabled: bool,
     cx: &mut App,
-) -> impl IntoElement {
+) -> impl IntoElement+Styled {
     let theme = ThemeManager::current(cx);
     let c = theme.colors;
     let focus = state.update(cx, |input, cx| {

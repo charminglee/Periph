@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use device_core::lighting::{Effect, Lighting, Zone};
-use device_core::profiles::{Library, Profile};
+use device_core::profiles::{Library, Preset, Profile};
 use device_core::{Command, Connection, Dpi, Readings, Setting, Snapshot, StageEdit, Stages};
 use nyui::gpui::base::Root;
 use nyui::gpui::test::TestWindowExt as _;
@@ -55,7 +55,10 @@ fn online() -> Snapshot {
             id:       1,
             name:     "默认桌面".to_owned(),
             programs: vec![],
-            preset:   Default::default(),
+            preset:   Preset {
+                settings: values.settings(),
+                ..Default::default()
+            },
         }],
         ..Default::default()
     };
@@ -127,9 +130,17 @@ fn device_menu_and_offline_recovery_work_at_minimum_size(cx: &mut TestAppContext
     });
     click(w, "reconnect");
     assert!(matches!(commands.try_recv(), Ok((4, Command::Refresh))));
+    w.update(|window, cx| {
+        view.update(cx, |ui, cx| {
+            ui.pending = false;
+            ui.sync(ui.state.clone(), true, window, cx);
+            cx.notify();
+        })
+    });
     click(w, "配置文件");
     assert!(w.debug_bounds("capture").is_some());
     click(w, "宏");
+    click(w, "new-macro");
     assert!(w.debug_bounds("record").is_some());
     click(w, "电源");
     assert!(w.debug_bounds("reconnect").is_some());

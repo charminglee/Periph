@@ -7,6 +7,8 @@ use super::*;
 fn recording_appends_steps_releases_held_keys_and_saves_once(cx: &mut TestAppContext) {
     let (view, w, mut commands) = setup(cx);
     click(w, "宏");
+    assert!(w.debug_bounds("record").is_none());
+    assert!(w.debug_bounds("empty-new-macro").is_none());
     click(w, "new-macro");
     w.update(|window, cx| {
         let ui = view.read(cx);
@@ -56,6 +58,80 @@ fn recording_appends_steps_releases_held_keys_and_saves_once(cx: &mut TestAppCon
         .collect::<Vec<_>>();
     assert_eq!(tokens, ["Ctrl+C", "+A", "-A"]);
     assert!(commands.try_recv().is_err());
+    w.update(|window, cx| {
+        view.update(cx, |ui, cx| {
+            let mut state = ui.state.clone();
+            state.library = Arc::new(state.library.edited(Edit::SaveMacro(recorded), None).unwrap());
+            ui.pending = false;
+            ui.sync(state, false, window, cx);
+            assert_eq!(ui.editing_macro, Some(6));
+        })
+    });
+    click(w, "back-macros");
+    assert!(w.debug_bounds("macro-6").is_some());
+    assert!(w.debug_bounds("save-macro").is_none());
+}
+
+#[gpui::test]
+fn macro_cards_reflow_and_open_the_selected_editor(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    w.update(|window, cx| {
+        view.update(cx, |ui, cx| {
+            let mut state = ui.state.clone();
+            let library = Arc::make_mut(&mut state.library);
+            library.revision = 8;
+            for id in 6..=8 {
+                library.macros.push(Macro {
+                    id,
+                    name: format!("{} {id}", "长名称".repeat(10)),
+                    sequence: "Ctrl+C 150ms\nCtrl+V ".repeat(30),
+                    playback: Playback::Repeat(id as u8),
+                });
+            }
+            ui.sync(state, false, window, cx);
+            cx.notify();
+        });
+    });
+    click(w, "宏");
+    let first = w.debug_bounds("macro-6").unwrap();
+    let second = w.debug_bounds("macro-7").unwrap();
+    let third = w.debug_bounds("macro-8").unwrap();
+    assert_eq!(first.top(), second.top());
+    assert!(first.right() < second.left() && first.bottom() < third.top());
+    assert_eq!(first.size, third.size);
+    w.simulate_resize(size(px(870.), px(610.)));
+    w.run_until_parked();
+    let first = w.debug_bounds("macro-6").unwrap();
+    let second = w.debug_bounds("macro-7").unwrap();
+    assert!(first.bottom() < second.top());
+    assert_eq!(first.left(), second.left());
+    assert_eq!(second.right(), px(852.));
+    click(w, "macro-7");
+    assert!(w.debug_bounds("macro-6").is_none());
+    let editor = w.debug_bounds("宏步骤输入框").unwrap();
+    assert!(editor.size.width > px(560.) && editor.bottom() < px(610.));
+    let options = w.debug_bounds("macro-playback").unwrap();
+    let count = w.debug_bounds("repeat-count").unwrap();
+    assert!(options.right() < count.left() && count.right() <= editor.right());
+    assert!(w.debug_bounds("titlebar-drag").unwrap().right() <= w.debug_bounds("delete-macro-7").unwrap().left());
+    w.simulate_resize(size(px(1040.), px(840.)));
+    w.run_until_parked();
+    assert!(w.debug_bounds("宏步骤输入框").unwrap().size.height > editor.size.height);
+    click(w, "save-macro");
+    assert!(matches!(
+        commands.try_recv(),
+        Ok((
+            _,
+            Command::Edit {
+                revision: 8,
+                edit:     Edit::SaveMacro(Macro {
+                    id: 7,
+                    playback: Playback::Repeat(7),
+                    ..
+                }),
+            }
+        ))
+    ));
 }
 
 #[gpui::test]
@@ -115,12 +191,14 @@ fn local_macro_delete_requires_confirmation_even_after_escape(cx: &mut TestAppCo
     });
     w.run_until_parked();
     click(w, "宏");
-    click(w, "delete-macro");
+    click(w, "delete-macro-6");
+    assert!(w.debug_bounds("back-macros").is_none());
     w.update(|window, cx| assert!(nyui::has_dialog(window, cx)));
     w.simulate_keystrokes("escape");
     w.update(|window, cx| assert!(!nyui::has_dialog(window, cx)));
     assert!(commands.try_recv().is_err());
-    click(w, "delete-macro");
+    click(w, "macro-6");
+    click(w, "delete-macro-6");
     click(w, "library-edit-confirm");
     assert!(matches!(
         commands.try_recv(),
@@ -133,13 +211,27 @@ fn local_macro_delete_requires_confirmation_even_after_escape(cx: &mut TestAppCo
         ))
     ));
     assert!(commands.try_recv().is_err());
+    w.update(|window, cx| {
+        view.update(cx, |ui, cx| {
+            let mut state = ui.state.clone();
+            state.library = Arc::new(state.library.edited(Edit::DeleteMacro(6), None).unwrap());
+            ui.pending = false;
+            ui.sync(state, false, window, cx);
+            cx.notify();
+        })
+    });
+    w.run_until_parked();
+    assert!(w.debug_bounds("back-macros").is_none());
+    assert!(w.debug_bounds("new-macro").is_some());
+    assert!(w.debug_bounds("empty-new-macro").is_none());
 }
 
 #[gpui::test]
 fn multiline_editors_accept_keyboard_input_and_preserve_drafts_across_pages(cx: &mut TestAppContext) {
     let (view, w, mut commands) = setup(cx);
     click(w, "宏");
-    click(w, "宏步骤");
+    click(w, "new-macro");
+    click(w, "宏步骤输入框");
     w.simulate_input("Ctrl+C");
     w.simulate_keystrokes("enter");
     w.simulate_input("Ctrl+V");
@@ -164,6 +256,7 @@ fn multiline_editors_accept_keyboard_input_and_preserve_drafts_across_pages(cx: 
         );
     });
     click(w, "宏");
+    assert!(w.debug_bounds("宏步骤输入框").is_some());
     w.update(|_, cx| {
         let ui = view.read(cx);
         assert_eq!(ui.sequence.read(cx).value(), "Ctrl+C\nCtrl+V");
@@ -221,10 +314,11 @@ fn help_icons_follow_their_library_headings(cx: &mut TestAppContext) {
         ("本地配置", "本地配置说明"),
         ("鼠标板载配置", "板载配置说明"),
         ("前台程序关联", "前台程序关联说明"),
-        ("本地宏列表", "宏步骤说明"),
+        ("宏步骤", "宏步骤说明"),
     ] {
-        if heading == "本地宏列表" {
+        if heading == "宏步骤" {
             click(w, "宏");
+            click(w, "new-macro");
         }
         let title = w.debug_bounds(heading).unwrap();
         let icon = w.debug_bounds(help).unwrap();
