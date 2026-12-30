@@ -89,16 +89,27 @@ impl Center {
         cx.notify();
     }
 
+    fn append_steps(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.sequence.update(cx, |state, cx| {
+            let current = state.value();
+            let end = current.len();
+            let space = if current.is_empty() || current.ends_with(char::is_whitespace) {
+                ""
+            } else {
+                " "
+            };
+            state.set_selected_range(end..end, cx);
+            state.insert(format!("{space}{text}"), window, cx);
+        });
+    }
+
     pub(super) fn stop_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(recording) = self.recording.take() else {
             return;
         };
         let text = recording.finish();
         if !text.is_empty() {
-            self.sequence.update(cx, |state, cx| {
-                let value = format!("{} {text}", state.value());
-                state.set_value(value.trim().to_string(), window, cx)
-            });
+            self.append_steps(&text, window, cx);
         }
         self.message = Ok("录制已停止，可编辑步骤后保存".into());
         cx.notify();
@@ -131,53 +142,63 @@ impl Center {
         cx.notify();
     }
 
-    fn capture_area(&self, cx: &mut Context<Self>) -> Div {
-        let n = self.recording.as_ref().map_or(0, |r| r.tokens.len());
-        column().child(
-            card()
-                .child(
-                    row()
-                        .justify_between()
-                        .child(title(format!("正在录制 · {n} 步"), cx))
-                        .child(
-                            primary_button("stop-record", "停止录制")
-                                .on_click(cx.listener(|ui, _, window, cx| ui.stop_recording(window, cx))),
-                        ),
-                )
-                .child(
-                    KeyRecorder::new("record-area", &self.capture_focus, cx.listener(Self::record))
-                        .label("宏录制")
-                        .h(px(240.))
-                        .child(
-                            column()
-                                .gap_2()
-                                .items_center()
-                                .child(title("在这里按键、点击或滚动", cx))
-                                .child(hint("按 Esc 或点击停止。切走窗口会停止录制并补齐松开动作。", cx)),
-                        ),
-                ),
-        )
+    fn capture_area(&self, recording: &Recording, cx: &Context<Self>) -> KeyRecorder {
+        let theme = ThemeManager::current(cx);
+        let count = recording.tokens.len();
+        let preview = recording.tokens[count.saturating_sub(10)..].join(" ");
+        KeyRecorder::new("record-area", &self.capture_focus, cx.listener(Self::record))
+            .label("宏录制")
+            .h(px(74.))
+            .px(theme.metrics.padding)
+            .border(theme.metrics.border)
+            .border_color(theme.colors.danger.opacity(0.4))
+            .bg(theme.colors.danger.opacity(0.06))
+            .child(
+                column()
+                    .w_full()
+                    .gap(px(6.))
+                    .child(
+                        row()
+                            .gap(px(10.))
+                            .child(title(format!("正在录制 · {count} 步"), cx).text_color(theme.colors.danger))
+                            .child(
+                                hint(preview, cx)
+                                    .flex_1()
+                                    .truncate()
+                                    .font_family(theme.typography.mono_family.clone()),
+                            ),
+                    )
+                    .child(hint(
+                        "在此区域按键、点击或滚动。按 Esc 或切走窗口会停止录制并补齐松开动作。",
+                        cx,
+                    )),
+            )
+    }
+
+    fn macro_playback(&self, cx: &App) -> Option<Playback> {
+        match self.mode {
+            Playback::Repeat(_) => self
+                .repetitions
+                .read(cx)
+                .value()
+                .trim()
+                .parse::<u8>()
+                .ok()
+                .filter(|&n| n >= 2)
+                .map(Playback::Repeat),
+            mode => Some(mode),
+        }
     }
 
     fn save_macro(&mut self, cx: &mut Context<Self>) {
+        let (Some(id), Some(playback)) = (self.editing_macro, self.macro_playback(cx)) else {
+            return;
+        };
         let sequence = self.sequence.read(cx).value().trim().to_string();
-        if let Err(e) = parse_sequence(&sequence) {
-            self.message = Err(e.to_string());
-            cx.notify();
+        if parse_sequence(&sequence).is_err() {
             return;
         }
-        let playback = if matches!(self.mode, Playback::Repeat(_)) {
-            let Ok(n @ 2..=255) = self.repetitions.read(cx).value().trim().parse::<u8>() else {
-                self.message = Err("重复次数应为 2～255".into());
-                cx.notify();
-                return;
-            };
-            Playback::Repeat(n)
-        } else {
-            self.mode
-        };
         let name = self.macro_name.read(cx).value().trim().to_string();
-        let Some(id) = self.editing_macro else { return };
         self.edit(
             Edit::SaveMacro(Macro {
                 id,
@@ -210,41 +231,6 @@ impl Center {
                     );
                 }
             }))
-    }
-
-    pub(super) fn macro_actions(&self, cx: &Context<Self>) -> Div {
-        let actions = row().gap(px(8.));
-        if let Some(id) = self.editing_macro {
-            return actions
-                .when(id != 0, |row| row.child(self.delete_macro_button(id, cx)))
-                .child(
-                    primary_button("save-macro", "保存")
-                        .disabled(self.pending || self.recording.is_some())
-                        .on_click(cx.listener(|ui, _, _, cx| ui.save_macro(cx))),
-                );
-        }
-        actions
-            .when_some(self.state.board.macro_space, |row, space| {
-                row.child(
-                    Button::new("clean-macros")
-                        .variant(ButtonVariant::Ghost)
-                        .label("清理未用板载宏")
-                        .disabled(self.pending)
-                        .on_click(cx.listener(move |ui, _, window, cx| {
-                            let prompt = format!(
-                                "板载剩余 {space} 字节。清理本应用写入且未绑定的宏副本？\
-                                 会保留本地宏和配置直接引用的板载宏。"
-                            );
-                            ui.confirm_edit("清理未用板载宏", prompt, Edit::CleanMacros, window, cx);
-                        })),
-                )
-            })
-            .child(
-                primary_button("new-macro", "新建")
-                    .icon(IconName::Plus)
-                    .disabled(self.pending)
-                    .on_click(cx.listener(|ui, _, window, cx| ui.load_macro(0, window, cx))),
-            )
     }
 
     fn macro_grid(&self, compact: bool, cx: &Context<Self>) -> Div {
@@ -354,14 +340,22 @@ impl Center {
             .gap(px(12.))
             .child(playback)
             .when(repeat, |row| {
+                let invalid = self.macro_playback(cx).is_none();
                 row.child(
                     div().debug_selector(|| "repeat-count".into()).w(px(76.)).child(
                         TextInput::new(&self.repetitions)
                             .surface(Surface::Inverse)
+                            .invalid(invalid)
                             .disabled(disabled),
                     ),
                 )
-                .child(hint("次", cx))
+                .child(
+                    if invalid {
+                        hint("2～255 次", cx).text_color(ThemeManager::current(cx).colors.danger)
+                    } else {
+                        hint("次", cx)
+                    },
+                )
             });
         card()
             .child(
@@ -376,37 +370,109 @@ impl Center {
             .child(FormField::new("播放方式", choices).label_width(px(64.)))
     }
 
-    pub(super) fn macros(&self, compact: bool, cx: &mut Context<Self>) -> Div {
-        if self.editing_macro.is_none() {
-            return self.macro_grid(compact, cx);
-        }
-        if self.recording.is_some() {
-            return self.capture_area(cx);
-        }
+    fn step_shortcuts(&self, cx: &Context<Self>) -> Div {
+        let disabled = self.pending || self.recording.is_some();
+        let buttons = ["50ms", "150ms", "M1", "M2", "WheelUp", "WheelDown", "Ctrl+C"].map(|token| {
+            action_button(format!("insert-{token}"), format!("+{token}"))
+                .size(ButtonSize::Compact)
+                .disabled(disabled)
+                .on_click(cx.listener(move |ui, _, window, cx| ui.append_steps(token, window, cx)))
+        });
+        row()
+            .justify_between()
+            .flex_wrap()
+            .gap(px(6.))
+            .child(row().gap(px(6.)).child(hint("快捷插入", cx)).children(buttons))
+            .child(hint("M1～M5 为左、右、中、后退、前进", cx))
+    }
+
+    pub(super) fn macros(&self, compact: bool, cx: &mut Context<Self>) -> (Div, Div) {
+        let Some(id) = self.editing_macro else {
+            let new = primary_button("new-macro", "新建")
+                .icon(IconName::Plus)
+                .disabled(self.pending)
+                .on_click(cx.listener(|ui, _, window, cx| ui.load_macro(0, window, cx)));
+            return (row().child(new), self.macro_grid(compact, cx));
+        };
+        let theme = ThemeManager::current(cx);
+        let disabled = self.pending || self.recording.is_some();
+        let text = self.sequence.read(cx).value();
+        let sequence = text.trim();
+        let stats = sequence_stats(sequence);
+        let can_save = !disabled
+            && stats.is_ok()
+            && !self.macro_name.read(cx).value().trim().is_empty()
+            && self.macro_playback(cx).is_some();
+        let toolbar = row()
+            .gap(px(8.))
+            .when(id != 0, |row| row.child(self.delete_macro_button(id, cx)))
+            .child(
+                primary_button("save-macro", "保存")
+                    .disabled(!can_save)
+                    .on_click(cx.listener(|ui, _, _, cx| ui.save_macro(cx))),
+            );
+        let status = row().min_w_0().flex_1().gap(px(6.));
+        let status = match stats {
+            Ok((steps, ms)) => status
+                .child(StatusDot::new("steps-valid", "语法有效").tone(StatusTone::Success))
+                .child(hint("语法有效", cx).text_color(theme.colors.success))
+                .child(hint(format!("{steps} / {MAX_STEPS} 步 · 约 {ms} ms"), cx)),
+            Err(_) if sequence.is_empty() => status.child(hint(format!("0 / {MAX_STEPS} 步"), cx)),
+            Err(error) => status
+                .child(StatusDot::new("steps-invalid", "步骤有误").tone(StatusTone::Error))
+                .child(hint(error, cx).min_w_0().truncate().text_color(theme.colors.danger)),
+        };
         let header = profiles::library_header(
             "宏步骤",
             "宏步骤说明",
             "用空格或换行分隔步骤，例如 Ctrl+C 150ms Ctrl+V 或 +Ctrl +C 20ms -C -Ctrl。\n\
-             M1～M5 为左、右、中、后退、前进。WheelUp / WheelDown 为滚轮上下。\n\
+             等待时间为 1～65535 ms。WheelUp / WheelDown 表示滚轮向上或向下。\n\
              保存后在「按键映射」中绑定或重新绑定。",
             cx,
         );
-        let record = action_button("record", "追加录制")
-            .disabled(self.pending)
+        let clear = Button::new("clear-sequence")
+            .label("清空")
+            .variant(ButtonVariant::Ghost)
+            .disabled(disabled || text.is_empty())
             .on_click(cx.listener(|ui, _, window, cx| {
-                ui.recording = Some(Recording::default());
-                window.focus(&ui.capture_focus, cx);
-                cx.notify()
+                ui.sequence.update(cx, |state, cx| state.replace_all("", window, cx));
             }));
+        let record = if self.recording.is_some() {
+            primary_button("stop-record", "停止录制")
+                .on_click(cx.listener(|ui, _, window, cx| ui.stop_recording(window, cx)))
+        } else {
+            action_button("record", "追加录制")
+                .child(StatusDot::new("record-dot", "录制").tone(StatusTone::Error))
+                .disabled(self.pending)
+                .on_click(cx.listener(|ui, _, window, cx| {
+                    ui.recording = Some(Recording::default());
+                    window.focus(&ui.capture_focus, cx);
+                    cx.notify();
+                }))
+        };
         let steps = card()
             .flex_grow_1()
-            .child(header.child(record))
-            .child(library_editor(&self.sequence, "宏步骤输入框", self.pending, cx).flex_grow_1());
-        column()
+            .child(
+                row()
+                    .gap(px(10.))
+                    .child(header)
+                    .child(status)
+                    .child(clear)
+                    .child(record),
+            )
+            .when_some(self.recording.as_ref(), |card, r| card.child(self.capture_area(r, cx)))
+            .child(
+                library_editor(&self.sequence, "宏步骤输入框", disabled, cx)
+                    .h(px(120.))
+                    .flex_grow_1(),
+            )
+            .child(self.step_shortcuts(cx));
+        let editor = column()
             .flex_grow_1()
             .gap(px(14.))
             .child(self.macro_settings(cx))
-            .child(steps)
+            .child(steps);
+        (toolbar, editor)
     }
 }
 

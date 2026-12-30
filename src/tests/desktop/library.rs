@@ -4,6 +4,108 @@ use device_core::profiles::Edit;
 use super::*;
 
 #[gpui::test]
+fn macro_steps_validate_as_typed_and_quick_edits_can_be_undone(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    w.simulate_resize(size(px(870.), px(610.)));
+    click(w, "宏");
+    click(w, "new-macro");
+    click(w, "宏步骤输入框");
+    w.simulate_input("+Ctrl");
+    w.run_until_parked();
+    assert!(w.debug_bounds("steps-invalid").is_some());
+    w.simulate_input(" -Ctrl");
+    w.simulate_keystrokes("enter");
+    click(w, "insert-Ctrl+C");
+    click(w, "insert-150ms");
+    click(w, "insert-M1");
+    click(w, "insert-WheelDown");
+    let expected = "+Ctrl -Ctrl\nCtrl+C 150ms M1 WheelDown";
+    w.update(|_, cx| assert_eq!(view.read(cx).sequence.read(cx).value(), expected));
+    assert!(w.debug_bounds("steps-invalid").is_none());
+    assert!(w.debug_bounds("steps-valid").is_some());
+    click(w, "clear-sequence");
+    w.update(|_, cx| assert!(view.read(cx).sequence.read(cx).value().is_empty()));
+    assert!(w.debug_bounds("steps-valid").is_none());
+    click(w, "宏步骤输入框");
+    w.simulate_keystrokes("ctrl-z");
+    w.update(|_, cx| assert_eq!(view.read(cx).sequence.read(cx).value(), expected));
+    w.simulate_keystrokes("ctrl-z");
+    w.update(|_, cx| assert_eq!(view.read(cx).sequence.read(cx).value(), "+Ctrl -Ctrl\nCtrl+C 150ms M1"));
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
+fn repeat_count_is_validated_and_preserved_across_mode_changes(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    w.simulate_resize(size(px(870.), px(610.)));
+    click(w, "宏");
+    click(w, "new-macro");
+    w.update(|window, cx| {
+        view.read(cx)
+            .macro_name
+            .clone()
+            .update(cx, |name, cx| name.focus(window, cx));
+    });
+    w.simulate_input("测试重复");
+    click(w, "insert-M1");
+    click(w, "macro-playback-segment-1");
+    for invalid in ["1", "256"] {
+        click(w, "repeat-count");
+        w.simulate_keystrokes("ctrl-a");
+        w.simulate_input(invalid);
+        click(w, "save-macro");
+        assert!(commands.try_recv().is_err());
+    }
+    click(w, "repeat-count");
+    w.simulate_keystrokes("ctrl-a");
+    w.simulate_input("255");
+    click(w, "macro-playback-segment-2");
+    assert!(w.debug_bounds("repeat-count").is_none());
+    click(w, "macro-playback-segment-1");
+    click(w, "save-macro");
+    assert!(matches!(
+        commands.try_recv(),
+        Ok((
+            _,
+            Command::Edit {
+                edit: Edit::SaveMacro(Macro {
+                    playback: Playback::Repeat(255),
+                    ..
+                }),
+                ..
+            }
+        ))
+    ));
+}
+
+#[gpui::test]
+fn inline_recording_captures_only_the_recording_area_at_minimum_size(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    w.simulate_resize(size(px(870.), px(610.)));
+    click(w, "宏");
+    click(w, "new-macro");
+    click(w, "insert-M2");
+    click(w, "record");
+    let area = w.debug_bounds("record-area").unwrap();
+    let editor = w.debug_bounds("宏步骤输入框").unwrap();
+    assert!(w.debug_bounds("macro-playback").unwrap().bottom() < area.top());
+    assert!(area.bottom() < editor.top() && editor.size.height >= px(120.));
+    assert!(w.debug_bounds("insert-Ctrl+C").unwrap().bottom() < px(610.));
+    click(w, "record-area");
+    click(w, "stop-record");
+    w.update(|_, cx| {
+        let ui = view.read(cx);
+        assert!(ui.recording.is_none());
+        let value = ui.sequence.read(cx).value();
+        let tokens: Vec<_> = value.split_whitespace().filter(|s| !s.ends_with("ms")).collect();
+        assert_eq!(tokens, ["M2", "+M1", "-M1"]);
+        assert!(parse_sequence(&value).is_ok());
+    });
+    assert!(w.debug_bounds("record-area").is_none());
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
 fn recording_appends_steps_releases_held_keys_and_saves_once(cx: &mut TestAppContext) {
     let (view, w, mut commands) = setup(cx);
     click(w, "宏");
@@ -80,6 +182,7 @@ fn macro_cards_reflow_and_open_the_selected_editor(cx: &mut TestAppContext) {
             let mut state = ui.state.clone();
             let library = Arc::make_mut(&mut state.library);
             library.revision = 8;
+            state.board.macro_space = Some(4096);
             for id in 6..=8 {
                 library.macros.push(Macro {
                     id,
@@ -93,6 +196,7 @@ fn macro_cards_reflow_and_open_the_selected_editor(cx: &mut TestAppContext) {
         });
     });
     click(w, "宏");
+    assert!(w.debug_bounds("clean-macros").is_none());
     let first = w.debug_bounds("macro-6").unwrap();
     let second = w.debug_bounds("macro-7").unwrap();
     let third = w.debug_bounds("macro-8").unwrap();

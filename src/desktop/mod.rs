@@ -122,6 +122,14 @@ impl Center {
                                 ui.pending = false;
                                 ui.sync(state, refresh || message.is_err(), window, cx);
                                 if !ui.pending {
+                                    if ui.page == 5
+                                        && let Err(error) = &message
+                                    {
+                                        let error = error.clone();
+                                        nyui::show_toast(window, cx, move || {
+                                            Toast::new("macro-error", ToastKind::Error, error.clone())
+                                        });
+                                    }
                                     ui.message = message;
                                 }
                             },
@@ -159,7 +167,20 @@ impl Center {
         })
         .detach();
         let macro_name = cx.new(|cx| InputState::new(window, cx).placeholder("输入宏名称"));
-        cx.subscribe(&macro_name, |_, _, event: &InputEvent, cx| {
+        let repetitions = cx.new(|cx| InputState::new(window, cx).placeholder("2～255").default_value("3"));
+        for field in [&macro_name, &repetitions] {
+            cx.subscribe(field, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
+        let sequence = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Ctrl+C 150ms Ctrl+V\n用空格或换行分隔步骤，+ 表示按下，- 表示松开。")
+        });
+        cx.subscribe(&sequence, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
             }
@@ -215,9 +236,9 @@ impl Center {
             clutch_dpi: cx.new(|cx| InputState::new(window, cx).default_value("400")),
             editing_macro: None,
             macro_name,
-            sequence: cx.new(|cx| TextareaState::new(window, cx).placeholder("Ctrl+C 150ms Ctrl+V")),
+            sequence,
             mode: Default::default(),
-            repetitions: cx.new(|cx| InputState::new(window, cx).placeholder("2～255").default_value("3")),
+            repetitions,
             capture_focus,
             recording: None,
             profile_id: None,
@@ -486,8 +507,9 @@ impl Render for Center {
                 3 => self.buttons(window, cx),
                 4 => self.lights(compact, window, cx),
                 5 => {
-                    actions = Some(self.macro_actions(cx).into_any_element());
-                    self.macros(compact, cx)
+                    let (toolbar, content) = self.macros(compact, cx);
+                    actions = Some(toolbar.into_any_element());
+                    content
                 },
                 6 => {
                     actions = Some(self.profile_actions(cx).into_any_element());
