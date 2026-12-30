@@ -97,7 +97,7 @@ impl Center {
                 .map(|(index, rate)| {
                     let active = hz == rate;
                     let id = format!("polling-segment-{index}");
-                    pill(id, format!("{rate} Hz"), active, self.pending, cx)
+                    pill(id, rate.to_string(), active, self.pending, cx)
                         .font_family(mono.clone())
                         .tab_stop(index == selected.unwrap_or_default())
                         .on_click(cx.listener(move |ui, _, _, cx| {
