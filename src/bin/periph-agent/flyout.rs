@@ -348,7 +348,7 @@ fn keyboard_card(theme: &ThemeTokens, state: &KeyboardSnapshot) -> Node {
         "USB · 有线"
     };
     let title = device_title(theme, "ATK", brand, connection, vendor_atk::MODEL, thumbnail);
-    let labels = keyboard_tags(state);
+    let labels = keyboard_tags(state, false);
     let mut tags = Node::wrap().width(FILL).gap(6.);
     for (index, label) in labels.iter().enumerate() {
         let mut tag = pill(theme, label);

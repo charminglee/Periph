@@ -105,22 +105,17 @@ fn cards_follow_icon_priority_and_keep_brand_green_until_disconnected() {
 }
 
 #[test]
-fn keyboard_reports_rt_across_all_keys_and_keeps_battery_exclusive_to_mouse() {
+fn keyboard_shows_switches_only_in_the_menu_and_leaves_battery_to_the_mouse() {
     let mut state = keyboard::snapshot();
     let text = labels(&[mouse(32)], &state);
     let content: Vec<_> = text.iter().map(|t| t.content.as_str()).collect();
     assert!(content.contains(&"2/2 在线"));
     assert_eq!(content.iter().filter(|s| s.ends_with('%')).count(), 1);
-    assert!(content.ends_with(&[
-        "ATK",
-        "·",
-        "USB · 有线连接",
-        vendor_atk::MODEL,
-        "8000 Hz",
-        "RT 开启",
-        "Win 未锁",
-        "板载配置 1"
-    ]));
+    assert!(content.ends_with(&["ATK", "·", "USB · 有线连接", vendor_atk::MODEL, "8000 Hz", "板载配置 1"]));
+    assert_eq!(
+        keyboard_tags(&state, true),
+        ["8000 Hz", "RT 开启", "Win 未锁", "板载配置 1"]
+    );
     assert!(
         text.iter()
             .any(|t| t.content == "ATK" && t.color == Color::rgb(0xFF4F00))
@@ -131,7 +126,8 @@ fn keyboard_reports_rt_across_all_keys_and_keeps_battery_exclusive_to_mouse() {
     data.params.win_lock = true;
     data.actuation.keys.get_mut("W").unwrap().rt = false;
     state.slot_names[3] = "办公".into();
-    assert_eq!(keyboard_tags(&state), ["8000 Hz", "RT 关闭", "Win 已锁", "办公"]);
+    assert_eq!(keyboard_tags(&state, true), ["8000 Hz", "RT 关闭", "Win 已锁", "办公"]);
+    assert_eq!(keyboard_tags(&state, false), ["8000 Hz", "办公"]);
 
     state.connection = Connection::Missing;
     let text = labels(&[mouse(41)], &state);
@@ -172,6 +168,11 @@ fn profile_uses_the_remaining_row_or_wraps_to_the_full_track_width() {
         if dpi_width == 150. {
             assert_eq!(profile.x, 24.);
         }
+        let [.., rate, slot] = result.layers.as_slice() else {
+            panic!("缺少键盘回报率或板载配置");
+        };
+        assert_eq!(rate.bounds.y, slot.bounds.y);
+        assert_eq!(slot.bounds.x + slot.bounds.width, 308.);
     }
 }
 

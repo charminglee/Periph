@@ -433,22 +433,26 @@ impl Alerts {
     }
 }
 
-fn keyboard_tags(state: &KeyboardSnapshot) -> Vec<String> {
+fn keyboard_tags(state: &KeyboardSnapshot, include_switches: bool) -> Vec<String> {
     let data = match (&state.connection, &state.data) {
         (Connection::Missing, _) => return vec!["未连接".into()],
         (Connection::Unresponsive, _) => return vec!["设备无响应".into()],
         (Connection::Online, None) => return vec!["正在读取…".into()],
         (Connection::Online, Some(data)) => data,
     };
-    let rt = data.actuation.keys.values().any(|key| key.rt);
+    let polling = format!("{} Hz", data.params.polling_hz);
     let profile = data
         .active_slot
         .checked_sub(1)
         .and_then(|slot| state.slot_names.get(usize::from(slot)))
         .cloned()
         .unwrap_or_else(|| "配置未知".into());
+    if !include_switches {
+        return vec![polling, profile];
+    }
+    let rt = data.actuation.keys.values().any(|key| key.rt);
     vec![
-        format!("{} Hz", data.params.polling_hz),
+        polling,
         if rt { "RT 开启" } else { "RT 关闭" }.into(),
         if data.params.win_lock {
             "Win 已锁"
@@ -642,7 +646,7 @@ fn run() -> Result<()> {
                     v.polling.map_or("—".into(), |p| p.to_string())
                 ),
             };
-            let keys = keyboard_tags(&keyboard.borrow_and_update()).join("  ·  ");
+            let keys = keyboard_tags(&keyboard.borrow_and_update(), true).join("  ·  ");
             summary.set_text(format!("RAZER  ·  {status}"));
             keyboard_summary.set_text(format!("ATK  ·  {}", keys.replace('&', "&&")));
             auto.set_checked(s.autostart);
