@@ -642,6 +642,7 @@ fn key_grid_tracks_physical_rows_and_fits_at_minimum_width(cx: &mut TestAppConte
     assert!(space.size.width > esc.size.width * 6.);
     let end = w.debug_bounds("atk-key-DEL").unwrap().right();
     assert!(end <= px(852.));
+    assert_eq!(w.debug_bounds("atk-reset-trigger").unwrap().right(), end);
     for name in ["atk-key-INS", "atk-key-PGUP", "atk-key-PGDN", "atk-key-RIGHT"] {
         assert!((w.debug_bounds(name).unwrap().right() - end).abs() <= px(1.));
     }

@@ -248,7 +248,15 @@ impl Periph {
         let board = card()
             .bg(rgb(0x111111))
             .p(px(16.))
-            .child(row().flex_wrap().gap(px(6.)).children(tools).child(reset))
+            .child(
+                row()
+                    .flex_wrap()
+                    .justify_end()
+                    .px(px(2.))
+                    .gap(px(6.))
+                    .children(tools)
+                    .child(reset),
+            )
             .child(self.key_grid(cx));
         let track = keyboard.track(act, disabled, window, cx);
         let detail = |text| hint(text, cx).font_family(theme.typography.mono_family.clone());
