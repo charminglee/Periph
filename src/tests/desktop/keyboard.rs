@@ -152,6 +152,7 @@ fn device_switcher_keeps_views_independent_and_refreshes_both(cx: &mut TestAppCo
     click(w, "atk-display-off");
     assert!(commands.try_recv().is_err());
     click(w, "atk-win");
+    assert!(w.debug_bounds("atk-switch-pending").is_none());
     assert!(matches!(
         commands.try_recv(),
         Ok((
@@ -707,7 +708,9 @@ fn overview_wordmarks_align_to_the_top_of_each_card(cx: &mut TestAppContext) {
 #[gpui::test]
 fn overview_pills_keep_the_dashboard_open_and_respect_the_snapshot(cx: &mut TestAppContext) {
     let (view, w, mut commands) = keyboard(cx);
+    assert!(w.debug_bounds("atk-switch-pending").is_none());
     click(w, "atk-rate-1000");
+    assert!(w.debug_bounds("atk-switch-pending").is_some());
     assert!(matches!(
         commands.try_recv(),
         Ok((
@@ -727,7 +730,9 @@ fn overview_pills_keep_the_dashboard_open_and_respect_the_snapshot(cx: &mut Test
             ui.sync_keyboard(next, Some(Ok(String::new())), None, window, cx)
         })
     });
+    assert!(w.debug_bounds("atk-switch-pending").is_none());
     click(w, "atk-overview-slot-3");
+    assert!(w.debug_bounds("atk-switch-pending").is_some());
     assert_eq!(commands.try_recv().unwrap(), (8, KeyboardCommand::SelectSlot(3)));
     assert!(w.debug_bounds("go-trigger").is_none());
     click(w, "触发");

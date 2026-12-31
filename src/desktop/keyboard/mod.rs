@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use device_core::keyboard::{Actuation, KeyboardCommand, KeyboardSnapshot, KeyboardState, Layer, LightZone, MacroMode};
 use periph::theme::ATK_ORANGE;
+use vendor_atk::RestartTarget;
 use vendor_atk::layout::KEYS;
 
 use super::*;
@@ -299,6 +300,15 @@ impl Periph {
             5 => self.keyboard_macros(state, actions, cx),
             _ => self.keyboard_profiles(state, cx),
         };
+        if let Some(command) = &keyboard.pending
+            && RestartTarget::for_command(state, command).is_some()
+        {
+            *actions = Some(
+                hint("正在应用设置，键盘可能会短暂断开…", cx)
+                    .debug_selector(|| "atk-switch-pending".to_owned())
+                    .into_any_element(),
+            );
+        }
         if let Some(error) = &keyboard.snapshot.error {
             column()
                 .gap(px(14.))
