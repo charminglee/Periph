@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/device-core", "crates/vendor-razer"]
+members = ["crates/device-core", "crates/vendor-atk", "crates/vendor-razer"]
 resolver = "3"
 
 [workspace.dependencies]

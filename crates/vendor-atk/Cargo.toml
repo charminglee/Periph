@@ -1,0 +1,12 @@
+[package]
+name = "vendor-atk"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+device-core.workspace = true
+serde.workspace = true
+hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }
+windows-sys = { workspace = true, features = ["Win32_Devices_HumanInterfaceDevice", "Win32_Foundation"] }
