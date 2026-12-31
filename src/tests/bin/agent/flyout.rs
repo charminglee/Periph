@@ -1,0 +1,164 @@
+use device_core::profiles::{Library, Profile};
+use device_core::{Dpi, Readings};
+use nyui_lite::layout::layout;
+use nyui_lite::render::Renderer;
+use nyui_lite::ui::Size;
+
+use super::*;
+
+fn mouse(level: u8) -> Snapshot {
+    Snapshot {
+        model: vendor_razer::MODEL.into(),
+        connection: Connection::Online,
+        values: Readings {
+            battery: Some(level),
+            charging: Some(false),
+            dpi: Some(Dpi { x: 1600, y: 1600 }),
+            polling: Some(1000),
+            ..Default::default()
+        },
+        library: Library {
+            profiles: vec![Profile {
+                id:       7,
+                name:     "FPS 竞技".into(),
+                programs: vec![],
+                preset:   Default::default(),
+            }],
+            ..Default::default()
+        }
+        .into(),
+        current_profile: Some(7),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn hover_requires_one_continuous_second_and_fires_once() {
+    let mut view = Flyout::new().unwrap();
+    let start = Instant::now();
+    let rect = Some(ScreenRect::from_origin((50, 100), (24, 24)));
+    let ms = |n| start + Duration::from_millis(n);
+    view.on_event(TrayEvent::PointerEntered, start);
+    assert_eq!(view.take_anchor(ms(900), None), None);
+    assert_eq!(view.take_anchor(ms(1000), rect), None);
+    view.on_event(TrayEvent::PointerEntered, ms(1100));
+    assert_eq!(view.take_anchor(ms(2099), rect), None);
+    assert_eq!(view.take_anchor(ms(2100), rect), rect);
+    assert_eq!(view.take_anchor(ms(2200), rect), None);
+}
+
+#[test]
+fn clicks_and_taskbar_restarts_cancel_pending_hover() {
+    let mut view = Flyout::new().unwrap();
+    let now = Instant::now();
+    for event in [
+        TrayEvent::PrimaryClick,
+        TrayEvent::ContextMenu,
+        TrayEvent::TaskbarCreated,
+    ] {
+        view.on_event(TrayEvent::PointerEntered, now);
+        view.on_event(event, now + Duration::from_millis(999));
+        assert_eq!(
+            view.take_anchor(now + Duration::from_secs(1), Some(ScreenRect::default())),
+            None
+        );
+    }
+}
+
+fn labels(devices: &[Snapshot]) -> Vec<Text> {
+    let root = panel(&theme_tokens(), devices);
+    let mut texts = Vec::new();
+    layout(&root, Size::new(800., 1200.), |t, _| {
+        texts.push(t.clone());
+        Ok(Size::new(50., t.style.line_height))
+    })
+    .unwrap();
+    texts
+}
+
+#[test]
+fn cards_follow_icon_priority_and_keep_brand_green_until_disconnected() {
+    let mut charging = mouse(15);
+    charging.values.charging = Some(true);
+    let mut sleeping = mouse(80);
+    sleeping.idle = true;
+    let mut missing = mouse(2);
+    missing.connection = Connection::Missing;
+    let text = labels(&[missing, sleeping, charging, mouse(15)]);
+    let strings: Vec<_> = text.iter().map(|t| t.content.as_str()).collect();
+    assert!(strings.contains(&"3/4 在线"));
+    let statuses: Vec<_> = strings
+        .iter()
+        .copied()
+        .filter(|s| matches!(*s, "电量偏低" | "充电中" | "休眠中" | "未连接"))
+        .collect();
+    assert_eq!(statuses, ["电量偏低", "充电中", "休眠中", "未连接"]);
+    let colors: Vec<_> = text.iter().filter(|t| t.content == "RAZER").map(|t| t.color).collect();
+    let green = Color::rgb(0x44D62C);
+    assert_eq!(colors, [green, green, green, Color::rgb(0x71717A)]);
+    assert!(!strings.contains(&"2%"));
+    assert_eq!(strings.last(), Some(&"未检测到接收器"));
+    assert_eq!(strings.iter().filter(|s| **s == "FPS 竞技").count(), 3);
+}
+
+#[test]
+fn profile_uses_the_remaining_row_or_wraps_to_the_full_track_width() {
+    let root = panel(&theme_tokens(), &[mouse(41)]);
+    for (dpi_width, expected_y) in [(52., 139.), (150., 167.)] {
+        let result = layout(&root, Size::new(800., 600.), |t, _| {
+            let width = match t.content.as_str() {
+                "1600 DPI" => dpi_width,
+                "1000 Hz" => 48.,
+                _ => 60.,
+            };
+            Ok(Size::new(width, t.style.line_height))
+        })
+        .unwrap();
+        let profile = result.layers.last().unwrap().bounds;
+        assert_eq!(profile.x + profile.width, 308.);
+        assert_eq!(profile.y, expected_y);
+        assert_eq!(profile.height, 22.);
+        if dpi_width == 150. {
+            assert_eq!(profile.x, 24.);
+        }
+    }
+}
+
+#[test]
+fn renders_at_both_scales_with_status_colored_progress() {
+    let mut renderer = Renderer::new().unwrap();
+    for (id, bytes) in THUMBNAILS {
+        renderer.load_image(id, bytes).unwrap();
+    }
+    let theme = theme_tokens();
+    let mut charging = mouse(15);
+    charging.values.charging = Some(true);
+    let mut sleeping = mouse(58);
+    sleeping.idle = true;
+    let mut missing = mouse(50);
+    missing.connection = Connection::Missing;
+    for (device, color) in [
+        (mouse(41), 0x34D399),
+        (mouse(15), 0xFACC15),
+        (charging, 0x38BDF8),
+        (sleeping, 0xA1A1AA),
+        (missing, 0x232327),
+    ] {
+        let root = panel(&theme, &[device]);
+        for dpi in [96, 120] {
+            let frame = renderer
+                .render(&root, Size::new(800., 600.), dpi, Default::default())
+                .unwrap();
+            let scale = |v: i32| v * dpi as i32 / 96;
+            let pad = frame.shadow_pad_px;
+            assert_eq!(frame.width_px - 2 * pad, scale(332));
+            let pixel = |x, y| {
+                let index = (((scale(y) + pad) * frame.width_px + scale(x) + pad) * 4) as usize;
+                &frame.bgra[index..index + 4]
+            };
+            let Color { r, g, b, a } = Color::rgb(color);
+            assert_eq!(pixel(36, 126), [b, g, r, a]);
+            assert_eq!(pixel(290, 126), [0x27, 0x23, 0x23, 255]);
+        }
+    }
+}

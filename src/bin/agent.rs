@@ -1,11 +1,16 @@
 #![windows_subsystem = "windows"]
+#[path = "agent/flyout.rs"]
+mod flyout;
+
 use std::mem::ManuallyDrop;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use device_core::{Command, Connection, Snapshot};
+use flyout::Flyout;
 use muda::{CheckMenuItem, ContextMenu as _, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use nyui_win32::dpi::enable_per_monitor_v2;
 use nyui_win32::tray::{TrayConfig, TrayEvent, TrayHandle};
 use peripheral_center::ipc::{self, Request};
 use peripheral_center::{launch, platform, worker};
@@ -28,25 +33,35 @@ struct TrayBattery {
 }
 
 impl TrayBattery {
+    fn read(state: &Snapshot) -> Self {
+        if state.connection != Connection::Online {
+            return Self::default();
+        }
+        Self {
+            level:     state.values.battery.map(|level| level.min(100)),
+            charging:  state.values.charging == Some(true),
+            low_alert: state.preferences.low_alert,
+        }
+    }
+
+    fn priority(self) -> (u8, bool, bool) {
+        match self.level {
+            Some(v) => (v.min(100), self.charging, !self.is_low()),
+            None => (u8::MAX, true, true),
+        }
+    }
+
     fn is_low(self) -> bool {
         !self.charging && self.low_alert > 0 && self.level.is_some_and(|v| v <= self.low_alert)
     }
 }
 
 fn lowest_battery(devices: &[TrayBattery]) -> TrayBattery {
-    devices
-        .iter()
-        .copied()
-        .min_by_key(|d| match d.level {
-            Some(v) => (0, v.min(100), d.charging, !d.is_low()),
-            None => (1, u8::MAX, true, true),
-        })
-        .unwrap_or_default()
+    devices.iter().copied().min_by_key(|d| d.priority()).unwrap_or_default()
 }
 
 fn tray_icon_size() -> u16 {
     unsafe {
-        let prev = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let taskbar = FindWindowW(w!("Shell_TrayWnd"), null());
         let dpi = if taskbar.is_null() {
             96
@@ -54,9 +69,6 @@ fn tray_icon_size() -> u16 {
             GetDpiForWindow(taskbar)
         };
         let px = GetSystemMetricsForDpi(SM_CXSMICON, if dpi == 0 { 96 } else { dpi });
-        if !prev.is_null() {
-            SetThreadDpiAwarenessContext(prev);
-        }
         px.clamp(16, 64) as u16
     }
 }
@@ -386,11 +398,7 @@ fn render_icon(battery: TrayBattery, size: u16, light: bool) -> Vec<u8> {
 }
 
 fn icon(state: &Snapshot, size: u16) -> Vec<u8> {
-    let target = lowest_battery(&[TrayBattery {
-        level:     state.values.battery,
-        charging:  state.values.charging == Some(true),
-        low_alert: state.preferences.low_alert,
-    }]);
+    let target = lowest_battery(&[TrayBattery::read(state)]);
     let light = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
         .and_then(|key| key.get_value::<u32, _>("SystemUsesLightTheme"))
@@ -425,6 +433,7 @@ impl Alerts {
 }
 
 fn run() -> Result<()> {
+    enable_per_monitor_v2();
     let Some(_lock) = launch::agent_instance()? else {
         return Ok(());
     };
@@ -450,8 +459,10 @@ fn run() -> Result<()> {
         &PredefinedMenuItem::separator(),
         &quit,
     ])?;
+    let mut flyout = Flyout::new().inspect_err(|e| eprintln!("创建托盘浮窗 {e}")).ok();
+    let tooltip = if flyout.is_some() { "" } else { "外设中心" };
     let (mut tray, events) =
-        TrayHandle::create_with_guid(TrayConfig::new("Local\\PeripheralCenter.Agent.Tray", "外设中心"), TRAY)
+        TrayHandle::create_with_guid(TrayConfig::new("Local\\PeripheralCenter.Agent.Tray", tooltip), TRAY)
             .context("创建托盘")?;
     let mut alerts = Alerts::default();
     let mut last_hover = Instant::now();
@@ -470,6 +481,9 @@ fn run() -> Result<()> {
         }
         let mut action = None;
         while let Ok(event) = events.try_recv() {
+            if let Some(flyout) = &mut flyout {
+                flyout.on_event(event, Instant::now());
+            }
             match event {
                 TrayEvent::PrimaryClick => {
                     if let Err(e) = launch::desktop() {
@@ -520,7 +534,8 @@ fn run() -> Result<()> {
             Err(oneshot::error::TryRecvError::Empty) => true,
             _ => false,
         });
-        if initial || state.has_changed().unwrap_or(false) {
+        let changed = initial || state.has_changed().unwrap_or(false);
+        if changed {
             initial = false;
             let s = state.borrow_and_update();
             let v = &s.values;
@@ -542,15 +557,27 @@ fn run() -> Result<()> {
             summary.set_text(&status);
             auto.set_checked(s.autostart);
             let size = tray_icon_size();
-            if let Err(e) = tray.update_rgba(icon(&s, size), size, size, &format!("{}\n{status}", s.model)) {
+            let tooltip = if flyout.is_some() {
+                String::new()
+            } else {
+                format!("{}\n{status}", s.model)
+            };
+            if let Err(e) = tray.update_rgba(icon(&s, size), size, size, &tooltip) {
                 eprintln!("托盘图标 {e}")
             }
             if let Some(message) = alerts.check(&s) {
                 tray.notify("外设中心", &message);
             }
         }
+        if let Some(view) = &mut flyout
+            && let Err(e) = view.poll(&tray, &state, changed)
+        {
+            eprintln!("托盘浮窗 {e}");
+            view.hide();
+        }
+        let timeout = flyout.as_ref().map_or(100, Flyout::wait_ms);
         unsafe {
-            MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 100, QS_ALLINPUT);
+            MsgWaitForMultipleObjects(0, std::ptr::null(), 0, timeout, QS_ALLINPUT);
         }
     }
     if server.is_finished() {
