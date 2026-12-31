@@ -2,15 +2,10 @@
 mod keyboard;
 
 use anyhow::{Context, Result, bail, ensure};
-use device_core::{
-    Command, Connection, Dimming, Dpi, Setting, Snapshot, Stages,
-    lighting::{Effect, Lighting},
-};
-use periph::{
-    DEVICE_LOCK,
-    ipc::{Client, Reply, Request},
-    single_instance, worker,
-};
+use device_core::lighting::{Effect, Lighting};
+use device_core::{Command, Connection, Dimming, Dpi, Setting, Snapshot, Stages};
+use periph::ipc::{Client, Reply, Request};
+use periph::{DEVICE_LOCK, single_instance, worker};
 use tokio::sync::{mpsc, oneshot};
 
 const HELP: &str = "Periph · 设备诊断
@@ -27,17 +22,34 @@ const HELP: &str = "Periph · 设备诊断
   light preset static|spectrum|breathing|wave|tide|reactive|fire|starlight|audio
   agent status | agent quit
 
-ATK VELOTA NOTHING 68 · 只读
-  kbd inspect | kbd info | kbd params get | kbd slot list
-  kbd actuation get [KEY] | kbd light get
-  kbd keymap get base|fn | kbd macro list | kbd macro get M1..M8";
+ATK VELOTA NOTHING 68 · 写入作用于当前板载配置
+  kbd inspect | kbd info | kbd params get
+  kbd params set win_lock|anti_mistouch|ai_match on|off
+  kbd params set nkro 6|auto|all | kbd params set polling 1000|2000|4000|8000
+  kbd params set sleep off|1|3|5|10|30  （分钟）
+  kbd slot list | kbd slot select 1..4 | kbd slot rename 1..4 NAME
+  kbd actuation get [KEY] | kbd actuation reset
+  kbd actuation set KEYS [--travel 1.50] [--rt on|off] [--down 0.15] [--up 0.15]
+  kbd actuation deadzone --top 0.16 --bottom 0.16  （单位 mm，最多三位小数）
+  kbd light get | kbd light modes | kbd light custom KEYS RRGGBB
+  kbd light backlight|logo OPTIONS | kbd light ambient ALL|BR|BL|R|L|TL|TR OPTIONS
+    OPTIONS  [--mode ID] [--brightness 0..100] [--speed 0..100] [--color RRGGBB] [--colorful on|off]
+    KEYS     W,A,S,D 或 WASD 或 ALL，逗号键用 COMMA
+  kbd keymap get base|fn | kbd keymap set base|fn KEY ACTION | kbd keymap reset base|fn [KEY]
+  kbd macro list | kbd macro get M1..M8 | kbd macro clear M1..M8
+  kbd macro set M1..M8 MODE COUNT \"Ctrl+C 50ms Ctrl+V\" [NAME]
+    MODE     1 松开停止 / 2 松开后完成本轮 / 3 再按停止 / 4 再按后完成本轮 / 5 重新触发 / 6 不停止
+    COUNT    1..249";
 
-fn change(args: &[&str]) -> Result<Command> {
-    let switch = |s: &str| match s {
+fn switch(value: &str) -> Result<bool> {
+    match value {
         "on" => Ok(true),
         "off" => Ok(false),
         _ => bail!("仅接受 on 或 off"),
-    };
+    }
+}
+
+fn change(args: &[&str]) -> Result<Command> {
     let setting = match args {
         ["dpi", "set", x] => Setting::Dpi(Dpi {
             x: x.parse()?,
@@ -59,13 +71,10 @@ fn change(args: &[&str]) -> Result<Command> {
                 })
                 .collect::<Result<_>>()?;
             Setting::Stages(Stages {
-                active: active
-                    .parse::<usize>()?
-                    .checked_sub(1)
-                    .context("档位从 1 开始")?,
+                active: active.parse::<usize>()?.checked_sub(1).context("档位从 1 开始")?,
                 values,
             })
-        }
+        },
         ["polling", "set", hz] => Setting::Polling(hz.parse()?),
         ["scroll", "mode", "free"] => Setting::FreeSpin(true),
         ["scroll", "mode", "tactile"] => Setting::FreeSpin(false),
@@ -92,7 +101,7 @@ fn change(args: &[&str]) -> Result<Command> {
                 index,
                 color: [r, g, b],
             });
-        }
+        },
         ["light", "static", _] | ["light", "spectrum"] | ["light", "preset", _] => {
             let mut lights = Lighting::default();
             let mut zone = lights.zones[0];
@@ -115,13 +124,13 @@ fn change(args: &[&str]) -> Result<Command> {
             }
             lights.zones.fill(zone);
             return Ok(Command::Lights(Box::new(lights)));
-        }
+        },
         _ => bail!("{HELP}"),
     };
     Ok(Command::Apply(setting))
 }
 
-fn checked(reply: Reply) -> Result<Snapshot> {
+fn checked<S>(reply: Reply<S>) -> Result<S> {
     if let Some(error) = reply.error {
         bail!("{error}")
     }
@@ -225,7 +234,7 @@ fn show(state: &Snapshot, args: &[&str]) -> Result<()> {
                 fields.remove("library");
             }
             println!("{}", serde_json::to_string_pretty(&info)?)
-        }
+        },
     }
     Ok(())
 }
@@ -238,8 +247,8 @@ async fn main() -> Result<()> {
         [] | ["help" | "--help" | "-h"] | ["kbd"] | ["kbd", "help" | "--help" | "-h"] => {
             println!("{HELP}");
             return Ok(());
-        }
-        ["kbd", rest @ ..] => return keyboard::run(rest),
+        },
+        ["kbd", rest @ ..] => return keyboard::run(rest).await,
         ["inspect"] => {
             let interfaces = vendor_razer::inspect()?;
             println!("1532:00D7 · {} 个集合", interfaces.len());
@@ -254,8 +263,8 @@ async fn main() -> Result<()> {
                 );
             }
             return Ok(());
-        }
-        _ => {}
+        },
+        _ => {},
     }
     let mut client = Client::connect().await.ok();
     if matches!(args.as_slice(), ["profiles" | "macros"]) {
