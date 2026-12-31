@@ -1,6 +1,7 @@
 use nyui_lite::tokens::{Color, ThemeMode, ThemeTokens};
 
 pub const DISPLAY: &str = "Segoe UI Variable Display";
+pub const RAZER_GREEN: u32 = 0x44D62C;
 
 pub fn theme_tokens() -> ThemeTokens {
     let mut theme = ThemeTokens::new("periph", ThemeMode::Dark);

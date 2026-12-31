@@ -8,7 +8,7 @@ use nyui_lite::ui::{Align, FontRole, ImageFit, ImageId, Length, Node, Rect, Text
 use nyui_lite::widgets::{battery_glyph, card, divider_h, flyout_shell, progress_bar, well};
 use nyui_win32::dpi::{ScreenRect, cursor_position};
 use nyui_win32::tray::{TrayEvent, TrayHandle};
-use periph::theme::theme_tokens;
+use periph::theme::{RAZER_GREEN, theme_tokens};
 use tokio::sync::watch;
 
 use super::TrayBattery;
@@ -180,7 +180,11 @@ fn device_card(theme: &ThemeTokens, state: &Snapshot) -> Node {
         Connection::Online if state.idle => "HyperSpeed · 等待唤醒",
         Connection::Online => "HyperSpeed · 2.4 GHz",
     };
-    let brand = if online { Color::rgb(0x44D62C) } else { c.control_thumb };
+    let brand = if online {
+        Color::rgb(RAZER_GREEN)
+    } else {
+        c.control_thumb
+    };
     let (image, opacity) = if !online {
         (OFFLINE, 0.3)
     } else if state.idle {

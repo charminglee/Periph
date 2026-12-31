@@ -1,4 +1,5 @@
 use device_core::profiles::Edit;
+use periph::theme::RAZER_GREEN;
 
 use super::*;
 
@@ -34,7 +35,7 @@ impl Periph {
                             .font_family(mono.clone())
                             .line_height(px(18.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.success),
+                            .text_color(rgb(RAZER_GREEN)),
                     )
                     .child(
                         div()
