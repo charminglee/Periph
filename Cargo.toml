@@ -27,6 +27,7 @@ required-features = ["desktop"]
 
 [dependencies]
 device-core.workspace = true
+vendor-atk = { path = "crates/vendor-atk" }
 vendor-razer = { path = "crates/vendor-razer" }
 serde.workspace = true
 serde_json.workspace = true

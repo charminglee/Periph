@@ -1,3 +1,6 @@
+#[path = "periph-cli/keyboard.rs"]
+mod keyboard;
+
 use anyhow::{Context, Result, bail, ensure};
 use device_core::{
     Command, Connection, Dimming, Dpi, Setting, Snapshot, Stages,
@@ -22,7 +25,12 @@ const HELP: &str = "Periph · 设备诊断
   light static RRGGBB | light spectrum
   light preview 0..11 RRGGBB  （需后台，0 为滚轮）
   light preset static|spectrum|breathing|wave|tide|reactive|fire|starlight|audio
-  agent status | agent quit";
+  agent status | agent quit
+
+ATK VELOTA NOTHING 68 · 只读
+  kbd inspect | kbd info | kbd params get | kbd slot list
+  kbd actuation get [KEY] | kbd light get
+  kbd keymap get base|fn | kbd macro list | kbd macro get M1..M8";
 
 fn change(args: &[&str]) -> Result<Command> {
     let switch = |s: &str| match s {
@@ -154,10 +162,10 @@ fn show(state: &Snapshot, args: &[&str]) -> Result<()> {
         return Ok(());
     }
     match args {
-        ["list"] => println!(
-            "{} · HyperSpeed 2.4 GHz · {:?}",
-            state.model, state.connection
-        ),
+        ["list"] => {
+            println!("{} · HyperSpeed 2.4 GHz · {:?}", state.model, state.connection);
+            keyboard::list();
+        },
         ["battery", ..] => println!(
             "{:?}  {}  {}  {}",
             state.connection,
@@ -227,10 +235,11 @@ async fn main() -> Result<()> {
     let input: Vec<_> = std::env::args().skip(1).collect();
     let args: Vec<_> = input.iter().map(String::as_str).collect();
     match args.as_slice() {
-        [] | ["help" | "--help" | "-h"] => {
+        [] | ["help" | "--help" | "-h"] | ["kbd"] | ["kbd", "help" | "--help" | "-h"] => {
             println!("{HELP}");
             return Ok(());
         }
+        ["kbd", rest @ ..] => return keyboard::run(rest),
         ["inspect"] => {
             let interfaces = vendor_razer::inspect()?;
             println!("1532:00D7 · {} 个集合", interfaces.len());
