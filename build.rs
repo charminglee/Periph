@@ -3,7 +3,7 @@ fn main() -> std::io::Result<()> {
     winresource::WindowsResource::new()
         .set_icon("assets/periph.ico")
         .set_language(0x0804)
-        .set("ProductName", "外设中心")
-        .set("FileDescription", "外设中心")
+        .set("ProductName", "Periph")
+        .set("FileDescription", "Periph")
         .compile()
 }

@@ -19,7 +19,7 @@ use nyui::gpui::{
 };
 use tokio::sync::mpsc;
 
-use super::{Center, Field, config};
+use super::{Field, Periph, config};
 
 mod buttons;
 mod controls;
@@ -83,21 +83,21 @@ fn online() -> Snapshot {
     }
 }
 
-fn setup(cx: &mut TestAppContext) -> (Entity<Center>, &mut VisualTestContext, mpsc::Receiver<(u64, Command)>) {
+fn setup(cx: &mut TestAppContext) -> (Entity<Periph>, &mut VisualTestContext, mpsc::Receiver<(u64, Command)>) {
     setup_with_updates(cx, async_channel::unbounded().1)
 }
 
 fn setup_with_updates(
     cx: &mut TestAppContext,
     updates: async_channel::Receiver<crate::Update>,
-) -> (Entity<Center>, &mut VisualTestContext, mpsc::Receiver<(u64, Command)>) {
+) -> (Entity<Periph>, &mut VisualTestContext, mpsc::Receiver<(u64, Command)>) {
     cx.update(|cx| nyui::init(config(), cx).unwrap());
     let (send, commands) = mpsc::channel(8);
     let mut view = None;
     let (_, w) = cx.add_window_view(|window, cx| {
-        let center = cx.new(|cx| Center::new(send, updates, window, cx));
-        view = Some(center.clone());
-        Root::new(center, window, cx)
+        let periph = cx.new(|cx| Periph::new(send, updates, window, cx));
+        view = Some(periph.clone());
+        Root::new(periph, window, cx)
     });
     let view = view.unwrap();
     w.simulate_resize(size(px(1280.), px(1280.)));

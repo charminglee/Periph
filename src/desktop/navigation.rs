@@ -6,7 +6,7 @@ use super::*;
 const CAPTION_HEIGHT: Pixels = px(32.);
 const HEADER_HEIGHT: Pixels = px(44.);
 
-impl Center {
+impl Periph {
     pub(super) fn titlebar() -> Div {
         div().absolute().top_0().right_0().left_0().child(
             TitleBar::new("window")
@@ -219,7 +219,7 @@ impl Center {
                     .pl(px(18.))
                     .gap(px(9.))
                     .child(mark)
-                    .child(title("外设中心", cx).font_family(theme::DISPLAY)),
+                    .child(title("Periph", cx).font_family(theme::DISPLAY)),
             )
             .child(
                 column()

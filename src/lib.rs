@@ -7,7 +7,7 @@ pub mod worker;
 use anyhow::Result;
 use nyui_win32::instance::{InstanceAcquire, InstanceGuard, acquire_single_instance};
 
-pub const DEVICE_LOCK: &str = "Local\\PeripheralCenter.Device";
+pub const DEVICE_LOCK: &str = "Local\\Periph.Device";
 
 pub fn single_instance(name: &str) -> Result<Option<InstanceGuard>> {
     Ok(match acquire_single_instance(name)? {

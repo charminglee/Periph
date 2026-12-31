@@ -124,7 +124,7 @@ fn panel(theme: &ThemeTokens, devices: &[Snapshot]) -> Node {
             p.fill_rounded_rect(Rect::new(5.45, 8.5, 3.4, 3.4), 0.75, c.accent);
         }))
         .child(
-            Text::new(theme, "外设中心")
+            Text::new(theme, "Periph")
                 .font(theme, FontRole::Display)
                 .weight(theme.typography.semibold)
                 .node()

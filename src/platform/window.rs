@@ -45,7 +45,7 @@ impl From<SavedPlacement> for SavedWindow {
 fn window_path() -> Result<PathBuf> {
     Ok(env::home_dir()
         .context("无法获取用户主目录")?
-        .join(".peripheral-center")
+        .join(".periph")
         .join(FILE))
 }
 

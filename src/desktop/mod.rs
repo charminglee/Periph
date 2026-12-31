@@ -54,7 +54,7 @@ fn title(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-pub struct Center {
+pub struct Periph {
     state:         Snapshot,
     page:          usize,
     connected:     bool,
@@ -91,7 +91,7 @@ pub struct Center {
     programs:      Entity<TextareaState>,
 }
 
-impl Center {
+impl Periph {
     pub fn new(
         send: mpsc::Sender<(u64, Command)>,
         updates: async_channel::Receiver<Update>,
@@ -470,7 +470,7 @@ impl Center {
     }
 }
 
-impl Render for Center {
+impl Render for Periph {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeManager::current(cx);
         let colors = theme.colors;

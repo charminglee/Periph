@@ -10,7 +10,7 @@ use periph::{
 };
 use tokio::sync::{mpsc, oneshot};
 
-const HELP: &str = "外设中心 · 设备诊断
+const HELP: &str = "Periph · 设备诊断
   list | inspect | info | capabilities | board | profiles | macros
   battery [--watch]
   dpi get | dpi set X [Y] | dpi stages | dpi stages ACTIVE X[:Y] ...
@@ -291,7 +291,7 @@ async fn main() -> Result<()> {
         ensure!(
             !matches!(&write, Some(Command::Preview { .. }))
                 && !matches!(&write,Some(Command::Lights(lights)) if !lights.native()),
-            "此灯效需要后台，请先启动外设中心"
+            "此灯效需要后台，请先启动 Periph"
         );
         lock = Some(single_instance(DEVICE_LOCK)?.context("设备正由另一个进程管理")?);
         direct = Some(worker::start(false));

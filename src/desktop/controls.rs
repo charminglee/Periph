@@ -59,7 +59,7 @@ impl Field {
         (min..=max).contains(&value) && (value - min).is_multiple_of(step)
     }
 
-    pub fn create(self, window: &mut Window, cx: &mut Context<Center>) -> NumberField {
+    pub fn create(self, window: &mut Window, cx: &mut Context<Periph>) -> NumberField {
         let (min, max, step) = self.limits();
         let dpi = matches!(self, X | Y | TempX | TempY);
         let slider = cx.new(|_| {
@@ -144,7 +144,7 @@ pub(super) fn switch_line(name: &'static str, toggle: gpui::base::Switch, cx: &A
         .child(toggle)
 }
 
-impl Center {
+impl Periph {
     pub(super) fn number(&self, field: Field, name: &'static str, suffix: &'static str, cx: &Context<Self>) -> Div {
         let theme = ThemeManager::current(cx);
         let c = theme.colors;

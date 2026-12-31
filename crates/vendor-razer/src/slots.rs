@@ -121,7 +121,7 @@ impl Mouse {
     pub fn remove_slot(&self, slot: u8) -> Result<()> {
         ensure!(
             (3..=6).contains(&slot) && self.slots()?.contains(&slot) && self.slot_name(slot)?.1,
-            "仅可删除由外设中心创建的用户槽位"
+            "仅可删除由 Periph 创建的用户槽位"
         );
         ensure!(self.active_slot()? != slot, "不能删除当前槽位");
         let sent = self.0.write(5, 3, &[slot]);

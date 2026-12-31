@@ -3,7 +3,7 @@ use nyui_lite::tokens::{Color, ThemeMode, ThemeTokens};
 pub const DISPLAY: &str = "Segoe UI Variable Display";
 
 pub fn theme_tokens() -> ThemeTokens {
-    let mut theme = ThemeTokens::new("peripheral", ThemeMode::Dark);
+    let mut theme = ThemeTokens::new("periph", ThemeMode::Dark);
     theme.apply_accent(Color::rgb(0xFAFAFA));
     let c = &mut theme.colors;
     c.canvas = Color::rgb(0x0A0A0B);

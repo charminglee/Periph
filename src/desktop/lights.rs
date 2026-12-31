@@ -25,7 +25,7 @@ fn color(input: &Entity<InputState>, cx: &App) -> Option<u32> {
     u32::from_str_radix(text, 16).ok()
 }
 
-impl Center {
+impl Periph {
     pub(super) fn light_speed(cx: &mut Context<Self>) -> Entity<SliderState> {
         let speed = cx.new(|_| SliderState::new().min(1.).max(5.).step(1.).default_value(3.));
         cx.subscribe(&speed, |ui, _, event, cx| {

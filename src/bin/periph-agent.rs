@@ -446,7 +446,7 @@ fn run() -> Result<()> {
     let mut server = runtime.spawn(ipc::serve(queue.clone(), state.clone()));
     let menu = Menu::new();
     let summary = MenuItem::new("正在读取…", false, None);
-    let open = MenuItem::new("打开外设中心", true, None);
+    let open = MenuItem::new("打开 Periph", true, None);
     let refresh = MenuItem::new("刷新设备", true, None);
     let auto = CheckMenuItem::new("登录时启动", true, state.borrow().autostart, None);
     let quit = MenuItem::new("完全退出", true, None);
@@ -460,10 +460,9 @@ fn run() -> Result<()> {
         &quit,
     ])?;
     let mut flyout = Flyout::new().inspect_err(|e| eprintln!("创建托盘浮窗 {e}")).ok();
-    let tooltip = if flyout.is_some() { "" } else { "外设中心" };
+    let tooltip = if flyout.is_some() { "" } else { "Periph" };
     let (mut tray, events) =
-        TrayHandle::create_with_guid(TrayConfig::new("Local\\PeripheralCenter.Agent.Tray", tooltip), TRAY)
-            .context("创建托盘")?;
+        TrayHandle::create_with_guid(TrayConfig::new("Local\\Periph.Agent.Tray", tooltip), TRAY).context("创建托盘")?;
     let mut alerts = Alerts::default();
     let mut last_hover = Instant::now();
     let mut pending = Vec::new();
@@ -487,7 +486,7 @@ fn run() -> Result<()> {
             match event {
                 TrayEvent::PrimaryClick => {
                     if let Err(e) = launch::desktop() {
-                        tray.notify("外设中心", &e.to_string());
+                        tray.notify("Periph", &e.to_string());
                     }
                 },
                 TrayEvent::ContextMenu => unsafe {
@@ -509,7 +508,7 @@ fn run() -> Result<()> {
                 action = Some(Command::Shutdown)
             } else if item.id == open.id() {
                 if let Err(e) = launch::desktop() {
-                    tray.notify("外设中心", &e.to_string());
+                    tray.notify("Periph", &e.to_string());
                 }
             } else if item.id == refresh.id() {
                 action = Some(Command::Refresh)
@@ -526,7 +525,7 @@ fn run() -> Result<()> {
         pending.retain_mut(|rx| match rx.try_recv() {
             Ok(reply) => {
                 if let Some(error) = reply.error {
-                    tray.notify("外设中心", &error);
+                    tray.notify("Periph", &error);
                     auto.set_checked(reply.state.autostart)
                 }
                 false
@@ -566,7 +565,7 @@ fn run() -> Result<()> {
                 eprintln!("托盘图标 {e}")
             }
             if let Some(message) = alerts.check(&s) {
-                tray.notify("外设中心", &message);
+                tray.notify("Periph", &message);
             }
         }
         if let Some(view) = &mut flyout
@@ -598,7 +597,7 @@ fn main() {
         .with_ansi(false)
         .init();
     if let Err(e) = run() {
-        eprintln!("外设中心后台启动失败 {e:#}");
+        eprintln!("Periph 后台启动失败 {e:#}");
         std::process::exit(1);
     }
 }

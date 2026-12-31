@@ -72,7 +72,7 @@ impl Recording {
     }
 }
 
-impl Center {
+impl Periph {
     pub(super) fn load_macro(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.state.library.macro_by_id(id).ok();
         self.editing_macro = Some(id);

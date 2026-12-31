@@ -82,7 +82,7 @@ fn with_shell(action: impl FnOnce() -> Result<()>) -> Result<()> {
 }
 
 pub fn agent() -> Result<()> {
-    let Some(_launch) = single_instance("Local\\PeripheralCenter.Elevation")? else {
+    let Some(_launch) = single_instance("Local\\Periph.Elevation")? else {
         return Ok(());
     };
     let name = HSTRING::from(DEVICE_LOCK);
@@ -162,7 +162,7 @@ pub fn desktop() -> Result<()> {
         app.ShellExecute(&file, &empty, &empty, &empty, &empty)?;
         Ok(())
     })
-    .context("无法通过资源管理器打开外设中心")
+    .context("无法通过资源管理器打开 Periph")
 }
 
 #[cfg(test)]

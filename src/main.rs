@@ -2,7 +2,7 @@
 mod desktop;
 use std::time::Duration;
 
-use desktop::Center;
+use desktop::Periph;
 use device_core::buttons::Action;
 use device_core::profiles::Edit;
 use device_core::{Command, Snapshot};
@@ -139,8 +139,8 @@ async fn sync_agent(mut requests: mpsc::Receiver<(u64, Command)>, out: async_cha
 }
 
 fn main() -> std::io::Result<()> {
-    const INSTANCE: &str = "Local\\PeripheralCenter.Desktop";
-    const TITLE: &str = "外设中心";
+    const INSTANCE: &str = "Local\\Periph.Desktop";
+    const TITLE: &str = "Periph";
     let InstanceAcquire::Primary(_instance) = acquire_single_instance(INSTANCE)? else {
         wake_existing(INSTANCE, Some(TITLE));
         return Ok(());
@@ -148,7 +148,7 @@ fn main() -> std::io::Result<()> {
     gpui::application()
         .with_assets(nyui::CompositeAssets::builtin())
         .run(|cx| {
-            nyui::init(desktop::config(), cx).expect("外设中心主题初始化失败");
+            nyui::init(desktop::config(), cx).expect("Periph 主题初始化失败");
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit()
@@ -174,7 +174,7 @@ fn main() -> std::io::Result<()> {
                     true
                 });
                 let (send, updates) = background();
-                cx.new(|cx| Center::new(send, updates, window, cx))
+                cx.new(|cx| Periph::new(send, updates, window, cx))
             })
             .detach_and_log_err(cx);
             cx.activate(true);

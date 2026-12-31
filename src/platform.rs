@@ -342,7 +342,7 @@ pub fn register_events() -> Result<()> {
     unsafe {
         let cls = WNDCLASSW {
             hInstance: GetModuleHandleW(null()),
-            lpszClassName: w!("PeripheralCenterEvents"),
+            lpszClassName: w!("PeriphEvents"),
             lpfnWndProc: Some(events),
             ..Default::default()
         };
@@ -404,7 +404,7 @@ pub fn register_events() -> Result<()> {
 }
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const KEY: &str = "PeripheralCenter";
+const KEY: &str = "Periph";
 
 pub fn autostart() -> bool {
     RegKey::predef(HKEY_CURRENT_USER)
@@ -478,7 +478,7 @@ fn process_path(pid: u32) -> Option<String> {
 fn settings_path(file: &str) -> Result<PathBuf> {
     Ok(
         PathBuf::from(std::env::var_os("LOCALAPPDATA").context("缺少 LOCALAPPDATA")?)
-            .join("PeripheralCenter")
+            .join("Periph")
             .join(file),
     )
 }

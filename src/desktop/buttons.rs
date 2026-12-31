@@ -32,7 +32,7 @@ fn binding_group(name: &'static str, cx: &App) -> Div {
     )
 }
 
-impl Center {
+impl Periph {
     fn assign(&mut self, action: Action, cx: &mut Context<Self>) {
         let board = &self.state.board;
         let button = self.edit_button;

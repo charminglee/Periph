@@ -2,7 +2,7 @@ use device_core::profiles::Edit;
 
 use super::*;
 
-impl Center {
+impl Periph {
     pub(super) fn overview(&self, compact: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let theme = ThemeManager::current(cx);
         let c = theme.colors;

@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn same_user_can_read_and_write_across_pipe_instances() {
-    let name = format!(r"\\.\pipe\PeripheralCenter.test.{}", std::process::id());
+    let name = format!(r"\\.\pipe\Periph.test.{}", std::process::id());
     let mut pipe = create(&name, true).unwrap();
     for id in 1..=2 {
         let mut client = ClientOptions::new().open(&name).unwrap();

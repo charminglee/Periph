@@ -2,7 +2,7 @@ use device_core::profiles::Edit;
 
 use super::*;
 
-impl Center {
+impl Periph {
     pub(super) fn edit(&mut self, edit: Edit, cx: &mut Context<Self>) {
         self.submit(
             Command::Edit {
@@ -342,7 +342,7 @@ impl Center {
                         move |ui, _, window, cx| {
                             ui.confirm_edit(
                                 "删除板载槽位",
-                                format!("删除外设中心创建的板载槽位 {slot}？本地配置会保留。"),
+                                format!("删除 Periph 创建的板载槽位 {slot}？本地配置会保留。"),
                                 Edit::RemoveSlot(slot),
                                 window,
                                 cx,
