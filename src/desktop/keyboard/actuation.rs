@@ -247,16 +247,7 @@ impl Periph {
             }));
         let board = card()
             .bg(rgb(0x111111))
-            .p(px(16.))
-            .child(
-                row()
-                    .flex_wrap()
-                    .justify_end()
-                    .px(px(2.))
-                    .gap(px(6.))
-                    .children(tools)
-                    .child(reset),
-            )
+            .child(row().flex_wrap().justify_end().gap(px(6.)).children(tools).child(reset))
             .child(self.key_grid(cx));
         let track = keyboard.track(act, disabled, window, cx);
         let detail = |text| hint(text, cx).font_family(theme.typography.mono_family.clone());
@@ -360,9 +351,9 @@ impl Periph {
             .child(slider(Bottom, "底部死区（抬起）", busy))
             .child(hint("死区对全键生效。顶部减少误触，底部减少回弹断触。", cx));
         column()
-            .gap(px(14.))
+            .gap(CARD_GAP)
             .child(board)
             .child(trigger)
-            .child(row().gap(px(14.)).items_stretch().child(rapid).child(zones))
+            .child(row().gap(CARD_GAP).items_stretch().child(rapid).child(zones))
     }
 }

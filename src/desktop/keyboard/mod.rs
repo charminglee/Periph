@@ -279,7 +279,7 @@ impl Periph {
     ) -> Div {
         let keyboard = &self.keyboard;
         if keyboard.page == TEST_PAGE {
-            return self.key_test_page(actions, window, cx);
+            return self.key_test_page(actions, compact, window, cx);
         }
         let Some(state) = keyboard.snapshot.data.as_ref().filter(|_| keyboard.online()) else {
             return column().mt(px(60.)).child(
@@ -324,7 +324,7 @@ impl Periph {
         }
         if let Some(error) = &keyboard.snapshot.error {
             column()
-                .gap(px(14.))
+                .gap(CARD_GAP)
                 .child(InlineNotice::new("keyboard-error", error.clone()))
                 .child(page)
         } else {

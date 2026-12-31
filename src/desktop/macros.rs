@@ -91,9 +91,9 @@ pub(super) fn macro_card(
         .min_w_0()
         .flex_col()
         .items_stretch()
-        .gap(px(14.))
-        .px(px(20.))
-        .py(px(18.))
+        .gap(CARD_GAP)
+        .px(CARD_X)
+        .py(CARD_Y)
         .rounded(metrics.radius.lg)
         .border(metrics.border)
         .border_color(c.rule)
@@ -341,8 +341,8 @@ impl Periph {
             div().relative().min_w_0().child(open).child(
                 div()
                     .absolute()
-                    .top(px(14.))
-                    .right(px(14.))
+                    .top(CARD_Y + metrics.border)
+                    .right(CARD_X + metrics.border)
                     .occlude()
                     .child(self.delete_macro_button(id, cx)),
             )
@@ -351,7 +351,7 @@ impl Periph {
             .grid()
             .grid_cols(if compact { 1 } else { 2 })
             .w_full()
-            .gap(px(14.))
+            .gap(CARD_GAP)
             .children(cards)
     }
 
@@ -521,7 +521,7 @@ impl Periph {
         let steps = self.macro_steps(header, status, cx);
         let editor = column()
             .flex_grow_1()
-            .gap(px(14.))
+            .gap(CARD_GAP)
             .child(self.macro_settings(cx))
             .child(steps);
         (toolbar, editor)

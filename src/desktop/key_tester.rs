@@ -213,11 +213,12 @@ impl KeyTester {
         let c = theme.colors;
         let columns = if self.compact { 64. } else { 90. };
         let height = if self.compact { 5. } else { 6.5 };
+        let inset = px(if pitch < 40. { 1.5 } else { 2. });
         let released = c.success.opacity(0.15);
         let grid = div()
             .debug_selector(|| "key-test-board".into())
             .relative()
-            .w_full()
+            .m(-inset)
             .h(px(pitch * height))
             .children(keys.iter().map(|cap| {
                 let (bg, fg, border) = if self.held.contains(&cap.vk) {
@@ -235,7 +236,7 @@ impl KeyTester {
                     .top(px(pitch * f32::from(cap.y) / 4.))
                     .w(relative(f32::from(cap.width) / columns))
                     .h(px(pitch * f32::from(cap.height) / 4.))
-                    .p(px(if pitch < 40. { 1.5 } else { 2. }))
+                    .p(inset)
                     .child(
                         row()
                             .debug_selector(|| format!("key-test-{}", cap.name))
@@ -292,12 +293,7 @@ impl KeyTester {
                 ),
             )
             .child(chart);
-        card()
-            .p(px(14.))
-            .gap(px(12.))
-            .child(grid)
-            .child(Divider::new())
-            .child(footer)
+        card().child(grid).child(Divider::new()).child(footer)
     }
 
     fn event_log(&self, cx: &App) -> Div {
@@ -339,6 +335,7 @@ impl Periph {
     pub(super) fn key_test_page(
         &self,
         actions: &mut Option<AnyElement>,
+        compact: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -363,32 +360,33 @@ impl Periph {
                 cx.notify();
             }));
         *actions = Some(row().gap(px(10.)).child(layout).child(clear).into_any_element());
-        let viewport = window.viewport_size();
-        let wide = viewport.width >= px(1250.);
-        let width = viewport.width.as_f32()
-            - if wide {
-                600.
-            } else if viewport.width < px(980.) {
-                262.
-            } else {
-                318.
-            };
+        let viewport = window.viewport_size().width;
+        let wide = viewport >= px(1250.);
+        let log_width = px(268.);
+        let border = ThemeManager::current(cx).metrics.border;
+        let width = viewport
+            - navigation::sidebar_width(compact)
+            - (navigation::page_inset(compact) + CARD_X + border) * 2.
+            - if wide { log_width + CARD_GAP } else { px(0.) };
         let pitch = if test.compact {
-            (width / 16.).clamp(38., 72.)
+            (width.as_f32() / 16.).clamp(38., 72.)
         } else {
-            (width / 22.5).clamp(30., 64.)
+            (width.as_f32() / 22.5).clamp(30., 64.)
         };
-        let height = pitch * if test.compact { 5. } else { 6.5 } + 83.;
         let panel = section("按键日志")
             .action(hint(format!("已按下 {} 次", test.total), cx))
-            .when(wide, |el| el.w(px(268.)).h(px(height)))
-            .when(!wide, |el| {
-                el.h(px((viewport.height.as_f32() - height - 132.).clamp(160., 460.)))
-            })
-            .child(ScrollArea::new("key-test-log").flex_1().child(test.event_log(cx)));
+            .when(wide, |el| el.w(log_width))
+            .when(!wide, |el| el.h(px(160.)).flex_grow_1().max_h(px(460.)))
+            .child(
+                ScrollArea::new("key-test-log")
+                    .h_0()
+                    .flex_grow_1()
+                    .child(test.event_log(cx)),
+            );
         column()
             .track_focus(&self.test_focus)
-            .gap(px(14.))
+            .gap(CARD_GAP)
+            .when(!wide, |el| el.flex_grow_1())
             .when(wide, |el| el.flex_row())
             .child(test.board(keys, pitch, cx).when(wide, |el| el.flex_1()))
             .child(panel)

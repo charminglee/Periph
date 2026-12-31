@@ -133,7 +133,7 @@ fn keyboard(
 
 #[gpui::test]
 fn key_log_title_matches_the_onboard_profile_card(cx: &mut TestAppContext) {
-    let (_, w, _) = keyboard(cx);
+    let (view, w, _) = keyboard(cx);
     let inset = |w: &mut VisualTestContext, bounds: gpui::Bounds<gpui::Pixels>| {
         w.update(|window, cx| {
             let heading = bounds.scale(window.scale_factor());
@@ -160,10 +160,24 @@ fn key_log_title_matches_the_onboard_profile_card(cx: &mut TestAppContext) {
                 .bounds()
         });
         assert_eq!(inset(w, heading), expected, "width={width}");
-        assert_eq!(
-            w.debug_bounds("key-test-log").unwrap().top() - heading.bottom(),
-            px(14.)
-        );
+        let log = w.debug_bounds("key-test-log").unwrap();
+        assert_eq!(log.top() - heading.bottom(), px(14.));
+        let first_key = w.debug_bounds("key-test-ESC").unwrap();
+        assert_eq!(inset(w, first_key), expected);
+        assert!(log.size.height >= px(180.) && log.bottom() <= px(800.), "{log:?}");
+        w.update(|_, cx| {
+            view.update(cx, |ui, cx| {
+                for _ in 0..50 {
+                    let now = std::time::Instant::now();
+                    ui.key_tester.key(0x2C, true, now);
+                    ui.key_tester.key(0x2C, false, now);
+                }
+                cx.notify();
+            });
+        });
+        w.run_until_parked();
+        assert_eq!(w.debug_bounds("key-test-log").unwrap(), log);
+        click(w, "key-test-clear");
     }
 }
 
@@ -776,17 +790,18 @@ fn overview_wordmarks_align_to_the_top_of_each_card(cx: &mut TestAppContext) {
                     q.bounds.contains(&logo.center()) && q.background.as_solid() == Some(gpui::rgb(0x111111).into())
                 })
                 .unwrap();
-            (logo.top() - card.bounds.top(), logo.size.height)
+            (logo.origin - card.bounds.origin, logo.size.height)
         })
     };
-    for (width, top) in [(870., 54.), (980., 50.5), (1044., 50.5), (1280., 50.5)] {
+    for width in [870., 980., 1044., 1280.] {
         w.simulate_resize(size(px(width), px(800.)));
         let atk = measure(w, "atk-wordmark");
         click(w, "device-switcher");
         click(w, "current-device");
         let razer = measure(w, "razer-wordmark");
         let scale = w.update(|window, _| window.scale_factor());
-        assert_eq!(atk, (px(top).scale(scale), px(14.).scale(scale)), "width={width}");
+        let inset = gpui::point(px(21.), px(19.)).scale(scale);
+        assert_eq!(atk, (inset, px(14.).scale(scale)), "width={width}");
         assert_eq!(razer, atk, "width={width}");
         click(w, "device-switcher");
         click(w, "keyboard-device");

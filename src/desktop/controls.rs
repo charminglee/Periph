@@ -481,7 +481,7 @@ impl Periph {
     pub(super) fn performance(&self, cx: &Context<Self>) -> Div {
         let theme = ThemeManager::current(cx);
         let values = &self.state.values;
-        let mut page = column().gap(px(14.));
+        let mut page = column().gap(CARD_GAP);
         let selected = self.selected_stage();
         let paused = matches!(selected, Some((_, _, StageIndex::Paused(_))));
         let split = switch_line(
@@ -559,7 +559,7 @@ impl Periph {
                     ),
             );
         }
-        let mut lower = row().items_stretch().gap(px(14.));
+        let mut lower = row().items_stretch().gap(CARD_GAP);
         if values.dpi.is_some() {
             let temp = section("临时 DPI")
                 .flex_1()
@@ -626,7 +626,7 @@ impl Periph {
 
     pub(super) fn scroll(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let values = &self.state.values;
-        let mut page = column().gap(px(14.));
+        let mut page = column().gap(CARD_GAP);
         if let Some(free) = values.free_spin {
             let modes = Segmented::new("scroll-mode", free)
                 .label("滚轮模式")
@@ -641,7 +641,7 @@ impl Periph {
                 cx,
             )));
         }
-        let mut levels = row().items_stretch().gap(px(14.));
+        let mut levels = row().items_stretch().gap(CARD_GAP);
         for (smart, name, enabled, level) in [
             (true, "智能滚动", values.smart, values.smart_level),
             (false, "滚动加速", values.acceleration, values.acceleration_level),
@@ -729,8 +729,8 @@ impl Periph {
                 cx,
             ));
         column()
-            .gap(px(14.))
+            .gap(CARD_GAP)
             .child(battery)
-            .child(row().items_stretch().gap(px(14.)).child(wireless).child(lighting))
+            .child(row().items_stretch().gap(CARD_GAP).child(wireless).child(lighting))
     }
 }

@@ -259,7 +259,17 @@ fn trajectory_records_only_inside_the_active_canvas_and_works_without_a_receiver
     assert!(help.right() < w.debug_bounds("trajectory-pause").unwrap().left());
     assert!(board.top() > w.debug_bounds("trajectory-pause").unwrap().bottom());
     assert!(board.bottom() < px(610.) && board.size.height > px(420.), "{board:?}");
-    assert!(distribution.right() < board.right() && distribution.bottom() < board.bottom());
+    assert_eq!(board.right() - distribution.right(), px(21.));
+    assert_eq!(distribution.top() - board.top(), px(19.));
+    assert!(distribution.bottom() < board.bottom());
+    let heading = w.update(|window, _| {
+        gpui::base::test_support::texts(window)
+            .into_iter()
+            .find(|text| text.text() == "采样间隔分布")
+            .unwrap()
+            .bounds()
+    });
+    assert_eq!(heading.origin - distribution.origin, gpui::point(px(21.), px(19.)));
     assert!(
         prompt.center().x + px(80.) < distribution.left(),
         "{prompt:?} {distribution:?}"

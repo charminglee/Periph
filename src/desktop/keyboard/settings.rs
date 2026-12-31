@@ -29,18 +29,14 @@ impl Periph {
         let disabled = keyboard.pending.is_some();
         let params = state.params;
         let firmware = keyboard.snapshot.firmware.as_deref().unwrap_or("—");
-        let hero = Card::new()
+        let hero = card()
             .flex_row()
             .items_center()
             .justify_between()
-            .gap(px(24.))
             .bg(rgb(0x111111))
             .min_h(px(230.))
-            .px(px(if compact { 24. } else { 34. }))
-            .py(px(26.))
             .child(
                 device_info(
-                    compact,
                     svg()
                         .data(include_bytes!("../../../assets/atk-wordmark.svg"))
                         .id("atk-wordmark")
@@ -124,8 +120,8 @@ impl Periph {
             .flex_wrap();
         let detail = |text: String| hint(text, cx).font_family(mono.clone()).text_color(c.on_inverse_muted);
         column()
-            .gap(px(12.))
-            .child(hero.mb(px(2.)))
+            .gap(CARD_GAP)
+            .child(hero)
             .child(metric(
                 ("go-polling", 1, "轮询率"),
                 params.polling_hz.to_string(),
@@ -278,14 +274,14 @@ impl Periph {
                 cx,
             ));
         column()
-            .gap(px(14.))
+            .gap(CARD_GAP)
             .child(
                 section("轮询率")
                     .child(polling)
                     .child(hint("轮询率越高，输入延迟越低，CPU 占用也可能增加。", cx)),
             )
             .child(switches)
-            .child(row().items_stretch().gap(px(14.)).child(sleep_card).child(light))
+            .child(row().items_stretch().gap(CARD_GAP).child(sleep_card).child(light))
     }
 
     fn switch_slot(&mut self, slot: u8, window: &mut Window, cx: &mut Context<Self>) {

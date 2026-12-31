@@ -4,12 +4,16 @@ use nyui::motion::{mix_color, transition};
 
 use super::*;
 
+pub(super) const CARD_X: Pixels = px(20.);
+pub(super) const CARD_Y: Pixels = px(18.);
+pub(super) const CARD_GAP: Pixels = px(14.);
+
 pub(super) fn card() -> Card {
-    Card::new().py(px(18.)).px(px(20.)).gap(px(14.))
+    Card::new().py(CARD_Y).px(CARD_X).gap(CARD_GAP)
 }
 
 pub(super) fn section(name: impl Into<SharedString>) -> Section {
-    Section::new(name).py(px(18.)).px(px(20.)).gap(px(14.))
+    Section::new(name).py(CARD_Y).px(CARD_X).gap(CARD_GAP)
 }
 
 pub(super) fn title_help(label: &'static str, text: &'static str, cx: &App) -> gpui::base::Popover {

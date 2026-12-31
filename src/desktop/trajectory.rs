@@ -98,9 +98,12 @@ impl Trajectory {
         bars
     }
 
-    fn paint(&self, bounds: Bounds<Pixels>, offset: Pixels, window: &mut Window) {
+    fn paint(&self, bounds: Bounds<Pixels>, offset: Pixels, panel_width: Pixels, window: &mut Window) {
         let center = bounds.center() - point(offset * 0.5, px(0.));
-        let diameter = (bounds.size.height * 0.6).min(bounds.size.width * 0.52);
+        let clearance = bounds.right() - center.x - panel_width - CARD_X - CARD_GAP;
+        let diameter = (bounds.size.height * 0.6)
+            .min(bounds.size.width * 0.52)
+            .min(clearance.max(px(0.)) * 2.);
         let circle = Bounds::centered_at(center, size(diameter, diameter));
         let mint: Hsla = rgb(MINT).into();
         window.paint_quad(outline(circle, mint.opacity(0.13), BorderStyle::Dashed).corner_radii(diameter * 0.5));
@@ -135,7 +138,7 @@ impl Trajectory {
         }
     }
 
-    fn distribution(&self, compact: bool, cx: &mut Context<Periph>) -> Div {
+    fn distribution(&self, compact: bool, cx: &mut Context<Periph>) -> Section {
         let theme = ThemeManager::current(cx);
         let c = theme.colors;
         let mono = theme.typography.mono_family.clone();
@@ -186,22 +189,12 @@ impl Trajectory {
                 ),
             )
         };
-        column()
-            .debug_selector(|| "trajectory-distribution".to_owned())
-            .w(px(if compact { 214. } else { 276. }))
+        section("采样间隔分布")
+            .w_full()
             .rounded(px(10.))
-            .border_1()
             .border_color(c.border)
             .bg(c.surface_muted.opacity(0.94))
-            .p(px(if compact { 12. } else { 16. }))
-            .gap(px(if compact { 7. } else { 10. }))
-            .child(
-                row()
-                    .justify_between()
-                    .gap(px(4.))
-                    .child(title("采样间隔分布", cx).flex_shrink_0())
-                    .child(hint(format!("{} 个间隔", self.intervals), cx).truncate()),
-            )
+            .action(hint(format!("{} 个间隔", self.intervals), cx).truncate())
             .child(
                 row()
                     .justify_between()
@@ -233,6 +226,7 @@ impl Trajectory {
             .child(Divider::new())
             .child(
                 row()
+                    .gap(CARD_GAP)
                     .child(metric("平均间隔 ms", self.mean))
                     .child(metric("标准差 ms", (self.m2 / self.intervals.max(1) as f64).sqrt())),
             )
@@ -287,8 +281,8 @@ impl Periph {
         let theme = ThemeManager::current(cx);
         let c = theme.colors;
         let mono = theme.typography.mono_family.clone();
-        let inset = px(if compact { 14. } else { 22. });
-        let offset = px(if compact { 84. } else { 0. });
+        let panel_width = px(if compact { 230. } else { 284. });
+        let offset = px(if compact { 128. } else { 0. });
         let status = if t.paused {
             "已暂停"
         } else if t.previous.is_some() {
@@ -309,9 +303,9 @@ impl Periph {
         let ms = |value: Option<f64>| value.map_or_else(|| "—".to_owned(), |v| format!("{v:.2}"));
         let stats = column()
             .absolute()
-            .left(inset)
-            .top(inset)
-            .gap(px(if compact { 14. } else { 22. }))
+            .left(CARD_X)
+            .top(CARD_Y)
+            .gap(CARD_GAP)
             .child(
                 row()
                     .gap(px(7.))
@@ -373,7 +367,7 @@ impl Periph {
         let view = cx.entity();
         let surface = canvas(
             move |bounds, _, _| capture.set(bounds),
-            move |bounds, _, window, cx| view.read(cx).trajectory.paint(bounds, offset, window),
+            move |bounds, _, window, cx| view.read(cx).trajectory.paint(bounds, offset, panel_width, window),
         )
         .absolute()
         .inset_0()
@@ -419,7 +413,7 @@ impl Periph {
                         .right(offset)
                         .justify_center()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(CARD_GAP)
                         .debug_selector(|| "trajectory-empty".to_owned())
                         .child(hint("轨迹测试", cx).text_color(rgb(MINT)))
                         .child(
@@ -438,7 +432,15 @@ impl Periph {
                 )
             })
             .child(stats)
-            .child(t.distribution(compact, cx).absolute().right(inset).top(inset));
+            .child(
+                div()
+                    .debug_selector(|| "trajectory-distribution".to_owned())
+                    .absolute()
+                    .right(CARD_X)
+                    .top(CARD_Y)
+                    .w(panel_width)
+                    .child(t.distribution(compact, cx)),
+            );
         column().size_full().track_focus(&self.test_focus).child(board)
     }
 }

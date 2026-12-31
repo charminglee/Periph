@@ -409,11 +409,11 @@ impl Periph {
                 );
         }
         column()
-            .gap(px(14.))
+            .gap(CARD_GAP)
             .child(
                 row()
                     .items_stretch()
-                    .gap(px(14.))
+                    .gap(CARD_GAP)
                     .child(self.local_profiles(cx))
                     .child(self.onboard_profiles(cx)),
             )

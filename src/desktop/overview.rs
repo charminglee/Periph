@@ -2,13 +2,12 @@ use device_core::profiles::Edit;
 
 use super::*;
 
-pub(super) fn device_info(compact: bool, wordmark: impl IntoElement+Styled) -> Div {
+pub(super) fn device_info(wordmark: impl IntoElement+Styled) -> Div {
     column()
         .flex_1()
         .min_w_0()
         .self_start()
         .items_start()
-        .pt(px(if compact { 27. } else { 23.5 }))
         .child(wordmark.h(px(14.)).mb(px(2.)))
 }
 
@@ -25,18 +24,14 @@ impl Periph {
         } else {
             32.
         };
-        let hero = Card::new()
+        let hero = card()
             .flex_row()
             .items_center()
             .justify_between()
-            .gap(px(24.))
             .bg(rgb(0x111111))
             .min_h(px(256.))
-            .px(px(if compact { 24. } else { 34. }))
-            .py(px(26.))
             .child(
                 device_info(
-                    compact,
                     img(self.razer_logo.clone())
                         .object_fit(ObjectFit::Contain)
                         .id("razer-wordmark")
@@ -92,7 +87,6 @@ impl Periph {
             .child(
                 img(self.mouse.clone())
                     .flex_shrink_0()
-                    .mx(px(10.))
                     .size(px(if compact { 194. } else { 240. }))
                     .object_fit(ObjectFit::Cover),
             );
@@ -141,8 +135,8 @@ impl Periph {
         let profile = choice_group("overview-profile", "切换配置", buttons, window, cx);
         let detail = |text| hint(text, cx).font_family(mono.clone()).text_color(c.on_inverse_muted);
         column()
-            .gap(px(12.))
-            .child(hero.mb(px(2.)))
+            .gap(CARD_GAP)
+            .child(hero)
             .child(metric(
                 ("go-dpi", 1, "灵敏度"),
                 v.dpi.map_or("—".into(), |d| d.to_string()),
@@ -199,9 +193,9 @@ pub(super) fn metric(
         .hover(|el| el.border_color(c.border).bg(rgb(0x151518)))
         .focus_visible(|el| el.shadow(theme.metrics.focus_ring(c.focus)))
         .on_click(cx.listener(move |ui, _, window, cx| ui.navigate(page, window, cx)))
-        .px(px(22.))
-        .py(px(18.))
-        .gap(px(10.))
+        .px(CARD_X)
+        .py(CARD_Y)
+        .gap(CARD_GAP)
         .child(
             row()
                 .justify_between()

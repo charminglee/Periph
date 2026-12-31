@@ -179,7 +179,7 @@ impl Periph {
                 ui.keyboard.load_light(window, cx);
                 cx.notify();
             }));
-        let mut page = column().gap(px(14.)).child(tabs);
+        let mut page = column().gap(CARD_GAP).child(tabs);
         let Some(light) = keyboard.current_light() else {
             return page.child(InlineNotice::new("atk-zone-missing", "未读取到当前灯区，请刷新重试。"));
         };
@@ -268,7 +268,6 @@ impl Periph {
             page = page.child(
                 card()
                     .bg(rgb(0x111111))
-                    .p(px(16.))
                     .child(
                         row()
                             .gap(px(8.))

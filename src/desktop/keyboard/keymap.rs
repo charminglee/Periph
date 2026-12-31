@@ -147,6 +147,7 @@ impl Periph {
             Layer::Base => &state.base,
             Layer::Fn => &state.function,
         };
+        let gap = px(4.);
         let keys = (0..5).map(|index| {
             let keys = KEYS.iter().filter(|key| key.row == index).map(|key| {
                 let name = key.name;
@@ -296,12 +297,12 @@ impl Periph {
                     .w(relative(f32::from(key.width_quarters) / 64.))
                     .flex_shrink_0()
                     .min_w_0()
-                    .px(px(2.))
+                    .px(gap / 2.)
                     .child(face)
             });
             row().w_full().children(keys)
         });
-        column().w_full().gap(px(4.)).children(keys)
+        column().mx(-gap / 2.).gap(gap).children(keys)
     }
 
     fn assign_keyboard(&mut self, raw: [u8; 2], cx: &mut Context<Self>) {
@@ -347,7 +348,6 @@ impl Periph {
             }));
         let board = card()
             .bg(rgb(0x111111))
-            .p(px(16.))
             .child(row().justify_between().child(tabs).child(reset))
             .child(self.key_grid(cx));
         let reset_key = action_button("atk-reset-key", "恢复默认")
@@ -355,7 +355,7 @@ impl Periph {
             .on_click(cx.listener(move |ui, _, _, cx| {
                 ui.submit_keyboard(KeyboardCommand::ResetKeyBinding { layer, key: key.into() }, cx)
             }));
-        let mut actions = section(key).gap(px(13.)).action(reset_key);
+        let mut actions = section(key).action(reset_key);
         for (group, items) in GROUPS {
             let mut choices = Vec::new();
             for &(action, label) in items {
@@ -446,6 +446,6 @@ impl Periph {
                     ))
                 }),
         );
-        column().gap(px(14.)).child(board).child(actions)
+        column().gap(CARD_GAP).child(board).child(actions)
     }
 }

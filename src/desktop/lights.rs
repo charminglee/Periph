@@ -236,7 +236,7 @@ impl Periph {
             );
         }
         let mut body = column()
-            .gap(px(14.))
+            .gap(CARD_GAP)
             .when(self.state.lights_hidden, |el| {
                 el.child(InlineNotice::new("lights-hidden", "自动熄灯中，唤醒后恢复当前设置。"))
             })

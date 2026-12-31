@@ -119,7 +119,7 @@ impl Periph {
                 )
                 .on_click(cx.listener(move |ui, _, window, cx| ui.open_keyboard_macro(slot, None, window, cx)))
             });
-            return div().grid().grid_cols(2).w_full().gap(px(14.)).children(cards);
+            return div().grid().grid_cols(2).w_full().gap(CARD_GAP).children(cards);
         };
         let c = ThemeManager::current(cx).colors;
         let name = keyboard.macro_name.read(cx).value().trim().to_owned();
@@ -253,7 +253,7 @@ impl Periph {
         };
         column()
             .flex_grow_1()
-            .gap(px(14.))
+            .gap(CARD_GAP)
             .child(setup)
             .when_some(warning, |el, text| {
                 el.child(hint(text, cx).debug_selector(|| "atk-bound-macro".into()))

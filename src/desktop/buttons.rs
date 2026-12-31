@@ -167,27 +167,22 @@ impl Periph {
         .inset_0()
         .size_full();
 
-        Card::new()
-            .py(px(12.))
-            .px(px(16.))
-            .items_center()
-            .bg(rgb(0x111111))
-            .child(
-                row()
-                    .relative()
-                    .justify_center()
-                    .w_full()
-                    .max_w(px(860.))
-                    .h(px(392.))
-                    .child(
-                        div()
-                            .size(px(330.))
-                            .overflow_hidden()
-                            .child(img(self.mouse.clone()).size_full().object_fit(ObjectFit::Cover)),
-                    )
-                    .child(guides)
-                    .children(labels),
-            )
+        card().items_center().bg(rgb(0x111111)).child(
+            row()
+                .relative()
+                .justify_center()
+                .w_full()
+                .max_w(px(860.))
+                .h(px(392.))
+                .child(
+                    div()
+                        .size(px(330.))
+                        .overflow_hidden()
+                        .child(img(self.mouse.clone()).size_full().object_fit(ObjectFit::Cover)),
+                )
+                .child(guides)
+                .children(labels),
+        )
     }
 
     fn key_actions(&self, current: Action, disabled: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -421,7 +416,7 @@ impl Periph {
                 .child(div().flex_1().min_w_0().child(input))
                 .child(action)
         };
-        let page = column().gap(px(14.)).child(self.button_map(cx));
+        let page = column().gap(CARD_GAP).child(self.button_map(cx));
         let Some(current) = self.state.binding(button).filter(|&a| a != Action::Unknown) else {
             return page.child(
                 card().child(

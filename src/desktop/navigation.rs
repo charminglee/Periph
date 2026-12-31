@@ -6,6 +6,14 @@ use super::*;
 const CAPTION_HEIGHT: Pixels = px(32.);
 const HEADER_HEIGHT: Pixels = px(44.);
 
+pub(super) fn page_inset(compact: bool) -> Pixels {
+    px(if compact { 18. } else { 26. })
+}
+
+pub(super) fn sidebar_width(compact: bool) -> Pixels {
+    px(if compact { 196. } else { 236. })
+}
+
 impl Periph {
     pub(super) fn titlebar() -> Div {
         div().absolute().top_0().right_0().left_0().child(
@@ -26,7 +34,7 @@ impl Periph {
         cx: &Context<Self>,
     ) -> Div {
         let heading = ThemeManager::current(cx).typography.heading;
-        let inset = px(if compact { 18. } else { 26. });
+        let inset = page_inset(compact);
         let keyboard = &self.keyboard;
         let (editing, heading_text, input, pending) = if keyboard.active {
             (
@@ -304,7 +312,7 @@ impl Periph {
                 .on_click(cx.listener(move |ui, _, window, cx| ui.navigate(i, window, cx)))
         });
         column()
-            .w(px(if compact { 196. } else { 236. }))
+            .w(sidebar_width(compact))
             .h_full()
             .flex_shrink_0()
             .bg(c.inverse_footer)

@@ -621,11 +621,12 @@ impl Render for Periph {
         } else {
             ("content", self.page, available)
         };
+        let key_test = self.keyboard.active && page == keyboard::TEST_PAGE;
         let main = column()
             .w_full()
             .min_w_0()
-            .when(page == 5 && available, |el| el.min_h_full())
-            .px(px(if compact { 18. } else { 26. }))
+            .when(key_test || (page == 5 && available), |el| el.min_h_full())
+            .px(navigation::page_inset(compact))
             .pb(px(if mouse_test { 14. } else { 32. }))
             .child(content);
         let main = if mouse_test {
@@ -647,20 +648,17 @@ impl Render for Periph {
             .when(mouse_test, |el| {
                 el.capture_key_down(cx.listener(Self::trajectory_shortcut))
             })
-            .when(
-                self.keyboard.active && page == keyboard::TEST_PAGE && !self.devices_open,
-                |el| {
-                    el.key_context("KeyboardTest").capture_key_down(|event, window, cx| {
-                        if matches!(event.keystroke.key.as_str(), "space" | "enter" | "tab")
-                            && !event.keystroke.modifiers.alt
-                            && !event.keystroke.modifiers.platform
-                        {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        }
-                    })
-                },
-            )
+            .when(key_test && !self.devices_open, |el| {
+                el.key_context("KeyboardTest").capture_key_down(|event, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "space" | "enter" | "tab")
+                        && !event.keystroke.modifiers.alt
+                        && !event.keystroke.modifiers.platform
+                    {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                })
+            })
             .child(MouseNavigation::new(
                 "page-history",
                 (self.keyboard.active, page),
