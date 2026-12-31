@@ -1,5 +1,8 @@
+pub mod actuation;
 pub mod keymap;
 pub mod layout;
+pub mod lighting;
+pub mod macros;
 mod params;
 mod protocol;
 
