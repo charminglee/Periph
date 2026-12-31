@@ -1,14 +1,29 @@
 # Periph
 
-离线管理 Windows 上通过 HyperSpeed 2.4 GHz 接收器连接的 Razer Basilisk V3 Pro 35K 幻影白。鼠标匹配 `1532:00D7`，不依赖雷云。命令行另支持通过 USB 只读诊断 ATK VELOTA NOTHING 68 键盘。
+在 Windows 上离线管理 Razer Basilisk V3 Pro 35K 幻影白鼠标（HyperSpeed 2.4 GHz，`1532:00D7`）和 ATK VELOTA NOTHING 68 有线磁轴键盘（USB，`373B:12AE`）。无需运行雷云或 ATK HUB。
 
 ## 使用
 
 打开 `release\periph.exe`。移动到其他目录时，将同目录的 `periph-agent.exe` 和 `periph-cli.exe` 一起复制。首次打开会启动托盘后台，关闭窗口后托盘和后台灯效继续运行。单击托盘图标可重新打开窗口，右键菜单可刷新设备、设置登录自启或完全退出。登录自启默认关闭。窗口位置保存在 `%USERPROFILE%\.periph\window.json`。
 
-从旧版升级时，先在旧版托盘关闭登录自启并选择「完全退出」。首次打开 Periph 前，将原有的 `profiles.json` 和 `settings.json` 移至 `%LOCALAPPDATA%\Periph\`，将 `window.json` 移至 `%USERPROFILE%\.periph\`。目标目录已有配置时请先备份。升级后可在新托盘中重新启用登录自启。
+本版后台通信已升级到 IPC v4。升级时先在旧托盘选择「完全退出」，再一起更新三个程序。鼠标和键盘有各自的工作线程和热插拔状态。侧栏左下角的菜单可以切换设备，分别保留上次停留的页面。托盘浮窗显示两张设备卡，托盘图标仍显示鼠标电量。
+
+如果从旧名称的应用迁移，先关闭旧版登录自启并完全退出。首次打开 Periph 前，将原有的 `profiles.json` 和 `settings.json` 移至 `%LOCALAPPDATA%\Periph\`，将 `window.json` 移至 `%USERPROFILE%\.periph\`。目标目录已有配置时请先备份。升级后可在新托盘中重新启用登录自启。
 
 托盘后台 `periph-agent.exe` 以当前用户的管理员权限运行，方便切换配置时向管理员权限的游戏补发松开按键事件。手动启动和登录自启都可能触发 Windows 授权提示。取消后后台不会启动，可在窗口中点「刷新」重试。桌面窗口和命令行可保持普通权限。
+
+## ATK VELOTA NOTHING 68
+
+支持主控固件 `2.12`。已实测读取和环绕灯改色，其他写入主要通过模拟设备回放验证。请断开 ATK HUB 后再使用。修改前可通过[键盘命令行](#atk-键盘命令行)查看原值和槽号。打开页面、刷新和切换侧栏设备不会写键盘。
+
+- **设备概览和参数**　查看连接状态、固件版本与板载槽。可切换轮询率、Win 键锁定、防误触、AI Match、无冲模式和硬件休眠。更改设置会写入硬件。熄屏同步熄灯暂不可用，仍需验证临时黑帧能否在亮屏时恢复原灯效。
+- **触发**　选择单键、多键、全部或 WASD，拖动触发行程，设置快速触发的按下和抬起灵敏度。两端红色区域为全局死区。点「保存」才会提交草稿。「恢复默认」作用于整块键盘的触发设置。
+- **按键映射**　选择基础层或 Fn 层，在键位图中选中按键后绑定功能。单键可直接录制。组合键需先保存到未被当前两层引用的空宏槽，随后回到映射页绑定该槽。重置仅作用于所选键或所选层。
+- **灯光**　背光、LOGO 和环绕可分别设置，只显示当前灯效支持的参数。仅背光的单点亮、十字架、指尖涟漪和指尖彩虹提供全彩开关，开启后隐藏固定色设置。环绕可一次设置全部六区，混合状态下界面显示右下区的值，调整后会同步六区。单键自定义模式下选择颜色，点击键帽涂色，再点「保存配色」。
+- **宏**　编辑 M1～M8 的板载内容、播放方式和次数，支持文本编辑和追加录制。组合键可写成 `Ctrl+C`。此键盘暂不支持滚轮宏、开头等待或部分固件无法无损表示的延时。不能安全解码的宏只读。清空或修改已绑定的宏会影响引用它的按键。
+- **配置文件**　切换四个板载槽，或点击铅笔给配置改名。键盘不按前台程序自动切槽。配置名和宏名存于 `%LOCALAPPDATA%\Periph\keyboard-atk68.json`，不影响鼠标的配置库。
+
+## Razer 鼠标
 
 - **设备概览**　查看电量和充电状态，快捷切换已启用的 DPI 档位、轮询率及本地配置。点击停用的档位会打开「性能」页。点击电量进入「电源」查看更新时间。侧栏底部的设备菜单可设置登录自启。接收器拔出或鼠标无响应时停止写入。重新接入后从鼠标读取当前值。
 - **性能**　点击档位卡片只选中要编辑的档位。用「启用」开关停用或恢复该档，至少保留一档启用。调整 DPI 后点「保存」写入所选档位，可独立设置 X、Y 轴。支持 1～5 档及 100～35000 DPI。停用的档位保存在本机。临时 DPI 不修改档位表。轮询率手动选择 125、500 或 1000 Hz。
@@ -20,7 +35,7 @@
 
 闲置熄灯填 0 可关闭。熄屏与闲置熄灯同时生效时，两者都解除才恢复。临时熄灯不改硬件亮度，手动关灯优先。偏好存放在 `%LOCALAPPDATA%\Periph\settings.json`，不记录电量历史。
 
-## 按键和宏
+### 鼠标按键和宏
 
 在「按键映射」中先选按键，再点功能。鼠标有 13 个输入，左键固定为主点击。支持鼠标动作、键盘键和组合键、媒体控制、DPI、滚轮模式、板载配置循环、宏和禁用。自定义键盘映射时，点击录制框并按下单键或组合键，再点「绑定按键或组合键」写入。录制中按 Esc 可取消。「恢复默认」恢复所选按键的标准功能。改键后会读回当前槽位的映射，并同步到生效中的本地配置。没有生效的本地配置时，可在「配置文件」里保存当前设置。
 
@@ -35,7 +50,7 @@
 
 修改本地宏后，下次触发即使用新版本。要脱离托盘运行，在「配置文件」中选中本地配置，写入已有板载槽或保存到空槽。只有该配置绑定的宏会随配置写入鼠标，多个按键引用同一宏时共用一份。板载副本保留写入时的版本，更新后需重新写入。删除本地宏前需解除本地配置和按键对它的引用，已写入的板载副本会保留。
 
-## 配置文件
+### 鼠标配置文件
 
 1. 点「以当前设置新建」，再点配置名称旁的铅笔图标修改名称。修改按键映射、轮询率、滚轮、灯光和电源设置后，应用成功的改动会自动保存到标有「生效中」的本地配置。DPI 档位数值点「保存」后才写入，临时 DPI 不保存。只选中另一份配置不会改变自动保存的目标。要把当前设置完整写入选中的副本，可点「用当前设置覆盖」。复制配置时不复制程序关联。
 2. 选择本地配置并点「切换」，把差异应用到当前鼠标槽位和全局设置，同时记为手动配置。只点击配置名称可以查看和编辑关联。
@@ -51,9 +66,11 @@
 
 本机已验证两个已有槽位的读取、后退键临时改绑及恢复、F13 板载宏的四种播放与清理，以及前台程序匹配。已实测普通模式下滚轮模式键的短按和长按报告，以及新版后台运行时的左右连续横滚、拇指扳机 Win 按下和松开、DPI 循环。板载槽位的创建、切换、覆写、删除和未用宏批量清理已通过模拟设备测试。
 
-## ATK 键盘只读诊断
+## ATK 键盘命令行
 
-支持 `373B:12AE`、固件 `2.12` 的 VELOTA NOTHING 68。键盘命令直接访问独立的 USB 控制接口，无需启动托盘或 ATK HUB。建议先断开网页驱动对键盘的连接，避免同时通信。桌面端和托盘仍只管理鼠标。
+支持 USB `373B:12AE`、主控固件 `2.12` 的 VELOTA NOTHING 68。托盘运行时，命令行和桌面共用后台的键盘队列。托盘未运行时，命令行独立加锁连接键盘。该锁无法协调 ATK HUB，请先断开网页驱动对键盘的连接。
+
+### 查询
 
 ```powershell
 cargo build --release --locked --no-default-features --bin periph-cli
@@ -64,13 +81,40 @@ cargo build --release --locked --no-default-features --bin periph-cli
 .\build\release\periph-cli.exe kbd slot list
 .\build\release\periph-cli.exe kbd actuation get W
 .\build\release\periph-cli.exe kbd light get
+.\build\release\periph-cli.exe kbd light modes
 .\build\release\periph-cli.exe kbd keymap get base
 .\build\release\periph-cli.exe kbd keymap get fn
 .\build\release\periph-cli.exe kbd macro list
 .\build\release\periph-cli.exe kbd macro get M1
 ```
 
-`inspect` 只枚举 HID 集合。其余 `kbd` 查询以 JSON 输出，读取前后会核对当前板载槽。槽号从 1 开始，`sleep_minutes` 为 `null` 表示从不休眠。省略 `actuation get` 后的键名可查看全部 68 键，`_um` 表示微米。宏槽可选 M1～M8，步骤中的延时单独计数。详见[只读协议与实机核对记录](docs/atk-nothing68.md)。
+`list` 通过枚举控制接口判断键盘是否在线，`kbd inspect` 列出 HID 集合，两者都不读取键盘配置。`kbd light modes` 可离线列出各灯区的模式编号和名称。其余 `kbd` 查询以 JSON 输出，读取前后会核对当前板载槽。省略 `actuation get` 后的键名可查看全部 68 键，`_um` 表示微米。宏槽可选 M1～M8，步骤中的延时单独计数。详见[协议与实机核对记录](docs/atk-nothing68.md)。
+
+### 修改配置
+
+**实机写入测试仅覆盖环绕灯。** 以下每行都是独立示例，会改变键盘或本机配置。操作前先用上述查询确认当前槽和原值，尤其注意已有的键位和宏。灯光写入后，RGB 各通道允许相差 1，其他参数须完全一致。报错时差值按读回值减去期望值计算。多包写入期间若断线、切槽或报错，部分改动可能已生效，请先重新查询。
+
+```powershell
+.\build\release\periph-cli.exe kbd slot select 2
+.\build\release\periph-cli.exe kbd slot rename 2 "办公"
+.\build\release\periph-cli.exe kbd params set polling 2000
+.\build\release\periph-cli.exe kbd params set win_lock on
+.\build\release\periph-cli.exe kbd params set sleep off
+.\build\release\periph-cli.exe kbd actuation set "W,A,S,D" --travel 1.50 --rt on --down 0.15 --up 0.15
+.\build\release\periph-cli.exe kbd actuation deadzone --top 0.16 --bottom 0.16
+.\build\release\periph-cli.exe kbd light backlight --mode 2 --brightness 50 --color FF4F00
+.\build\release\periph-cli.exe kbd light logo --mode 3 --color FF4F00
+.\build\release\periph-cli.exe kbd light ambient TL --brightness 40
+.\build\release\periph-cli.exe kbd light custom WASD FF4F00
+.\build\release\periph-cli.exe kbd keymap set fn Q VolumeUp
+.\build\release\periph-cli.exe kbd keymap reset fn Q
+.\build\release\periph-cli.exe kbd macro set M8 1 1 "Ctrl+C" "复制"
+.\build\release\periph-cli.exe kbd keymap set fn C M8
+```
+
+- **配置和参数**　槽号从 1 到 4，槽名和宏名保存在本机。Win 锁、防误触、AI Match 使用 `win_lock`、`anti_mistouch`、`ai_match` 加 `on` 或 `off`。无冲模式 `nkro` 可选 `6`、`auto`、`all`。轮询率为 1000、2000、4000 或 8000 Hz。休眠可选 1、3、5、10、30 分钟或 `off`，从不休眠时读回 `sleep_minutes` 为 `null`。
+- **触发和灯光**　行程、RT、死区写入使用毫米，最多三位小数。选键可用单个物理键名、以逗号分隔的键名、`WASD` 或 `ALL`，逗号键写作 `COMMA`。逐键灯色在背光模式 1 下显示。环绕灯可选 BR、BL、R、L、TL、TR 或 ALL。六区原值不同时，ALL 需同时提供 `--mode`、`--brightness`、`--speed`、`--color` 和 `--colorful`，环绕灯应使用 `--colorful off`。
+- **改键和宏**　`base` 和 `fn` 分别表示基础层和 Fn 层。省略 `keymap reset` 的键名会重置整层。组合键可先保存到板载宏，再绑定该宏槽。示例中 `M8` 后两个数字依次为执行方式和次数（1～249）。六种方式见 `kbd --help`。宏不支持滚轮或以等待开头，`macro clear M8` 会清空 M8。
 
 ## 本机构建和诊断
 
