@@ -1,5 +1,7 @@
 mod buttons;
 mod controls;
+mod key_input;
+mod key_tester;
 mod keyboard;
 mod lights;
 mod macros;
@@ -57,6 +59,9 @@ fn title(text: impl Into<SharedString>, cx: &App) -> Div {
 
 pub struct Periph {
     keyboard:      keyboard::Keyboard,
+    key_tester:    key_tester::KeyTester,
+    key_input:     Option<key_input::KeyInput>,
+    test_focus:    FocusHandle,
     state:         Snapshot,
     page:          usize,
     connected:     bool,
@@ -218,17 +223,23 @@ impl Periph {
         let capture_focus = cx.focus_handle();
         cx.on_blur(&capture_focus, window, |ui, window, cx| ui.stop_recording(window, cx))
             .detach();
+        cx.bind_keys(["tab", "shift-tab"].map(|key| KeyBinding::new(key, NoAction, Some("KeyboardTest"))));
         cx.observe_window_activation(window, |ui, window, cx| {
             if !window.is_window_active() {
+                ui.key_tester.interrupt();
                 if ui.binding_focus.is_focused(window) {
                     window.blur(cx);
                 }
-                ui.stop_recording(window, cx)
+                ui.stop_recording(window, cx);
+                cx.notify();
             }
         })
         .detach();
         Self {
             keyboard: keyboard::Keyboard::new(keyboard_send, window, cx),
+            key_tester: Default::default(),
+            key_input: None,
+            test_focus: cx.focus_handle(),
             state: Snapshot::default(),
             page: 0,
             connected: false,
@@ -388,6 +399,18 @@ impl Periph {
         self.stop_recording(window, cx);
         nyui::close_dialog(window, cx);
         self.devices_open = false;
+        let key_test = keyboard && page == keyboard::TEST_PAGE;
+        if !key_test {
+            self.key_input = None;
+            self.key_tester.interrupt();
+        } else if self.key_input.is_none() {
+            self.key_input = key_input::KeyInput::start(window, cx);
+        }
+        if key_test {
+            window.focus(&self.test_focus, cx);
+        } else if self.test_focus.is_focused(window) {
+            window.blur(cx);
+        }
         if self.keyboard.active != keyboard {
             self.shortcut = None;
             self.keyboard.active = keyboard;
@@ -587,6 +610,20 @@ impl Render for Periph {
             .text_size(px(13.))
             .line_height(px(19.5))
             .text_color(colors.text)
+            .when(
+                self.keyboard.active && page == keyboard::TEST_PAGE && !self.devices_open,
+                |el| {
+                    el.key_context("KeyboardTest").capture_key_down(|event, window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "space" | "enter" | "tab")
+                            && !event.keystroke.modifiers.alt
+                            && !event.keystroke.modifiers.platform
+                        {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    })
+                },
+            )
             .child(MouseNavigation::new(
                 "page-history",
                 (self.keyboard.active, page),

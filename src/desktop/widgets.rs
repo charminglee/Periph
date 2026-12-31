@@ -12,6 +12,30 @@ pub(super) fn section(name: impl Into<SharedString>) -> Section {
     Section::new(name).py(px(18.)).px(px(20.)).gap(px(14.))
 }
 
+pub(super) fn title_help(label: &'static str, text: &'static str, cx: &App) -> gpui::base::Popover {
+    let theme = ThemeManager::current(cx);
+    let c = theme.colors;
+    gpui::base::Popover::new(label)
+        .offset(px(4.))
+        .trigger(
+            gpui::base::Button::new("help")
+                .debug_selector(|| label.to_owned())
+                .accessibility_label(label)
+                .size(px(20.))
+                .cursor_pointer()
+                .rounded(theme.metrics.radius.sm)
+                .hover(|s| s.bg(c.surface_hover))
+                .focus_visible(|s| s.shadow(theme.metrics.focus_ring(c.focus)))
+                .child(IconSource::from(IconName::Info).render(px(14.), c.text_muted)),
+        )
+        .content(move |_, _, cx| {
+            popup_menu_surface(&theme, px(0.), 1., false, hint(text, cx))
+                .debug_selector(|| format!("{label}-content"))
+                .w(px(320.))
+                .p(px(12.))
+        })
+}
+
 pub(super) fn action_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     Button::new(id).label(label).token_override(ButtonOverride {
         background: Some(rgb(0x18181B).into()),

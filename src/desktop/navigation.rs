@@ -40,6 +40,14 @@ impl Periph {
                 self.pending,
             )
         };
+        let help = if keyboard.active && keyboard.page == keyboard::TEST_PAGE {
+            Some((
+                "键盘测试说明",
+                "仅显示当前窗口收到的按键。Fn 和部分系统快捷键可能无法检测。",
+            ))
+        } else {
+            None
+        };
         let name: SharedString = match editing {
             None => heading_text.into(),
             Some(0) => "新建宏".into(),
@@ -85,11 +93,21 @@ impl Periph {
                     .flex_1()
                     .min_w_0()
                     .pl(if editing.is_some() { px(10.) } else { inset })
-                    .font_family(theme::DISPLAY)
-                    .text_size(heading.size)
-                    .line_height(heading.line_height)
-                    .font_weight(heading.weight)
-                    .child(div().min_w_0().truncate().child(name)),
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .debug_selector(|| "page-title".to_owned())
+                            .min_w_0()
+                            .truncate()
+                            .font_family(theme::DISPLAY)
+                            .text_size(heading.size)
+                            .line_height(heading.line_height)
+                            .font_weight(heading.weight)
+                            .child(name),
+                    )
+                    .when_some(help, |el, (label, text)| {
+                        el.child(div().flex_shrink_0().occlude().child(title_help(label, text, cx)))
+                    }),
             )
             .children(actions)
     }
@@ -152,6 +170,7 @@ impl Periph {
                     ui.navigate_to(&(keyboard, page), window, cx);
                 } else {
                     ui.stop_recording(window, cx);
+                    ui.key_tester.interrupt();
                     ui.devices_open = !ui.devices_open;
                     cx.notify();
                 }
@@ -242,6 +261,7 @@ impl Periph {
             let icon = match (self.keyboard.active, i) {
                 (true, 1) => IconName::SlidersHorizontal,
                 (true, 2) => IconName::ArrowUpDown,
+                (true, keyboard::TEST_PAGE) => IconName::Keyboard,
                 _ => icons[i],
             };
             gpui::base::Button::new(label)

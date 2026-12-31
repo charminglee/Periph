@@ -13,7 +13,17 @@ use vendor_atk::layout::KEYS;
 
 use super::*;
 
-pub(super) const PAGES: [&str; 7] = ["设备概览", "参数", "触发", "按键映射", "灯光", "宏", "配置文件"];
+pub(super) const PAGES: [&str; 8] = [
+    "设备概览",
+    "参数",
+    "触发",
+    "按键映射",
+    "灯光",
+    "宏",
+    "配置文件",
+    "键盘测试",
+];
+pub(super) const TEST_PAGE: usize = 7;
 
 pub(super) struct Keyboard {
     pub(super) active: bool,
@@ -268,6 +278,9 @@ impl Periph {
         cx: &mut Context<Self>,
     ) -> Div {
         let keyboard = &self.keyboard;
+        if keyboard.page == TEST_PAGE {
+            return self.key_test_page(actions, window, cx);
+        }
         let Some(state) = keyboard.snapshot.data.as_ref().filter(|_| keyboard.online()) else {
             return column().mt(px(60.)).child(
                 EmptyState::new(keyboard.subtitle())

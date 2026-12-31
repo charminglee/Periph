@@ -132,6 +132,94 @@ fn keyboard(
 }
 
 #[gpui::test]
+fn key_log_title_matches_the_onboard_profile_card(cx: &mut TestAppContext) {
+    let (_, w, _) = keyboard(cx);
+    let inset = |w: &mut VisualTestContext, bounds: gpui::Bounds<gpui::Pixels>| {
+        w.update(|window, cx| {
+            let heading = bounds.scale(window.scale_factor());
+            let surface = ThemeManager::current(cx).colors.surface;
+            let card = window
+                .painted_quads()
+                .into_iter()
+                .find(|q| q.bounds.contains(&heading.center()) && q.background.as_solid() == Some(surface))
+                .unwrap();
+            heading.origin - card.bounds.origin
+        })
+    };
+    for width in [870., 1440.] {
+        w.simulate_resize(size(px(width), px(800.)));
+        click(w, "配置文件");
+        let profile = w.debug_bounds("键盘板载配置").unwrap();
+        let expected = inset(w, profile);
+        click(w, "键盘测试");
+        let heading = w.update(|window, _| {
+            gpui::base::test_support::texts(window)
+                .into_iter()
+                .find(|text| text.text() == "按键日志")
+                .unwrap()
+                .bounds()
+        });
+        assert_eq!(inset(w, heading), expected, "width={width}");
+        assert_eq!(
+            w.debug_bounds("key-test-log").unwrap().top() - heading.bottom(),
+            px(14.)
+        );
+    }
+}
+
+#[gpui::test]
+fn key_tester_works_offline_and_keeps_test_keys_away_from_controls(cx: &mut TestAppContext) {
+    let (send, mut keyboard) = mpsc::channel(8);
+    let (view, w, mut mouse) = setup_with_devices(cx, async_channel::unbounded().1, send);
+    w.simulate_resize(size(px(870.), px(610.)));
+    click(w, "device-switcher");
+    click(w, "keyboard-device");
+    click(w, "键盘测试");
+    let title = w.debug_bounds("page-title").unwrap();
+    let help = w.debug_bounds("键盘测试说明").unwrap();
+    assert_eq!(help.left() - title.right(), px(4.));
+    assert!((help.center().y - title.center().y).abs() <= px(1.));
+    let board = w.debug_bounds("key-test-board").unwrap();
+    let log = w.debug_bounds("key-test-log").unwrap();
+    assert!(board.right() < px(870.) && board.bottom() < log.top());
+    assert!(log.bottom() < px(610.) && log.size.height >= px(30.), "{log:?}");
+    assert!(board.contains(&w.debug_bounds("key-test-NumEnter").unwrap().center()));
+    w.update(|window, cx| {
+        assert!(view.read(cx).test_focus.is_focused(window));
+        view.update(cx, |ui, cx| {
+            ui.key_tester.key(0x41, true, std::time::Instant::now());
+            cx.notify();
+        });
+    });
+    w.simulate_keystrokes("tab shift-tab space enter");
+    w.run_until_parked();
+    w.update(|window, cx| {
+        assert!(view.read(cx).test_focus.is_focused(window));
+        assert!(view.read(cx).key_tester.ticking());
+    });
+    click(w, "key-test-layout-segment-1");
+    assert!(w.debug_bounds("key-test-FN").is_some());
+    assert!(w.debug_bounds("key-test-NumEnter").is_none());
+    click(w, "key-test-clear");
+    assert!(w.debug_bounds("key-test-log").is_some());
+    click(w, "键盘测试说明");
+    assert!(w.debug_bounds("键盘测试说明-content").is_some());
+    w.simulate_keystrokes("escape");
+    w.run_until_parked();
+    assert!(w.debug_bounds("键盘测试说明-content").is_none());
+    assert!(w.debug_bounds("key-test-FN").is_some());
+    w.update(|_, cx| assert!(!view.read(cx).key_tester.ticking()));
+    w.simulate_resize(size(px(1440.), px(850.)));
+    w.run_until_parked();
+    let log = w.debug_bounds("key-test-log").unwrap();
+    assert!(w.debug_bounds("key-test-board").unwrap().right() < log.left());
+    click(w, "设备概览");
+    assert!(w.debug_bounds("keyboard-reconnect").is_some());
+    w.update(|window, cx| assert!(!view.read(cx).test_focus.is_focused(window)));
+    assert!(mouse.try_recv().is_err() && keyboard.try_recv().is_err());
+}
+
+#[gpui::test]
 fn device_switcher_keeps_views_independent_and_refreshes_both(cx: &mut TestAppContext) {
     let (send, mut commands) = mpsc::channel(8);
     let (updates, rx) = async_channel::unbounded();

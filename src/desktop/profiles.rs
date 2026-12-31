@@ -470,23 +470,6 @@ pub(super) fn library_header(name: &'static str, label: &'static str, text: &'st
         .font_weight(ty.semibold)
         .text_color(c.text)
         .child(name);
-    let help = gpui::base::Popover::new(label)
-        .offset(px(4.))
-        .trigger(
-            gpui::base::Button::new("help")
-                .debug_selector(|| label.to_owned())
-                .accessibility_label(label)
-                .size(px(20.))
-                .cursor_pointer()
-                .rounded(theme.metrics.radius.sm)
-                .hover(|s| s.bg(c.surface_hover))
-                .focus_visible(|s| s.shadow(theme.metrics.focus_ring(c.focus)))
-                .child(IconSource::from(IconName::Info).render(px(14.), c.text_muted)),
-        )
-        .content(move |_, _, cx| {
-            popup_menu_surface(&theme, px(0.), 1., false, hint(text, cx))
-                .w(px(320.))
-                .p(px(12.))
-        });
+    let help = title_help(label, text, cx);
     row().gap(px(4.)).child(heading).child(help).child(div().flex_1())
 }
