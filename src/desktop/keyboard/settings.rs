@@ -382,6 +382,7 @@ impl Periph {
                 primary_button("atk-active", "生效中")
             } else {
                 action_button(format!("atk-select-{slot}"), "切换")
+                    .on_click(cx.listener(move |ui, _, window, cx| ui.switch_slot(slot, window, cx)))
             };
             line.child(
                 div()
@@ -392,12 +393,7 @@ impl Periph {
                     .child(name.clone()),
             )
             .child(rename)
-            .child(
-                select
-                    .size(ButtonSize::Small)
-                    .disabled(active || disabled)
-                    .on_click(cx.listener(move |ui, _, window, cx| ui.switch_slot(slot, window, cx))),
-            )
+            .child(select.disabled(disabled))
         });
         column().child(card().child(header).child(column().gap(px(8.)).children(rows)))
     }

@@ -15,6 +15,7 @@ use device_core::keyboard::{
     Params,
     Rollover,
 };
+use nyui::theme::ThemeManager;
 use vendor_atk::layout::KEYS;
 
 use super::*;
@@ -561,6 +562,22 @@ fn profiles_show_only_onboard_slots_and_edit_local_names(cx: &mut TestAppContext
     click(w, "配置文件");
     assert!(w.debug_bounds("capture").is_none());
     assert!(w.debug_bounds("overwrite").is_none());
+    let active = w.debug_bounds("atk-active").unwrap();
+    let switch = w.debug_bounds("atk-select-3").unwrap();
+    w.update(|window, cx| {
+        let theme = ThemeManager::current(cx);
+        assert_eq!(active.size.height, theme.metrics.control_height);
+        assert_eq!(switch.size.height, active.size.height);
+        let bounds = active.scale(window.scale_factor());
+        assert!(
+            window
+                .painted_quads()
+                .iter()
+                .any(|q| q.bounds == bounds && q.background.as_solid() == Some(theme.colors.accent))
+        );
+    });
+    click(w, "atk-active");
+    assert!(commands.try_recv().is_err());
     click(w, "atk-rename-3");
     w.simulate_input("测试配置");
     click(w, "atk-confirm-name");
