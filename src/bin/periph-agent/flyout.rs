@@ -1,6 +1,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
+use device_core::keyboard::KeyboardSnapshot;
 use device_core::{Connection, Snapshot};
 use nyui_lite::presets::TrayFlyout;
 use nyui_lite::tokens::{Color, Shadow, ThemeTokens, TypeStyle};
@@ -8,16 +9,26 @@ use nyui_lite::ui::{Align, FontRole, ImageFit, ImageId, Length, Node, Rect, Text
 use nyui_lite::widgets::{battery_glyph, card, divider_h, flyout_shell, progress_bar, well};
 use nyui_win32::dpi::{ScreenRect, cursor_position};
 use nyui_win32::tray::{TrayEvent, TrayHandle};
-use periph::theme::{RAZER_GREEN, theme_tokens};
+use periph::theme::{ATK_ORANGE, RAZER_GREEN, theme_tokens};
 use tokio::sync::watch;
 
-use super::TrayBattery;
+use super::{TrayBattery, keyboard_tags};
 
 const MOUSE: ImageId = ImageId(1);
-const OFFLINE: ImageId = ImageId(2);
-const THUMBNAILS: [(ImageId, &[u8]); 2] = [
+const MOUSE_OFFLINE: ImageId = ImageId(2);
+const KEYBOARD: ImageId = ImageId(3);
+const KEYBOARD_OFFLINE: ImageId = ImageId(4);
+const THUMBNAILS: [(ImageId, &[u8]); 4] = [
     (MOUSE, include_bytes!("../../../assets/phantom-w-tray.png")),
-    (OFFLINE, include_bytes!("../../../assets/phantom-w-tray-offline.png")),
+    (
+        MOUSE_OFFLINE,
+        include_bytes!("../../../assets/phantom-w-tray-offline.png"),
+    ),
+    (KEYBOARD, include_bytes!("../../../assets/nothing68-tray.png")),
+    (
+        KEYBOARD_OFFLINE,
+        include_bytes!("../../../assets/nothing68-tray-offline.png"),
+    ),
 ];
 const FILL: Length = Length::Fill(1.);
 
@@ -74,6 +85,7 @@ impl Flyout {
         &mut self,
         tray: &TrayHandle,
         state: &watch::Receiver<Snapshot>,
+        keyboard: &watch::Receiver<KeyboardSnapshot>,
         changed: bool,
     ) -> io::Result<()> {
         self.window.poll()?;
@@ -91,7 +103,7 @@ impl Flyout {
             None
         };
         if anchor.is_some() || (changed && self.window.is_visible()) {
-            let root = panel(&self.theme, std::slice::from_ref(&state.borrow()));
+            let root = panel(&self.theme, std::slice::from_ref(&state.borrow()), &keyboard.borrow());
             match anchor {
                 Some(rect) => self.window.show_at(&root, rect)?,
                 None => self.window.update(&root)?,
@@ -107,10 +119,11 @@ fn mono(theme: &ThemeTokens, content: impl Into<String>) -> Text {
         .style(theme.typography.hint)
 }
 
-fn panel(theme: &ThemeTokens, devices: &[Snapshot]) -> Node {
+fn panel(theme: &ThemeTokens, devices: &[Snapshot], keyboard: &KeyboardSnapshot) -> Node {
     let mut sorted: Vec<_> = devices.iter().collect();
     sorted.sort_by_key(|s| TrayBattery::read(s).priority());
-    let online = sorted.iter().filter(|s| s.connection == Connection::Online).count();
+    let online = sorted.iter().filter(|s| s.connection == Connection::Online).count()
+        + usize::from(keyboard.connection == Connection::Online);
     let c = theme.colors;
     let header = Node::row()
         .width(FILL)
@@ -131,7 +144,7 @@ fn panel(theme: &ThemeTokens, devices: &[Snapshot]) -> Node {
                 .width(FILL),
         )
         .child(
-            mono(theme, format!("{online}/{} 在线", sorted.len()))
+            mono(theme, format!("{online}/{} 在线", sorted.len() + 1))
                 .color(c.control_thumb)
                 .node(),
         );
@@ -167,31 +180,28 @@ fn panel(theme: &ThemeTokens, devices: &[Snapshot]) -> Node {
                 .width(FILL)
                 .padding(10., 10.)
                 .gap(8.)
-                .children(sorted.into_iter().map(|s| device_card(theme, s))),
+                .children(sorted.into_iter().map(|s| mouse_card(theme, s)))
+                .child(keyboard_card(theme, keyboard)),
         )
 }
 
-fn device_card(theme: &ThemeTokens, state: &Snapshot) -> Node {
+fn device_card(theme: &ThemeTokens) -> Node {
+    card(theme)
+        .width(FILL)
+        .background(theme.colors.surface)
+        .padding(13., 13.)
+        .gap(10.)
+}
+
+fn device_title(
+    theme: &ThemeTokens,
+    brand: &str,
+    brand_color: Color,
+    connection: &str,
+    model: &str,
+    (image, opacity): (ImageId, f32),
+) -> Node {
     let c = theme.colors;
-    let online = state.connection == Connection::Online;
-    let connection = match state.connection {
-        Connection::Missing => "未检测到接收器",
-        Connection::Unresponsive => "HyperSpeed · 等待唤醒",
-        Connection::Online if state.idle => "HyperSpeed · 等待唤醒",
-        Connection::Online => "HyperSpeed · 2.4 GHz",
-    };
-    let brand = if online {
-        Color::rgb(RAZER_GREEN)
-    } else {
-        c.control_thumb
-    };
-    let (image, opacity) = if !online {
-        (OFFLINE, 0.3)
-    } else if state.idle {
-        (MOUSE, 0.65)
-    } else {
-        (MOUSE, 1.)
-    };
     let detail = |label| {
         mono(theme, label).style(TypeStyle {
             size:        10.,
@@ -202,17 +212,20 @@ fn device_card(theme: &ThemeTokens, state: &Snapshot) -> Node {
     let protocol = Node::row()
         .width(FILL)
         .gap(6.)
-        .child(detail("RAZER").weight(theme.typography.semibold).color(brand).node())
+        .child(
+            detail(brand)
+                .weight(theme.typography.semibold)
+                .color(brand_color)
+                .node(),
+        )
         .child(detail("·").color(Color::rgb(0x52525B)).node())
         .child(detail(connection).color(c.control_thumb).node().width(FILL));
-    let name = Text::new(theme, format!("{} 幻影白", state.model))
-        .font(theme, FontRole::Display)
-        .style(TypeStyle {
-            size:        13.5,
-            line_height: 19.,
-            weight:      theme.typography.semibold,
-        });
-    let title = Node::row()
+    let name = Text::new(theme, model).font(theme, FontRole::Display).style(TypeStyle {
+        size:        13.5,
+        line_height: 19.,
+        weight:      theme.typography.semibold,
+    });
+    Node::row()
         .width(FILL)
         .align(Align::Start, Align::Center)
         .gap(10.)
@@ -228,8 +241,38 @@ fn device_card(theme: &ThemeTokens, state: &Snapshot) -> Node {
                 .size(36., 36.)
                 .background(Color::rgb(0x111111))
                 .child(Node::image(image, ImageFit::Contain, opacity).size(28., 28.)),
-        );
+        )
+}
 
+fn mouse_card(theme: &ThemeTokens, state: &Snapshot) -> Node {
+    let c = theme.colors;
+    let online = state.connection == Connection::Online;
+    let connection = match state.connection {
+        Connection::Missing => "未检测到接收器",
+        Connection::Unresponsive => "HyperSpeed · 等待唤醒",
+        Connection::Online if state.idle => "HyperSpeed · 等待唤醒",
+        Connection::Online => "HyperSpeed · 2.4 GHz",
+    };
+    let brand = if online {
+        Color::rgb(RAZER_GREEN)
+    } else {
+        c.control_thumb
+    };
+    let thumbnail = if !online {
+        (MOUSE_OFFLINE, 0.3)
+    } else if state.idle {
+        (MOUSE, 0.65)
+    } else {
+        (MOUSE, 1.)
+    };
+    let title = device_title(
+        theme,
+        "RAZER",
+        brand,
+        connection,
+        &format!("{} 幻影白", state.model),
+        thumbnail,
+    );
     let battery = TrayBattery::read(state);
     let level = battery.level.unwrap_or_default();
     let (color, status) = match state.connection {
@@ -281,11 +324,7 @@ fn device_card(theme: &ThemeTokens, state: &Snapshot) -> Node {
         connection
     };
     tags = tags.child(pill(theme, last).width(Length::FillLine { min_width: 72. }));
-    card(theme)
-        .width(FILL)
-        .background(c.surface)
-        .padding(13., 13.)
-        .gap(10.)
+    device_card(theme)
         .child(
             Node::column()
                 .width(FILL)
@@ -295,6 +334,30 @@ fn device_card(theme: &ThemeTokens, state: &Snapshot) -> Node {
                 .child(progress),
         )
         .child(tags)
+}
+
+fn keyboard_card(theme: &ThemeTokens, state: &KeyboardSnapshot) -> Node {
+    let (brand, thumbnail) = if state.connection == Connection::Online {
+        (Color::rgb(ATK_ORANGE), (KEYBOARD, 1.))
+    } else {
+        (theme.colors.control_thumb, (KEYBOARD_OFFLINE, 0.3))
+    };
+    let connection = if state.connection == Connection::Online {
+        "USB · 有线连接"
+    } else {
+        "USB · 有线"
+    };
+    let title = device_title(theme, "ATK", brand, connection, vendor_atk::MODEL, thumbnail);
+    let labels = keyboard_tags(state);
+    let mut tags = Node::wrap().width(FILL).gap(6.);
+    for (index, label) in labels.iter().enumerate() {
+        let mut tag = pill(theme, label);
+        if index + 1 == labels.len() {
+            tag = tag.width(Length::FillLine { min_width: 88. });
+        }
+        tags = tags.child(tag);
+    }
+    device_card(theme).child(title).child(tags)
 }
 
 fn pill(theme: &ThemeTokens, text: impl Into<String>) -> Node {

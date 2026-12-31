@@ -6,6 +6,9 @@ use nyui_lite::ui::Size;
 
 use super::*;
 
+#[path = "../../keyboard.rs"]
+mod keyboard;
+
 fn mouse(level: u8) -> Snapshot {
     Snapshot {
         model: vendor_razer::MODEL.into(),
@@ -65,8 +68,8 @@ fn clicks_and_taskbar_restarts_cancel_pending_hover() {
     }
 }
 
-fn labels(devices: &[Snapshot]) -> Vec<Text> {
-    let root = panel(&theme_tokens(), devices);
+fn labels(devices: &[Snapshot], keyboard: &KeyboardSnapshot) -> Vec<Text> {
+    let root = panel(&theme_tokens(), devices, keyboard);
     let mut texts = Vec::new();
     layout(&root, Size::new(800., 1200.), |t, _| {
         texts.push(t.clone());
@@ -84,9 +87,9 @@ fn cards_follow_icon_priority_and_keep_brand_green_until_disconnected() {
     sleeping.idle = true;
     let mut missing = mouse(2);
     missing.connection = Connection::Missing;
-    let text = labels(&[missing, sleeping, charging, mouse(15)]);
+    let text = labels(&[missing, sleeping, charging, mouse(15)], &keyboard::snapshot());
     let strings: Vec<_> = text.iter().map(|t| t.content.as_str()).collect();
-    assert!(strings.contains(&"3/4 在线"));
+    assert!(strings.contains(&"4/5 在线"));
     let statuses: Vec<_> = strings
         .iter()
         .copied()
@@ -97,13 +100,56 @@ fn cards_follow_icon_priority_and_keep_brand_green_until_disconnected() {
     let green = Color::rgb(0x44D62C);
     assert_eq!(colors, [green, green, green, Color::rgb(0x71717A)]);
     assert!(!strings.contains(&"2%"));
-    assert_eq!(strings.last(), Some(&"未检测到接收器"));
+    assert!(strings.contains(&"未检测到接收器"));
     assert_eq!(strings.iter().filter(|s| **s == "FPS 竞技").count(), 3);
 }
 
 #[test]
+fn keyboard_reports_rt_across_all_keys_and_keeps_battery_exclusive_to_mouse() {
+    let mut state = keyboard::snapshot();
+    let text = labels(&[mouse(32)], &state);
+    let content: Vec<_> = text.iter().map(|t| t.content.as_str()).collect();
+    assert!(content.contains(&"2/2 在线"));
+    assert_eq!(content.iter().filter(|s| s.ends_with('%')).count(), 1);
+    assert!(content.ends_with(&[
+        "ATK",
+        "·",
+        "USB · 有线连接",
+        vendor_atk::MODEL,
+        "8000 Hz",
+        "RT 开启",
+        "Win 未锁",
+        "板载配置 1"
+    ]));
+    assert!(
+        text.iter()
+            .any(|t| t.content == "ATK" && t.color == Color::rgb(0xFF4F00))
+    );
+
+    let data = state.data.as_mut().unwrap();
+    data.active_slot = 4;
+    data.params.win_lock = true;
+    data.actuation.keys.get_mut("W").unwrap().rt = false;
+    state.slot_names[3] = "办公".into();
+    assert_eq!(keyboard_tags(&state), ["8000 Hz", "RT 关闭", "Win 已锁", "办公"]);
+
+    state.connection = Connection::Missing;
+    let text = labels(&[mouse(41)], &state);
+    assert!(text.iter().any(|t| t.content == "1/2 在线"));
+    assert!(
+        text.iter()
+            .any(|t| t.content == "ATK" && t.color == theme_tokens().colors.control_thumb)
+    );
+    assert!(
+        !text
+            .iter()
+            .any(|t| matches!(t.content.as_str(), "办公" | "8000 Hz" | "RT 关闭"))
+    );
+}
+
+#[test]
 fn profile_uses_the_remaining_row_or_wraps_to_the_full_track_width() {
-    let root = panel(&theme_tokens(), &[mouse(41)]);
+    let root = panel(&theme_tokens(), &[mouse(41)], &keyboard::snapshot());
     for (dpi_width, expected_y) in [(52., 139.), (150., 167.)] {
         let result = layout(&root, Size::new(800., 600.), |t, _| {
             let width = match t.content.as_str() {
@@ -114,7 +160,12 @@ fn profile_uses_the_remaining_row_or_wraps_to_the_full_track_width() {
             Ok(Size::new(width, t.style.line_height))
         })
         .unwrap();
-        let profile = result.layers.last().unwrap().bounds;
+        let profile = result
+            .layers
+            .iter()
+            .map(|item| item.bounds)
+            .find(|b| b.height == 22. && b.x + b.width == 308.)
+            .unwrap();
         assert_eq!(profile.x + profile.width, 308.);
         assert_eq!(profile.y, expected_y);
         assert_eq!(profile.height, 22.);
@@ -144,7 +195,7 @@ fn renders_at_both_scales_with_status_colored_progress() {
         (sleeping, 0xA1A1AA),
         (missing, 0x232327),
     ] {
-        let root = panel(&theme, &[device]);
+        let root = panel(&theme, &[device], &keyboard::snapshot());
         for dpi in [96, 120] {
             let frame = renderer
                 .render(&root, Size::new(800., 600.), dpi, Default::default())

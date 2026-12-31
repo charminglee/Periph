@@ -7,12 +7,13 @@ use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use device_core::keyboard::{KeyboardCommand, KeyboardSnapshot};
 use device_core::{Command, Connection, Snapshot};
 use flyout::Flyout;
 use muda::{CheckMenuItem, ContextMenu as _, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use nyui_win32::dpi::enable_per_monitor_v2;
 use nyui_win32::tray::{TrayConfig, TrayEvent, TrayHandle};
-use periph::ipc::{self, Request};
+use periph::ipc::{self, KeyboardRequest, Request};
 use periph::{launch, platform, worker};
 use tokio::sync::oneshot;
 use windows::Win32::Graphics::DirectWrite::*;
@@ -432,6 +433,33 @@ impl Alerts {
     }
 }
 
+fn keyboard_tags(state: &KeyboardSnapshot) -> Vec<String> {
+    let data = match (&state.connection, &state.data) {
+        (Connection::Missing, _) => return vec!["未连接".into()],
+        (Connection::Unresponsive, _) => return vec!["设备无响应".into()],
+        (Connection::Online, None) => return vec!["正在读取…".into()],
+        (Connection::Online, Some(data)) => data,
+    };
+    let rt = data.actuation.keys.values().any(|key| key.rt);
+    let profile = data
+        .active_slot
+        .checked_sub(1)
+        .and_then(|slot| state.slot_names.get(usize::from(slot)))
+        .cloned()
+        .unwrap_or_else(|| "配置未知".into());
+    vec![
+        format!("{} Hz", data.params.polling_hz),
+        if rt { "RT 开启" } else { "RT 关闭" }.into(),
+        if data.params.win_lock {
+            "Win 已锁"
+        } else {
+            "Win 未锁"
+        }
+        .into(),
+        profile,
+    ]
+}
+
 fn run() -> Result<()> {
     enable_per_monitor_v2();
     let Some(_lock) = launch::agent_instance()? else {
@@ -443,15 +471,19 @@ fn run() -> Result<()> {
         .enable_all()
         .build()?;
     let (queue, mut state, thread) = worker::start(true);
+    let (keyboard_queue, mut keyboard, keyboard_thread) = worker::keyboard::start(true)?;
     let mut server = runtime.spawn(ipc::serve(queue.clone(), state.clone()));
+    let mut keyboard_server = runtime.spawn(ipc::serve_keyboard(keyboard_queue.clone(), keyboard.clone()));
     let menu = Menu::new();
-    let summary = MenuItem::new("正在读取…", false, None);
+    let summary = MenuItem::new("RAZER · 正在读取…", false, None);
+    let keyboard_summary = MenuItem::new("ATK · 正在读取…", false, None);
     let open = MenuItem::new("打开 Periph", true, None);
     let refresh = MenuItem::new("刷新设备", true, None);
     let auto = CheckMenuItem::new("登录时启动", true, state.borrow().autostart, None);
     let quit = MenuItem::new("完全退出", true, None);
     menu.append_items(&[
         &summary,
+        &keyboard_summary,
         &PredefinedMenuItem::separator(),
         &open,
         &refresh,
@@ -466,6 +498,7 @@ fn run() -> Result<()> {
     let mut alerts = Alerts::default();
     let mut last_hover = Instant::now();
     let mut pending = Vec::new();
+    let mut pending_keyboard = Vec::new();
     let mut initial = true;
     loop {
         let mut msg = MSG::default();
@@ -475,7 +508,11 @@ fn run() -> Result<()> {
                 DispatchMessageW(&msg);
             }
         }
-        if thread.is_finished() || server.is_finished() {
+        if thread.is_finished()
+            || server.is_finished()
+            || keyboard_thread.is_finished()
+            || keyboard_server.is_finished()
+        {
             break;
         }
         let mut action = None;
@@ -511,7 +548,14 @@ fn run() -> Result<()> {
                     tray.notify("Periph", &e.to_string());
                 }
             } else if item.id == refresh.id() {
-                action = Some(Command::Refresh)
+                action = Some(Command::Refresh);
+                let (tx, rx) = oneshot::channel();
+                let request = KeyboardRequest::new(1, 0, KeyboardCommand::Refresh);
+                if keyboard_queue.try_send((request, tx)).is_ok() {
+                    pending_keyboard.push(rx);
+                } else {
+                    tray.notify("Periph", "键盘正在忙，请稍后重试");
+                }
             } else if item.id == auto.id() {
                 action = Some(Command::Autostart(auto.is_checked()))
             }
@@ -533,7 +577,17 @@ fn run() -> Result<()> {
             Err(oneshot::error::TryRecvError::Empty) => true,
             _ => false,
         });
-        let changed = initial || state.has_changed().unwrap_or(false);
+        pending_keyboard.retain_mut(|rx| match rx.try_recv() {
+            Ok(reply) => {
+                if let Some(error) = reply.error {
+                    tray.notify("Periph", &error);
+                }
+                false
+            },
+            Err(oneshot::error::TryRecvError::Empty) => true,
+            _ => false,
+        });
+        let changed = initial || state.has_changed().unwrap_or(false) || keyboard.has_changed().unwrap_or(false);
         if changed {
             initial = false;
             let s = state.borrow_and_update();
@@ -553,13 +607,15 @@ fn run() -> Result<()> {
                     v.polling.map_or("—".into(), |p| p.to_string())
                 ),
             };
-            summary.set_text(&status);
+            let keys = keyboard_tags(&keyboard.borrow_and_update()).join("  ·  ");
+            summary.set_text(format!("RAZER  ·  {status}"));
+            keyboard_summary.set_text(format!("ATK  ·  {}", keys.replace('&', "&&")));
             auto.set_checked(s.autostart);
             let size = tray_icon_size();
             let tooltip = if flyout.is_some() {
                 String::new()
             } else {
-                format!("{}\n{status}", s.model)
+                format!("{}\n{status}\n{}\n{keys}", s.model, vendor_atk::MODEL)
             };
             if let Err(e) = tray.update_rgba(icon(&s, size), size, size, &tooltip) {
                 eprintln!("托盘图标 {e}")
@@ -569,7 +625,7 @@ fn run() -> Result<()> {
             }
         }
         if let Some(view) = &mut flyout
-            && let Err(e) = view.poll(&tray, &state, changed)
+            && let Err(e) = view.poll(&tray, &state, &keyboard, changed)
         {
             eprintln!("托盘浮窗 {e}");
             view.hide();
@@ -582,12 +638,18 @@ fn run() -> Result<()> {
     if server.is_finished() {
         runtime.block_on(&mut server)??;
     }
+    if keyboard_server.is_finished() {
+        runtime.block_on(&mut keyboard_server)??;
+    }
     std::thread::sleep(Duration::from_millis(120));
     server.abort();
+    keyboard_server.abort();
     drop(queue);
+    drop(keyboard_queue);
     drop(tray);
     drop(runtime);
     let _ = thread.join();
+    let _ = keyboard_thread.join();
     Ok(())
 }
 
