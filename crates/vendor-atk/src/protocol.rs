@@ -14,6 +14,8 @@ use windows_sys::Win32::Devices::HumanInterfaceDevice::{
     HidP_GetCaps,
 };
 
+use crate::macros::MAX_COUNT;
+
 pub struct Interface {
     pub number:  i32,
     pub page:    u16,
@@ -76,7 +78,7 @@ fn read_report(request: &[u8]) -> Result<[u8; 385]> {
         | [0x21, 0, 0, 0, 72] => true,
         [0x02, 0x96, 0x0D, 0, 0, 0, offset @ 0..=72, 12] => offset % 12 == 0,
         [0x02, 0x96, 0x0E, 0, 0, 0, offset @ 0..=72, 4] => offset % 4 == 0,
-        [cmd @ (0x0E | 0x12), hi, lo, 28] => {
+        [cmd @ (0x0E | 0x12 | 0x1E), hi, lo, 28] => {
             let offset = u16::from_be_bytes([*hi, *lo]);
             let limit = if *cmd == 0x0E { 1810 } else { 300 };
             offset < limit && offset.is_multiple_of(28)
@@ -84,9 +86,57 @@ fn read_report(request: &[u8]) -> Result<[u8; 385]> {
         _ => false,
     };
     ensure!(allowed, "不支持的 ATK 查询 {request:02X?}");
+    Ok(output_report(request))
+}
+
+fn check_write(frame: &[u8]) -> Result<()> {
+    let allowed = match frame {
+        [3, 0x96, 0x11, _, _, _, 0..=1, 0..=2]
+        | [3, 0x96, 0x1D | 0x25, 0..=1]
+        | [3, 0x96, 0x23 | 0x46, 0..=3]
+        | [3, 0x96, 0x26, 0 | 1 | 3 | 5 | 10 | 30]
+        | [3, 0x96, 0x4D, 0..=7, 1..=6, 1..=MAX_COUNT]
+        | [3, 0x96, 0x53, 0..=5, 0..=1, 0..=100, 0..=100, _, _, _, 0..=5 | 0xF0]
+        | [3, 0x96, 0x12] => true,
+        [3, 0x96, 0x0B, a, b, c, d] => u16::from_be_bytes([*a, *b]) <= 1000 && u16::from_be_bytes([*c, *d]) <= 1000,
+        [3, 0x96, cmd @ (0x0D | 0x0E), 0, 0, 0, offset, count, op, data @ ..] => {
+            let (step, width) = if *cmd == 0x0D { (11, 2) } else { (4, 5) };
+            let last = 74 / step * step;
+            let flag = if *offset == 0 {
+                1
+            } else if *offset == last {
+                2
+            } else {
+                0
+            };
+            *count == step
+                && *op == flag
+                && *offset <= last
+                && offset.is_multiple_of(step)
+                && data.len() == usize::from((75 - offset).min(step) * width)
+        },
+        [5, 0..=1, row, col, class, id] => {
+            crate::keymap::action([*class, *id]).is_some()
+                && crate::layout::KEYS
+                    .iter()
+                    .any(|key| key.row == usize::from(*row) && key.col == usize::from(*col))
+        },
+        [7, 0x41, mode, 0, _, _, _, _, 0..=100, 0..=1] => crate::lighting::backlight_mode(*mode).is_some(),
+        [0x0F, hi, lo, len @ 1..=28, data @ ..] => {
+            let offset = u16::from_be_bytes([*hi, *lo]);
+            offset.is_multiple_of(28) && offset <= 1810 - u16::from(*len) && data.len() == usize::from(*len)
+        },
+        [0x20, 0, 0, 0, 72, data @ ..] => data.len() == 72 * 3,
+        _ => false,
+    };
+    ensure!(allowed, "拒绝未核实的 ATK 写入帧");
+    Ok(())
+}
+
+fn output_report(request: &[u8]) -> [u8; 385] {
     let mut output = [0; 385];
     output[1..=request.len()].copy_from_slice(request);
-    Ok(output)
+    output
 }
 
 fn matches_reply(request: &[u8], report: &[u8]) -> bool {
@@ -96,12 +146,21 @@ fn matches_reply(request: &[u8], report: &[u8]) -> bool {
     }
 }
 
-pub(crate) struct Transport(HidDevice);
+pub(crate) enum Transport {
+    Usb(HidDevice),
+    #[cfg(test)]
+    Replay(Box<Replay>),
+}
+
+#[cfg(test)]
+type Replay = dyn Fn(&[u8]) -> Result<[u8; 384]>;
 
 impl Transport {
-    pub fn open() -> Result<Self> {
+    pub fn open() -> Result<Option<Self>> {
         let devices = inspect()?;
-        ensure!(!devices.is_empty(), "未检测到 VELOTA NOTHING 68");
+        if devices.is_empty() {
+            return Ok(None);
+        }
         let mut candidates = devices.iter().filter(|d| d.control());
         let selected = candidates.next().context("未找到匹配的 ATK 控制接口")?;
         ensure!(candidates.next().is_none(), "存在多个相同的 ATK 控制接口");
@@ -110,26 +169,81 @@ impl Transport {
             "尚未验证 ATK 设备版本 {:04X}",
             selected.release
         );
-        Ok(Self(HidApi::new()?.open_path(&selected.path)?))
+        Ok(Some(Self::Usb(HidApi::new()?.open_path(&selected.path)?)))
     }
 
     pub fn query(&self, request: &[u8]) -> Result<[u8; 384]> {
         let output = read_report(request)?;
+        self.exchange(request, &output)
+    }
+
+    fn set(&self, frame: &[u8]) -> Result<()> {
+        // 官网只按设置命令及子命令匹配 ACK，写入的具体值由后续完整读回确认。
+        let header = match frame[0] {
+            3 => 3,
+            7 => 2,
+            _ => 1,
+        };
+        self.exchange(&frame[..header], &output_report(frame))?;
+        let delay = match frame {
+            [3, 0x96, 0x0D | 0x0E, _, _, _, _, _, 1 | 2, ..] => 200,
+            [0x20, ..] => 100,
+            _ => 0,
+        };
+        if delay > 0 && matches!(self, Self::Usb(_)) {
+            std::thread::sleep(Duration::from_millis(delay));
+        }
+        Ok(())
+    }
+
+    fn exchange(&self, request: &[u8], output: &[u8; 385]) -> Result<[u8; 384]> {
+        let device = match self {
+            Self::Usb(device) => device,
+            #[cfg(test)]
+            Self::Replay(handler) => {
+                let response = handler(&output[1..])?;
+                ensure!(matches_reply(request, &response), "离线响应不匹配");
+                return Ok(response);
+            },
+        };
         // hidapi windows-native 同步完成时返回 0，读取时已去掉编号为 0 的报告头。
-        let written = self.0.write(&output)?;
-        ensure!(matches!(written, 0 | 385), "ATK 查询发送不完整 {written}");
+        let written = device.write(output)?;
+        ensure!(matches!(written, 0 | 385), "ATK 发送不完整 {written}");
         let deadline = Instant::now() + Duration::from_secs(1);
         loop {
             let timeout = deadline.saturating_duration_since(Instant::now()).as_millis() as i32;
             ensure!(timeout > 0, "未收到匹配的 ATK 响应 {request:02X?}");
             let mut report = [0; 385];
-            let len = self.0.read_timeout(&mut report, timeout)?;
-            ensure!(len > 0, "ATK 查询超时 {request:02X?}");
+            let len = device.read_timeout(&mut report, timeout)?;
+            ensure!(len > 0, "ATK 响应超时 {request:02X?}");
             ensure!(len == 384, "ATK 输入报告长度异常 {len}");
             if matches_reply(request, &report[..len]) {
                 return Ok(report[..384].try_into()?);
             }
         }
+    }
+}
+
+impl crate::Keyboard {
+    pub(crate) fn commit(&self, slot: u8, frames: &[Vec<u8>]) -> Result<()> {
+        // 预检整个批次，避免已开始擦写时才发现后续分片不合法。
+        for frame in frames {
+            check_write(frame)?;
+        }
+        // 灯色与保存、宏分片、行程和 RT 的擦写序列中间不能插入查询。
+        for (index, frame) in frames.iter().enumerate() {
+            let continuation = match frame.as_slice() {
+                [3, 0x96, 0x0D | 0x0E, 0, 0, 0, offset, ..] => *offset != 0,
+                [0x0F, hi, lo, ..] => *hi != 0 || *lo != 0,
+                [3, 0x96, 0x12 | 0x4D, ..] => true,
+                _ => false,
+            };
+            if index == 0 || !continuation {
+                ensure!(self.active_slot()? == slot, "键盘活动槽已切换，停止写入");
+            }
+            self.transport.set(frame)?;
+        }
+        Ok(())
     }
 }
 

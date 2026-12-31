@@ -74,3 +74,26 @@ fn unknown_rt_flags_are_not_reported_as_disabled() {
     rt[0][0] = 2;
     assert!(decode(&[0; 384], &[0; 384], &[[0; 2]; MATRIX_LEN], &rt).is_err());
 }
+
+#[test]
+fn rejects_invalid_limits_and_overlapping_deadzones_before_display() {
+    let mut limits = [0; 384];
+    limits[3..15].copy_from_slice(&[3, 232, 0, 100, 0, 5, 12, 128, 0, 10, 0, 5]);
+    let valid = |limits: &[u8; 384], top: u16, bottom: u16| {
+        let mut deadzone = [0; 384];
+        deadzone[3..5].copy_from_slice(&top.to_be_bytes());
+        deadzone[5..7].copy_from_slice(&bottom.to_be_bytes());
+        decode(limits, &deadzone, &[[0; 2]; 75], &[[0; 5]; 75]).is_ok()
+    };
+    assert!(valid(&limits, 500, 500));
+    assert!(!valid(&limits, 500, 505));
+    assert!(!valid(&limits, 10, 950));
+    assert!(!valid(&limits, 0, 65535));
+    for offset in [3, 7, 9, 13] {
+        let mut invalid = limits;
+        invalid[offset..offset + 2].fill(0);
+        assert!(!valid(&invalid, 0, 0));
+    }
+    limits[5..7].copy_from_slice(&1200u16.to_be_bytes());
+    assert!(!valid(&limits, 0, 0));
+}

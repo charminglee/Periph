@@ -1,25 +1,14 @@
 use std::collections::BTreeMap;
 
-use anyhow::Result;
-use device_core::macros::key_name;
-use serde::Serialize;
+use anyhow::{Context, Result, ensure};
+use device_core::keyboard::KeyboardState;
+pub use device_core::keyboard::{Binding, Layer};
+use device_core::macros::{key_code, key_name};
 
 use super::Keyboard;
 use crate::layout::{COLS, KEYS, ROWS};
 
-#[derive(Clone, Copy, Debug)]
-pub enum Layer {
-    Base = 0,
-    Fn   = 1,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Binding {
-    pub raw:    [u8; 2],
-    pub action: Option<&'static str>,
-}
-
-fn action(raw: [u8; 2]) -> Option<&'static str> {
+pub fn action(raw: [u8; 2]) -> Option<&'static str> {
     Some(match raw {
         [0, 0] => "Disabled",
         [0, 1] => "Transparent",
@@ -78,10 +67,27 @@ fn action(raw: [u8; 2]) -> Option<&'static str> {
     })
 }
 
+pub fn parse_action(text: &str) -> Result<[u8; 2]> {
+    let text = text.trim();
+    if let Some(code) = key_code(text) {
+        return Ok([0, code]);
+    }
+    ensure!(
+        !text.contains('+'),
+        "此键盘的组合键编码尚未核实，请将组合键录入宏后绑定宏槽"
+    );
+    [0, 0x52, 0x77, 0x78, 0x7E]
+        .into_iter()
+        .flat_map(|class| (0..=u8::MAX).map(move |id| [class, id]))
+        .find(|&raw| raw != [0x7E, 64] && action(raw).is_some_and(|name| name.eq_ignore_ascii_case(text)))
+        .with_context(|| format!("不支持的键盘动作 {text}"))
+}
+
 fn read_layer(
     layer: Layer,
+    command: u8,
     mut query: impl FnMut(&[u8]) -> Result<[u8; 384]>,
-) -> Result<BTreeMap<&'static str, Binding>> {
+) -> Result<BTreeMap<String, Binding>> {
     const LAYER_BYTES: usize = ROWS * COLS * 2;
     const CHUNK: usize = 28;
 
@@ -91,7 +97,7 @@ fn read_layer(
     let mut data = Vec::new();
     for offset in (start - skip..start + LAYER_BYTES).step_by(CHUNK) {
         let [hi, lo] = (offset as u16).to_be_bytes();
-        let report = query(&[0x12, hi, lo, CHUNK as u8])?;
+        let report = query(&[command, hi, lo, CHUNK as u8])?;
         data.extend_from_slice(&report[4..4 + CHUNK]);
     }
     let mut bindings = BTreeMap::new();
@@ -99,10 +105,10 @@ fn read_layer(
         let offset = skip + (key.row * COLS + key.col) * 2;
         let raw = [data[offset], data[offset + 1]];
         bindings.insert(
-            key.name,
+            key.name.to_owned(),
             Binding {
                 raw,
-                action: action(raw),
+                action: action(raw).map(str::to_owned),
             },
         );
     }
@@ -110,8 +116,74 @@ fn read_layer(
 }
 
 impl Keyboard {
-    pub fn keymap(&self, layer: Layer) -> Result<BTreeMap<&'static str, Binding>> {
-        read_layer(layer, |request| self.transport.query(request))
+    pub fn keymap(&self, layer: Layer) -> Result<BTreeMap<String, Binding>> {
+        read_layer(layer, 0x12, |request| self.transport.query(request))
+    }
+
+    pub(crate) fn set_keymap(
+        &self,
+        current: &KeyboardState,
+        layer: Layer,
+        key: Option<&str>,
+        raw: Option<[u8; 2]>,
+    ) -> Result<()> {
+        let original = match layer {
+            Layer::Base => &current.base,
+            Layer::Fn => &current.function,
+        };
+        let mut expected = self.keymap(layer)?;
+        ensure!(expected == *original, "当前层按键已变更，请刷新后重试");
+        if let Some(key) = key {
+            ensure!(expected.contains_key(key), "未知按键 {key}");
+        }
+        if let Some(raw) = raw {
+            ensure!(raw != [0x7E, 64], "不支持绑定恢复出厂设置");
+            let name = action(raw).context("尚未核实该按键编码")?;
+            if let [0x77, index] = raw {
+                let slots = self.macros()?;
+                ensure!(slots == current.macros, "板载宏已变更，请刷新后重试");
+                ensure!(!slots[usize::from(index)].steps.is_empty(), "请先保存宏 {name}");
+            }
+            let binding = expected.get_mut(key.context("请指定按键")?).context("按键不存在")?;
+            *binding = Binding {
+                raw,
+                action: Some(name.to_owned()),
+            };
+        } else {
+            let defaults = read_layer(layer, 0x1E, |request| self.transport.query(request))?;
+            ensure!(
+                defaults.values().any(|value| value.raw != [0, 0]),
+                "未读取到有效的默认层"
+            );
+            for (name, binding) in defaults {
+                if key.is_none_or(|k| k == name) {
+                    expected.insert(name, binding);
+                }
+            }
+        }
+        if layer == Layer::Base && original.values().any(|v| v.raw == [0x52, 33]) {
+            ensure!(
+                expected.values().any(|v| v.raw == [0x52, 33]),
+                "基础层须保留至少一个 Fn 键"
+            );
+        }
+        let mut frames = Vec::new();
+        for key in &KEYS {
+            let [class, id] = expected[key.name].raw;
+            if original[key.name].raw != [class, id] {
+                ensure!(
+                    action([class, id]).is_some(),
+                    "未核实 {} 的默认键码，请保留当前设置",
+                    key.name
+                );
+                frames.push(vec![5, layer as u8, key.row as u8, key.col as u8, class, id]);
+            }
+        }
+        // 多键重置若被中断，也应先装好目标 Fn 再移除原来的 Fn。
+        frames.sort_by_key(|frame| frame[4..] != [0x52, 33]);
+        self.commit(current.active_slot, &frames)?;
+        ensure!(self.keymap(layer)? == expected, "改键后读回不一致");
+        Ok(())
     }
 }
 

@@ -25,7 +25,8 @@ fn reassembles_steps_between_reports_and_queries_only_occupied_slots() {
         }
         Ok(reply)
     })
-    .unwrap();
+    .unwrap()
+    .slots;
 
     assert_eq!(
         commands,
@@ -105,7 +106,8 @@ fn stops_after_eight_empty_slots_and_ignores_old_bytes_beyond_them() {
         }
         Ok(reply)
     })
-    .unwrap();
+    .unwrap()
+    .slots;
 
     assert_eq!(slots.len(), 8);
     assert!(
@@ -113,4 +115,35 @@ fn stops_after_eight_empty_slots_and_ignores_old_bytes_beyond_them() {
             .iter()
             .all(|m| m.steps.is_empty() && m.mode.is_none() && m.count.is_none())
     );
+}
+
+#[test]
+fn actions_have_explicit_delays_and_preserve_mouse_and_modifier_codes() -> Result<()> {
+    let bytes = encode("+Ctrl +M5 256ms 1ms -M5 -Ctrl")?;
+    assert_eq!(&bytes[..14], &[1, 2, 224, 1, 4, 1, 1, 1, 2, 0xD5, 1, 4, 2, 2]);
+    assert_eq!(&bytes[14..], &[1, 3, 0xD5, 1, 4, 1, 1, 1, 3, 224, 1, 4, 1, 1]);
+    let steps = parse_sequence("+Ctrl +M5 257ms -M5 -Ctrl")?;
+    assert_eq!(steps, decode_steps(&bytes));
+    assert_eq!(parse_sequence("A")?[1], MacroStep::DelayMs(20));
+    assert!(parse_sequence(" ").unwrap().is_empty());
+    Ok(())
+}
+
+#[test]
+fn rejects_lossy_delays_unbalanced_keys_and_oversized_sequences() {
+    assert!(parse_sequence("+A 65278ms -A").is_ok());
+    for text in [
+        "A 255ms",
+        "A 511ms",
+        "A 65280ms",
+        "A 65535ms 1ms",
+        "WheelUp",
+        "1ms A",
+        "+Shift",
+        "-M2",
+    ] {
+        assert!(parse_sequence(text).is_err(), "{text}");
+    }
+    assert!(parse_sequence(&"A ".repeat(128)).is_ok());
+    assert!(parse_sequence(&"A ".repeat(129)).is_err());
 }

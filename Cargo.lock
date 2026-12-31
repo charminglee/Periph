@@ -7693,7 +7693,6 @@ dependencies = [
  "anyhow",
  "device-core",
  "hidapi",
- "serde",
  "windows-sys 0.61.2",
 ]
 
