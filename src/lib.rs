@@ -1,6 +1,7 @@
 pub mod ipc;
 pub mod launch;
 pub mod platform;
+pub mod theme;
 pub mod worker;
 
 use anyhow::Result;
