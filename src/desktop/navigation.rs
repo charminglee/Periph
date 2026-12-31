@@ -1,5 +1,5 @@
 use nyui::windows_shell::titlebar::TitleBar;
-use peripheral_center::platform::window as placement;
+use periph::platform::window as placement;
 
 use super::*;
 

@@ -96,8 +96,8 @@ pub fn agent() -> Result<()> {
         return Err(error.into());
     }
 
-    let path = env::current_exe()?.with_file_name("agent.exe");
-    ensure!(path.is_file(), "缺少 agent.exe");
+    let path = env::current_exe()?.with_file_name("periph-agent.exe");
+    ensure!(path.is_file(), "缺少 periph-agent.exe");
     let program = HSTRING::from(path.as_os_str());
     let args = HSTRING::from(format!("--elevated={}", user_sid()?));
     with_shell(|| {
@@ -129,7 +129,7 @@ fn authorize_agent(admin: bool, request: Option<&OsStr>, elevate: impl FnOnce() 
             "请使用当前登录账户授权"
         );
     } else if !admin {
-        // 登录自启和直接运行 agent.exe 都从普通权限进入，授权前不占用设备锁。
+        // 登录自启和直接运行 periph-agent.exe 都从普通权限进入，授权前不占用设备锁。
         elevate()?;
         return Ok(false);
     }
@@ -145,8 +145,8 @@ pub fn agent_instance() -> Result<Option<InstanceGuard>> {
 }
 
 pub fn desktop() -> Result<()> {
-    let path = env::current_exe()?.with_file_name("peripheral-center.exe");
-    ensure!(path.is_file(), "缺少 peripheral-center.exe");
+    let path = env::current_exe()?.with_file_name("periph.exe");
+    ensure!(path.is_file(), "缺少 periph.exe");
     let file = BSTR::from_wide(&path.as_os_str().encode_wide().collect::<Vec<_>>());
     // 交给当前桌面的资源管理器启动，避免窗口继承托盘后台的管理员权限。
     with_shell(|| unsafe {

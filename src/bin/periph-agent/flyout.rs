@@ -8,7 +8,7 @@ use nyui_lite::ui::{Align, FontRole, ImageFit, ImageId, Length, Node, Rect, Text
 use nyui_lite::widgets::{battery_glyph, card, divider_h, flyout_shell, progress_bar, well};
 use nyui_win32::dpi::{ScreenRect, cursor_position};
 use nyui_win32::tray::{TrayEvent, TrayHandle};
-use peripheral_center::theme::theme_tokens;
+use periph::theme::theme_tokens;
 use tokio::sync::watch;
 
 use super::TrayBattery;
@@ -307,5 +307,5 @@ fn pill(theme: &ThemeTokens, text: impl Into<String>) -> Node {
 }
 
 #[cfg(test)]
-#[path = "../../tests/bin/agent/flyout.rs"]
+#[path = "../../tests/bin/periph-agent/flyout.rs"]
 mod tests;

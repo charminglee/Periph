@@ -1,5 +1,5 @@
 #![windows_subsystem = "windows"]
-#[path = "agent/flyout.rs"]
+#[path = "periph-agent/flyout.rs"]
 mod flyout;
 
 use std::mem::ManuallyDrop;
@@ -12,8 +12,8 @@ use flyout::Flyout;
 use muda::{CheckMenuItem, ContextMenu as _, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use nyui_win32::dpi::enable_per_monitor_v2;
 use nyui_win32::tray::{TrayConfig, TrayEvent, TrayHandle};
-use peripheral_center::ipc::{self, Request};
-use peripheral_center::{launch, platform, worker};
+use periph::ipc::{self, Request};
+use periph::{launch, platform, worker};
 use tokio::sync::oneshot;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::core::{Interface as _, w as ww};
@@ -604,5 +604,5 @@ fn main() {
 }
 
 #[cfg(test)]
-#[path = "../tests/bin/agent.rs"]
+#[path = "../tests/bin/periph-agent.rs"]
 mod tests;

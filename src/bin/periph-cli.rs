@@ -3,7 +3,7 @@ use device_core::{
     Command, Connection, Dimming, Dpi, Setting, Snapshot, Stages,
     lighting::{Effect, Lighting},
 };
-use peripheral_center::{
+use periph::{
     DEVICE_LOCK,
     ipc::{Client, Reply, Request},
     single_instance, worker,
@@ -122,7 +122,7 @@ fn checked(reply: Reply) -> Result<Snapshot> {
 
 async fn request(
     client: Option<&mut Client>,
-    tx: Option<&mpsc::Sender<peripheral_center::ipc::Job>>,
+    tx: Option<&mpsc::Sender<periph::ipc::Job>>,
     generation: u64,
     cmd: Command,
 ) -> Result<Reply> {
@@ -254,7 +254,7 @@ async fn main() -> Result<()> {
             c.state
         } else {
             Snapshot {
-                library: peripheral_center::platform::load_library()?.into(),
+                library: periph::platform::load_library()?.into(),
                 ..Default::default()
             }
         };
@@ -334,5 +334,5 @@ async fn main() -> Result<()> {
 }
 
 #[cfg(test)]
-#[path = "../tests/bin/peripheral-cli.rs"]
+#[path = "../tests/bin/periph-cli.rs"]
 mod tests;

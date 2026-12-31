@@ -416,8 +416,8 @@ pub fn autostart() -> bool {
 pub fn set_autostart(on: bool) -> Result<()> {
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(RUN)?;
     if on {
-        let path = std::env::current_exe()?.with_file_name("agent.exe");
-        ensure!(path.is_file(), "缺少 agent.exe");
+        let path = std::env::current_exe()?.with_file_name("periph-agent.exe");
+        ensure!(path.is_file(), "缺少 periph-agent.exe");
         key.set_value(KEY, &format!("\"{}\"", path.display()))?;
     } else if autostart() {
         key.delete_value(KEY)?;

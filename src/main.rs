@@ -9,9 +9,9 @@ use device_core::{Command, Snapshot};
 use nyui::gpui::{self, *};
 use nyui::windows_shell::instance::{InstanceAcquire, acquire_single_instance, wake_existing};
 use nyui::windows_shell::placement::apply_after_open;
-use peripheral_center::ipc::Client;
-use peripheral_center::launch;
-use peripheral_center::platform::window as placement;
+use periph::ipc::Client;
+use periph::launch;
+use periph::platform::window as placement;
 use tokio::sync::mpsc;
 
 enum RequestKind {

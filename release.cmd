@@ -9,19 +9,19 @@ set "TMP=%TEMP%"
 
 pwsh -NoLogo -NoProfile -NonInteractive -Command ^
     "$ErrorActionPreference = 'Stop';" ^
-    "$names = 'peripheral-center.exe', 'agent.exe', 'peripheral-cli.exe';" ^
+    "$names = 'periph.exe', 'periph-agent.exe', 'periph-cli.exe';" ^
     "$built = cargo build --release --workspace --locked --message-format=json-render-diagnostics | ConvertFrom-Json | Where-Object executable;" ^
     "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE };" ^
     "$files = $built | ForEach-Object { Get-Item -LiteralPath $_.executable } | Where-Object { $_.Name -in $names };" ^
     "if (!$files -or (Compare-Object $names $files.Name)) { throw 'Unexpected set of application binaries.' };" ^
     "$out = (New-Item -ItemType Directory -Path 'release' -Force).FullName;" ^
     "$targets = $names | ForEach-Object { Join-Path $out $_ };" ^
-    "foreach ($p in (Get-Process -Name 'peripheral-center', 'peripheral-cli' -ErrorAction SilentlyContinue)) {" ^
+    "foreach ($p in (Get-Process -Name 'periph', 'periph-cli' -ErrorAction SilentlyContinue)) {" ^
     "    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue;" ^
     "    try { [void]$p.WaitForExit(5000) } catch {}" ^
     "};" ^
-    "if (Get-Process -Name 'agent' -ErrorAction SilentlyContinue) {" ^
-    "    $clis = @(($files | Where-Object Name -eq 'peripheral-cli.exe').FullName, (Join-Path $out 'peripheral-cli.exe')) | Where-Object { Test-Path -LiteralPath $_ };" ^
+    "if (Get-Process -Name 'periph-agent' -ErrorAction SilentlyContinue) {" ^
+    "    $clis = @(($files | Where-Object Name -eq 'periph-cli.exe').FullName, (Join-Path $out 'periph-cli.exe')) | Where-Object { Test-Path -LiteralPath $_ };" ^
     "    foreach ($cli in $clis) {" ^
     "        try { & $cli agent quit *> $null } catch {};" ^
     "        if ($LASTEXITCODE -eq 0) { break }" ^
@@ -61,7 +61,7 @@ pwsh -NoLogo -NoProfile -NonInteractive -Command ^
     "if ($busy) { throw ('Cannot update ' + ($busy -join ', ') + '. Exit the tray app and close any open files.') };" ^
     "Copy-Item -LiteralPath $files.FullName -Destination $out -Force;" ^
     "Write-Host ('Built ' + ($names -join ', ') + ' in ' + $out);" ^
-    "Start-Process -FilePath (Join-Path $out 'peripheral-center.exe') -WorkingDirectory $out"
+    "Start-Process -FilePath (Join-Path $out 'periph.exe') -WorkingDirectory $out"
 if errorlevel 1 goto failed
 
 popd

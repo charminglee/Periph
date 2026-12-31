@@ -10,18 +10,18 @@ device-core = { path = "crates/device-core" }
 windows-sys = "0.61"
 
 [package]
-name = "peripheral-center"
+name = "periph"
 version = "0.1.0"
 edition = "2024"
 publish = false
-default-run = "peripheral-center"
+default-run = "periph"
 
 [features]
 default = ["desktop"]
 desktop = ["dep:nyui", "dep:async-channel", "dep:jiff"]
 
 [[bin]]
-name = "peripheral-center"
+name = "periph"
 path = "src/main.rs"
 required-features = ["desktop"]
 
