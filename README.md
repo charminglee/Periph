@@ -1,12 +1,14 @@
-# 外设中心
+# Periph
 
 离线管理 Windows 上通过 HyperSpeed 2.4 GHz 接收器连接的 Razer Basilisk V3 Pro 35K 幻影白。当前只匹配本机 `1532:00D7`，不依赖雷云。
 
 ## 使用
 
-打开 `release\peripheral-center.exe`。移动到其他目录时，将同目录的 `agent.exe` 和 `peripheral-cli.exe` 一起复制。首次打开会启动托盘后台，关闭窗口后托盘和后台灯效继续运行。单击托盘图标可重新打开窗口，右键菜单可刷新设备、设置登录自启或完全退出。登录自启默认关闭。
+打开 `release\periph.exe`。移动到其他目录时，将同目录的 `periph-agent.exe` 和 `periph-cli.exe` 一起复制。首次打开会启动托盘后台，关闭窗口后托盘和后台灯效继续运行。单击托盘图标可重新打开窗口，右键菜单可刷新设备、设置登录自启或完全退出。登录自启默认关闭。窗口位置保存在 `%USERPROFILE%\.periph\window.json`。
 
-托盘后台 `agent.exe` 以当前用户的管理员权限运行，方便切换配置时向管理员权限的游戏补发松开按键事件。手动启动和登录自启都可能触发 Windows 授权提示。取消后后台不会启动，可在窗口中点「刷新」重试。桌面窗口和命令行可保持普通权限。
+从旧版升级时，先在旧版托盘关闭登录自启并选择「完全退出」。首次打开 Periph 前，将原有的 `profiles.json` 和 `settings.json` 移至 `%LOCALAPPDATA%\Periph\`，将 `window.json` 移至 `%USERPROFILE%\.periph\`。目标目录已有配置时请先备份。升级后可在新托盘中重新启用登录自启。
+
+托盘后台 `periph-agent.exe` 以当前用户的管理员权限运行，方便切换配置时向管理员权限的游戏补发松开按键事件。手动启动和登录自启都可能触发 Windows 授权提示。取消后后台不会启动，可在窗口中点「刷新」重试。桌面窗口和命令行可保持普通权限。
 
 - **设备概览**　查看电量和充电状态，快捷切换已启用的 DPI 档位、轮询率及本地配置。点击停用的档位会打开「性能」页。点击电量进入「电源」查看更新时间。侧栏底部的设备菜单可设置登录自启。接收器拔出或鼠标无响应时停止写入。重新接入后从鼠标读取当前值。
 - **性能**　点击档位卡片只选中要编辑的档位。用「启用」开关停用或恢复该档，至少保留一档启用。调整 DPI 后点「保存」写入所选档位，可独立设置 X、Y 轴。支持 1～5 档及 100～35000 DPI。停用的档位保存在本机。临时 DPI 不修改档位表。轮询率手动选择 125、500 或 1000 Hz。
@@ -16,7 +18,7 @@
 
 静态和默认速度光谱循环可由设备执行。呼吸、星光、响应、潮汐、波浪、火焰、音频计等灯效由托盘后台驱动。响应效果使用目标鼠标的 Windows 按键按下事件，音频计读取默认播放设备的峰值。完全退出会停止发帧，并尝试恢复本次连接中接管前的设备预设。重连后读取设备当前设置，并重新匹配前台程序。
 
-闲置熄灯填 0 可关闭。熄屏与闲置熄灯同时生效时，两者都解除才恢复。临时熄灯不改硬件亮度，手动关灯优先。偏好存放在 `%LOCALAPPDATA%\PeripheralCenter\settings.json`，不记录电量历史。
+闲置熄灯填 0 可关闭。熄屏与闲置熄灯同时生效时，两者都解除才恢复。临时熄灯不改硬件亮度，手动关灯优先。偏好存放在 `%LOCALAPPDATA%\Periph\settings.json`，不记录电量历史。
 
 ## 按键和宏
 
@@ -45,37 +47,37 @@
 
 匹配默认忽略大小写，依次尝试完整路径、正则表达式、文件名。多条正则同时匹配时使用列表中靠前的配置。普通路径直接粘贴即可。正则在 Windows 完整路径上搜索，目录分隔符写成 `\\`，字面量句点写成 `\.`。例如 `re:\\Games\\v\d+\\game\.exe$` 可匹配 `D:\Games\v12\game.exe` 和 `D:\Games\v13\game.exe`。需要限制整条路径时用 `^` 和 `$`。
 
-本地配置和宏保存在 `%LOCALAPPDATA%\PeripheralCenter\profiles.json`。鼠标断开时仍可管理本地宏、改名、复制和编辑程序关联。
+本地配置和宏保存在 `%LOCALAPPDATA%\Periph\profiles.json`。鼠标断开时仍可管理本地宏、改名、复制和编辑程序关联。
 
 本机已验证两个已有槽位的读取、后退键临时改绑及恢复、F13 板载宏的四种播放与清理，以及前台程序匹配。已实测普通模式下滚轮模式键的短按和长按报告，以及新版后台运行时的左右连续横滚、拇指扳机 Win 按下和松开、DPI 循环。板载槽位的创建、切换、覆写、删除和未用宏批量清理已通过模拟设备测试。
 
 ## 本机构建和诊断
 
-桌面端通过 `../NyUI/crates/nyui` 引用 NyUI，构建时请把 `PeripheralCenter` 和 `NyUI` 放在同一父目录。构建需要 Windows x64、Rust MSVC 工具链、Windows SDK 和 PowerShell 7。双击根目录的 `release.cmd` 或运行 `.\release.cmd`，脚本会编译并将三个可执行文件复制到 `release\`，成功后自动启动该目录下的 `peripheral-center.exe`。如果正在使用该目录的程序，请先从托盘选择「完全退出」。
+桌面端通过 `../NyUI/crates/nyui` 引用 NyUI，构建时请把 `Periph` 和 `NyUI` 放在同一父目录。构建需要 Windows x64、Rust MSVC 工具链、Windows SDK 和 PowerShell 7。双击根目录的 `release.cmd` 或运行 `.\release.cmd`，脚本会编译并将三个可执行文件复制到 `release\`，成功后自动启动该目录下的 `periph.exe`。如果正在使用该目录的程序，请先从托盘选择「完全退出」。
 
-单独构建、测试或检查代码时，在仓库根目录运行以下命令。
+单独构建、测试或检查代码时，在仓库根目录运行以下命令。界面测试依赖 GPUI 的调试选择器，运行测试时请使用默认测试配置。
 
 ```powershell
 cargo build --release --workspace --locked
-cargo test --release --workspace --locked
+cargo test --workspace --locked
 cargo clippy --release --workspace --all-targets --locked -- -D warnings
-.\build\release\peripheral-center.exe
+.\build\release\periph.exe
 ```
 
-构建目标位于 `build\`。只编译后台和命令行可使用 `cargo build --release --locked --no-default-features --bin agent --bin peripheral-cli`。
+构建目标位于 `build\`。只编译后台和命令行可使用 `cargo build --release --locked --no-default-features --bin periph-agent --bin periph-cli`。
 
 ```powershell
-.\release\peripheral-cli.exe --help
-.\release\peripheral-cli.exe inspect
-.\release\peripheral-cli.exe info
-.\release\peripheral-cli.exe battery --watch
-.\release\peripheral-cli.exe dpi stages
-.\release\peripheral-cli.exe board
-.\release\peripheral-cli.exe profiles
-.\release\peripheral-cli.exe macros
-.\release\peripheral-cli.exe agent status
+.\release\periph-cli.exe --help
+.\release\periph-cli.exe inspect
+.\release\periph-cli.exe info
+.\release\periph-cli.exe battery --watch
+.\release\periph-cli.exe dpi stages
+.\release\periph-cli.exe board
+.\release\periph-cli.exe profiles
+.\release\periph-cli.exe macros
+.\release\periph-cli.exe agent status
 ```
 
-`board` 显示板载槽和当前按键，`profiles` 显示本地配置与程序关联，`macros` 只列出本地宏名称、编号和播放方式。命令行在后台运行时复用同一队列，未启动后台时可独立读写硬件。需要持续驱动的效果和单区预览需先打开外设中心。CLI 设置档位时使用从 1 开始的序号，JSON 中 `active` 从 0 开始。
+`board` 显示板载槽和当前按键，`profiles` 显示本地配置与程序关联，`macros` 只列出本地宏名称、编号和播放方式。命令行在后台运行时复用同一队列，未启动后台时可独立读写硬件。需要持续驱动的效果和单区预览需先打开 Periph。CLI 设置档位时使用从 1 开始的序号，JSON 中 `active` 从 0 开始。
 
 首版范围见[需求](docs/首版需求.md)。[技术方案](docs/技术方案.md)保留立项时的候选协议与计划，实际取值和测试范围见[实机验收记录](docs/首版验收记录.md)。
