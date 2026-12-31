@@ -237,6 +237,93 @@ fn device_menu_and_offline_recovery_work_at_minimum_size(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn trajectory_records_only_inside_the_active_canvas_and_works_without_a_receiver(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    w.simulate_resize(size(px(870.), px(610.)));
+    w.update(|window, cx| {
+        window.activate_window();
+        view.update(cx, |ui, cx| {
+            ui.connected = false;
+            ui.state = Snapshot::default();
+            cx.notify();
+        })
+    });
+    click(w, "鼠标测试");
+    let board = w.debug_bounds("trajectory-canvas").unwrap();
+    let distribution = w.debug_bounds("trajectory-distribution").unwrap();
+    let prompt = w.debug_bounds("trajectory-empty").unwrap();
+    let title = w.debug_bounds("page-title").unwrap();
+    let help = w.debug_bounds("鼠标测试说明").unwrap();
+    assert_eq!(help.left() - title.right(), px(4.));
+    assert!((help.center().y - title.center().y).abs() <= px(1.));
+    assert!(help.right() < w.debug_bounds("trajectory-pause").unwrap().left());
+    assert!(board.top() > w.debug_bounds("trajectory-pause").unwrap().bottom());
+    assert!(board.bottom() < px(610.) && board.size.height > px(420.), "{board:?}");
+    assert!(distribution.right() < board.right() && distribution.bottom() < board.bottom());
+    assert!(
+        prompt.center().x + px(80.) < distribution.left(),
+        "{prompt:?} {distribution:?}"
+    );
+    assert!(w.debug_bounds("trajectory-fullscreen").unwrap().right() <= px(852.));
+    let outside = w.debug_bounds("设备概览").unwrap().center();
+    w.simulate_mouse_move(outside, None, Default::default());
+    assert!(w.debug_bounds("trajectory-empty").is_some());
+    w.simulate_mouse_move(board.center(), None, Default::default());
+    w.simulate_mouse_move(prompt.center(), None, Default::default());
+    assert!(w.debug_bounds("trajectory-empty").is_none());
+    w.simulate_keystrokes("space c");
+    w.run_until_parked();
+    assert!(w.debug_bounds("trajectory-paused").is_some());
+    w.simulate_mouse_move(board.center(), None, Default::default());
+    assert!(w.debug_bounds("trajectory-empty").is_some());
+    click(w, "trajectory-pause");
+    w.simulate_mouse_move(prompt.center(), None, Default::default());
+    assert!(w.debug_bounds("trajectory-empty").is_none());
+    click(w, "trajectory-clear");
+    assert!(w.debug_bounds("trajectory-empty").is_some());
+    click(w, "trajectory-range");
+    click(w, "trajectory-ms-32");
+    w.run_until_parked();
+    assert!(w.debug_bounds("trajectory-range-menu-options").is_none());
+    click(w, "device-switcher");
+    w.simulate_keystrokes("escape space");
+    w.run_until_parked();
+    assert!(w.debug_bounds("keyboard-device").is_none());
+    assert!(w.debug_bounds("trajectory-paused").is_some());
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
+fn trajectory_fullscreen_restores_navigation_and_keeps_history(cx: &mut TestAppContext) {
+    let (_, w, mut commands) = setup(cx);
+    click(w, "鼠标测试");
+    let board = w.debug_bounds("trajectory-canvas").unwrap();
+    w.simulate_keystrokes("f11");
+    w.run_until_parked();
+    w.update(|window, _| assert!(window.is_fullscreen()));
+    assert!(w.debug_bounds("pages").is_none() && w.debug_bounds("window-close").is_none());
+    let fullscreen = w.debug_bounds("trajectory-canvas").unwrap();
+    assert!(fullscreen.left() < board.left() && fullscreen.top() < board.top());
+    click(w, "鼠标测试说明");
+    assert!(w.debug_bounds("鼠标测试说明-content").is_some());
+    w.simulate_keystrokes("escape");
+    w.run_until_parked();
+    assert!(w.debug_bounds("鼠标测试说明-content").is_none());
+    w.update(|window, _| assert!(window.is_fullscreen()));
+    w.simulate_keystrokes("tab escape");
+    w.run_until_parked();
+    assert_eq!(w.debug_bounds("trajectory-canvas").unwrap(), board);
+    assert!(w.debug_bounds("pages").is_some() && w.debug_bounds("window-close").is_some());
+    click(w, "trajectory-fullscreen");
+    side_button(w, Back, "trajectory-canvas");
+    w.update(|window, _| assert!(!window.is_fullscreen()));
+    assert!(w.debug_bounds("trajectory-canvas").is_none());
+    side_button(w, Forward, "设备概览");
+    assert_eq!(w.debug_bounds("trajectory-canvas").unwrap(), board);
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
 fn embedded_titlebar_keeps_controls_separate_from_page_actions(cx: &mut TestAppContext) {
     let (_, w, _) = setup(cx);
     w.simulate_resize(size(px(870.), px(610.)));

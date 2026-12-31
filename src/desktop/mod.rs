@@ -9,6 +9,7 @@ mod navigation;
 mod overview;
 mod profiles;
 mod theme;
+mod trajectory;
 mod widgets;
 
 use std::sync::Arc;
@@ -28,7 +29,18 @@ use widgets::*;
 
 use crate::{RequestKind, Update};
 
-const PAGES: [&str; 8] = ["设备概览", "性能", "滚轮", "按键映射", "灯光", "宏", "配置文件", "电源"];
+const PAGES: [&str; 9] = [
+    "设备概览",
+    "性能",
+    "滚轮",
+    "按键映射",
+    "灯光",
+    "宏",
+    "配置文件",
+    "电源",
+    "鼠标测试",
+];
+const TRAJECTORY_PAGE: usize = 8;
 
 fn row() -> Div {
     div().flex().items_center()
@@ -62,6 +74,7 @@ pub struct Periph {
     key_tester:    key_tester::KeyTester,
     key_input:     Option<key_input::KeyInput>,
     test_focus:    FocusHandle,
+    trajectory:    trajectory::Trajectory,
     state:         Snapshot,
     page:          usize,
     connected:     bool,
@@ -227,6 +240,7 @@ impl Periph {
         cx.observe_window_activation(window, |ui, window, cx| {
             if !window.is_window_active() {
                 ui.key_tester.interrupt();
+                ui.trajectory.interrupt();
                 if ui.binding_focus.is_focused(window) {
                     window.blur(cx);
                 }
@@ -240,6 +254,7 @@ impl Periph {
             key_tester: Default::default(),
             key_input: None,
             test_focus: cx.focus_handle(),
+            trajectory: Default::default(),
             state: Snapshot::default(),
             page: 0,
             connected: false,
@@ -406,7 +421,14 @@ impl Periph {
         } else if self.key_input.is_none() {
             self.key_input = key_input::KeyInput::start(window, cx);
         }
-        if key_test {
+        let mouse_test = !keyboard && page == TRAJECTORY_PAGE;
+        if !mouse_test && !self.keyboard.active && self.page == TRAJECTORY_PAGE {
+            self.trajectory.interrupt();
+            if window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+        }
+        if key_test || mouse_test {
             window.focus(&self.test_focus, cx);
         } else if self.test_focus.is_focused(window) {
             window.blur(cx);
@@ -532,9 +554,13 @@ impl Render for Periph {
         let online = self.state.connection == Connection::Online;
         let available = online || (self.connected && matches!(self.page, 5 | 6));
         let compact = window.viewport_size().width < px(980.);
+        let mouse_test = !self.keyboard.active && self.page == TRAJECTORY_PAGE;
+        let fullscreen = mouse_test && window.is_fullscreen();
         let mut actions = None;
         let content = if self.keyboard.active {
             self.keyboard_content(&mut actions, compact, window, cx)
+        } else if mouse_test {
+            self.trajectory_page(&mut actions, window, cx)
         } else if !available {
             column().mt(px(60.)).child(
                 EmptyState::new(self.status())
@@ -600,8 +626,16 @@ impl Render for Periph {
             .min_w_0()
             .when(page == 5 && available, |el| el.min_h_full())
             .px(px(if compact { 18. } else { 26. }))
-            .pb(px(32.))
+            .pb(px(if mouse_test { 14. } else { 32. }))
             .child(content);
+        let main = if mouse_test {
+            main.flex_1().min_h_0().into_any_element()
+        } else {
+            ScrollArea::new((section_id, page))
+                .flex_1()
+                .child(main)
+                .into_any_element()
+        };
         row()
             .relative()
             .size_full()
@@ -610,6 +644,9 @@ impl Render for Periph {
             .text_size(px(13.))
             .line_height(px(19.5))
             .text_color(colors.text)
+            .when(mouse_test, |el| {
+                el.capture_key_down(cx.listener(Self::trajectory_shortcut))
+            })
             .when(
                 self.keyboard.active && page == keyboard::TEST_PAGE && !self.devices_open,
                 |el| {
@@ -640,16 +677,16 @@ impl Render for Periph {
                     })))
                 },
             )
-            .child(self.navigation(compact, cx))
+            .when(!fullscreen, |el| el.child(self.navigation(compact, cx)))
             .child(
                 column()
                     .min_w_0()
                     .flex_1()
                     .h_full()
-                    .child(self.page_header(actions, compact, cx))
-                    .child(ScrollArea::new((section_id, page)).flex_1().child(main)),
+                    .child(self.page_header(actions, compact, fullscreen, cx))
+                    .child(main),
             )
-            .child(Self::titlebar())
+            .when(!fullscreen, |el| el.child(Self::titlebar()))
             .when_some(notice, |el, message| {
                 let view = cx.weak_entity();
                 let text = message.clone();

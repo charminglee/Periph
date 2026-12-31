@@ -18,7 +18,13 @@ impl Periph {
         )
     }
 
-    pub(super) fn page_header(&self, actions: Option<AnyElement>, compact: bool, cx: &Context<Self>) -> Div {
+    pub(super) fn page_header(
+        &self,
+        actions: Option<AnyElement>,
+        compact: bool,
+        fullscreen: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let heading = ThemeManager::current(cx).typography.heading;
         let inset = px(if compact { 18. } else { 26. });
         let keyboard = &self.keyboard;
@@ -45,6 +51,11 @@ impl Periph {
                 "键盘测试说明",
                 "仅显示当前窗口收到的按键。Fn 和部分系统快捷键可能无法检测。",
             ))
+        } else if !keyboard.active && self.page == TRAJECTORY_PAGE {
+            Some((
+                "鼠标测试说明",
+                "仅统计窗口收到的指针移动事件，忽略超过 500 ms 的间隔。系统调度也会影响结果。",
+            ))
         } else {
             None
         };
@@ -63,7 +74,7 @@ impl Periph {
             },
         };
         row()
-            .mt(CAPTION_HEIGHT)
+            .mt(if fullscreen { px(10.) } else { CAPTION_HEIGHT })
             .mb(px(10.))
             .h(HEADER_HEIGHT)
             .flex_shrink_0()
@@ -88,7 +99,7 @@ impl Periph {
             .child(
                 row()
                     .debug_selector(|| "titlebar-drag".to_owned())
-                    .window_control_area(WindowControlArea::Drag)
+                    .when(!fullscreen, |el| el.window_control_area(WindowControlArea::Drag))
                     .h_full()
                     .flex_1()
                     .min_w_0()
@@ -171,6 +182,7 @@ impl Periph {
                 } else {
                     ui.stop_recording(window, cx);
                     ui.key_tester.interrupt();
+                    ui.trajectory.interrupt();
                     ui.devices_open = !ui.devices_open;
                     cx.notify();
                 }
@@ -250,6 +262,7 @@ impl Periph {
             IconName::Code,
             IconName::List,
             IconName::Battery,
+            IconName::MousePointer,
         ];
         let (pages, current): (&[&str], _) = if self.keyboard.active {
             (&keyboard::PAGES, self.keyboard.page)
