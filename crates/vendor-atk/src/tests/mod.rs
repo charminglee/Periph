@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use device_core::keyboard::{Layer, LightZone, MacroMode, MacroStep};
+use hidapi::HidError;
+use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_DEVICE_NOT_CONNECTED};
 
 use super::*;
 
@@ -192,11 +194,81 @@ fn params_preserve_other_feature_bits_and_change_only_requested_values() -> Resu
 }
 
 #[test]
+fn restart_targets_require_the_requested_slot_and_all_writable_parameters() -> Result<()> {
+    let old = state(&replay().0)?;
+    let mut desired = old.params;
+    desired.win_lock = !desired.win_lock;
+    assert!(RestartTarget::for_command(&old, &KeyboardCommand::SelectSlot(1)).is_none());
+    assert!(RestartTarget::for_command(&old, &KeyboardCommand::SetParams(desired)).is_none());
+    desired.polling_hz = 4000;
+    let target = RestartTarget::for_command(&old, &KeyboardCommand::SetParams(desired)).unwrap();
+    let mut actual = old;
+    actual.params.polling_hz = 4000;
+    assert!(target.verify(&actual).is_err());
+    actual.params.win_lock = desired.win_lock;
+    actual.params.nkro_active = !desired.nkro_active;
+    target.verify(&actual)?;
+    actual.active_slot = 2;
+    assert!(target.verify(&actual).is_err());
+    Ok(())
+}
+
+#[test]
+fn only_disconnects_during_restart_writes_or_their_readback_are_recoverable() -> Result<()> {
+    let old = state(&replay().0)?;
+    let slot = KeyboardCommand::SelectSlot(4);
+    let rate = KeyboardCommand::SetParams(Params {
+        polling_hz: 4000,
+        ..old.params
+    });
+    let batch = KeyboardCommand::SetParams(Params {
+        win_lock: true,
+        polling_hz: 4000,
+        ..old.params
+    });
+    let lock = KeyboardCommand::SetParams(Params {
+        win_lock: true,
+        ..old.params
+    });
+    for (command, packet, writes, code, interrupted) in [
+        (&slot, [3, 0x96, 0x23], 1, ERROR_DEVICE_NOT_CONNECTED, true),
+        (&slot, [2, 0x96, 0x23], 1, ERROR_DEVICE_NOT_CONNECTED, true),
+        (&rate, [3, 0x96, 0x46], 1, ERROR_DEVICE_NOT_CONNECTED, true),
+        (&rate, [2, 0x96, 0x46], 1, ERROR_DEVICE_NOT_CONNECTED, true),
+        (&rate, [2, 0x96, 0x23], 1, ERROR_DEVICE_NOT_CONNECTED, true),
+        (&slot, [2, 0x96, 0x23], 0, ERROR_DEVICE_NOT_CONNECTED, false),
+        (&rate, [2, 0x96, 0x46], 0, ERROR_DEVICE_NOT_CONNECTED, false),
+        (&batch, [3, 0x96, 0x11], 1, ERROR_DEVICE_NOT_CONNECTED, false),
+        (&batch, [2, 0x96, 0x23], 1, ERROR_DEVICE_NOT_CONNECTED, false),
+        (&lock, [2, 0x96, 0x46], 1, ERROR_DEVICE_NOT_CONNECTED, false),
+        (&lock, [2, 0x96, 0x23], 1, ERROR_DEVICE_NOT_CONNECTED, false),
+        (&rate, [3, 0x96, 0x46], 1, ERROR_ACCESS_DENIED, false),
+    ] {
+        let (mut k, b) = replay();
+        let board = b.clone();
+        k.transport = Transport::Replay(Box::new(move |request| {
+            let mut board = board.borrow_mut();
+            let reply = board.exchange(request)?;
+            if board.writes.len() == writes && request.starts_with(&packet) {
+                return Err(HidError::from(std::io::Error::from_raw_os_error(code as i32)).into());
+            }
+            Ok(reply)
+        }));
+        let error = k.apply(&old, command).unwrap_err();
+        assert!(error.is::<HidError>());
+        assert_eq!(error.is::<WriteInterrupted>(), interrupted, "{command:?} {packet:02X?}");
+        assert_eq!(b.borrow().writes.len(), writes);
+    }
+    Ok(())
+}
+
+#[test]
 fn stale_slot_mid_batch_and_unapplied_writes_are_reported() -> Result<()> {
     let (k, b) = replay();
     let old = state(&k)?;
     b.borrow_mut().ignore_writes = true;
-    assert!(k.apply(&old, &KeyboardCommand::SelectSlot(4)).is_err());
+    let error = k.apply(&old, &KeyboardCommand::SelectSlot(4)).unwrap_err();
+    assert!(!error.is::<WriteInterrupted>());
     let mut light = old.lighting.logo.clone();
     light.brightness_percent = 77;
     let command = KeyboardCommand::SetLight {

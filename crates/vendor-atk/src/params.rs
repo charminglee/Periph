@@ -2,7 +2,7 @@ use anyhow::{Result, bail, ensure};
 use device_core::keyboard::KeyboardState;
 pub use device_core::keyboard::{Params, Rollover};
 
-use super::Keyboard;
+use super::{Keyboard, protocol};
 
 impl Keyboard {
     pub fn active_slot(&self) -> Result<u8> {
@@ -20,7 +20,7 @@ impl Keyboard {
         decode(features, read(0x1D)?, read(0x25)?, read(0x46)?, read(0x26)?)
     }
 
-    pub(crate) fn set_params(&self, current: &KeyboardState, mut desired: Params) -> Result<()> {
+    pub(crate) fn set_params(&self, current: &KeyboardState, desired: Params) -> Result<()> {
         let mut features = self.transport.query(&[2, 0x96, 0x11])?;
         let old = self.read_params(&features)?;
         ensure!(old == current.params, "键盘参数已变化，请刷新后重试");
@@ -50,7 +50,8 @@ impl Keyboard {
             );
             frames.push(vec![3, 0x96, 0x26, desired.sleep_minutes.unwrap_or(0)]);
         }
-        if desired.polling_hz != old.polling_hz {
+        let restart = desired.polling_hz != old.polling_hz;
+        if restart {
             let index = match desired.polling_hz {
                 8000 => 0,
                 4000 => 1,
@@ -61,11 +62,14 @@ impl Keyboard {
             frames.push(vec![3, 0x96, 0x46, index]);
         }
         self.commit(current.active_slot, &frames)?;
-        let actual = self.params()?;
-        desired.nkro_active = actual.nkro_active;
-        ensure!(actual == desired, "键盘参数写入后读回不一致");
-        Ok(())
+        verify(desired, protocol::after_write(self.params(), restart)?)
     }
+}
+
+pub(crate) fn verify(mut desired: Params, actual: Params) -> Result<()> {
+    desired.nkro_active = actual.nkro_active;
+    ensure!(actual == desired, "键盘参数写入后读回不一致");
+    Ok(())
 }
 
 fn decode(features: &[u8; 384], anti_mistouch: u8, ai_match: u8, rate: u8, sleep: u8) -> Result<Params> {

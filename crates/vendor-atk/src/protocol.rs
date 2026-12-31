@@ -1,11 +1,12 @@
 use std::ffi::CString;
 use std::fs::OpenOptions;
+use std::io;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
-use hidapi::{HidApi, HidDevice};
+use hidapi::{HidApi, HidDevice, HidError};
 use windows_sys::Win32::Devices::HumanInterfaceDevice::{
     HIDP_CAPS,
     HIDP_STATUS_SUCCESS,
@@ -13,8 +14,40 @@ use windows_sys::Win32::Devices::HumanInterfaceDevice::{
     HidD_GetPreparsedData,
     HidP_GetCaps,
 };
+use windows_sys::Win32::Foundation::{ERROR_DEVICE_NOT_CONNECTED, ERROR_INVALID_HANDLE, ERROR_OPERATION_ABORTED};
 
 use crate::macros::MAX_COUNT;
+
+#[derive(Debug)]
+pub struct WriteInterrupted;
+
+impl std::fmt::Display for WriteInterrupted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("键盘写入后通信中断")
+    }
+}
+
+pub(crate) fn after_write<T>(result: Result<T>, restart: bool) -> Result<T> {
+    if !restart {
+        return result;
+    }
+    let Err(error) = result else { return result };
+    let source = match error.downcast_ref::<HidError>() {
+        Some(HidError::IoError { error }) => Some(error),
+        _ => error.downcast_ref::<io::Error>(),
+    };
+    if source.is_some_and(|e| {
+        e.kind() == io::ErrorKind::TimedOut
+            || matches!(
+                e.raw_os_error().map(|code| code as u32),
+                Some(ERROR_DEVICE_NOT_CONNECTED | ERROR_INVALID_HANDLE | ERROR_OPERATION_ABORTED)
+            )
+    }) {
+        Err(error.context(WriteInterrupted))
+    } else {
+        Err(error)
+    }
+}
 
 pub struct Interface {
     pub number:  i32,
@@ -212,10 +245,16 @@ impl Transport {
         let deadline = Instant::now() + Duration::from_secs(1);
         loop {
             let timeout = deadline.saturating_duration_since(Instant::now()).as_millis() as i32;
-            ensure!(timeout > 0, "未收到匹配的 ATK 响应 {request:02X?}");
+            ensure!(
+                timeout > 0,
+                io::Error::new(io::ErrorKind::TimedOut, format!("未收到匹配的 ATK 响应 {request:02X?}"))
+            );
             let mut report = [0; 385];
             let len = device.read_timeout(&mut report, timeout)?;
-            ensure!(len > 0, "ATK 响应超时 {request:02X?}");
+            ensure!(
+                len > 0,
+                io::Error::new(io::ErrorKind::TimedOut, format!("ATK 响应超时 {request:02X?}"))
+            );
             ensure!(len == 384, "ATK 输入报告长度异常 {len}");
             if matches_reply(request, &report[..len]) {
                 return Ok(report[..384].try_into()?);
@@ -241,7 +280,8 @@ impl crate::Keyboard {
             if index == 0 || !continuation {
                 ensure!(self.active_slot()? == slot, "键盘活动槽已切换，停止写入");
             }
-            self.transport.set(frame)?;
+            let restart = matches!(frame.as_slice(), [3, 0x96, 0x23 | 0x46, _]);
+            after_write(self.transport.set(frame), restart)?;
         }
         Ok(())
     }

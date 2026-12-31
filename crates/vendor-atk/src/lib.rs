@@ -10,9 +10,41 @@ use anyhow::{Context, Result, bail, ensure};
 use device_core::keyboard::{KeyboardCommand, KeyboardState};
 pub use params::{Params, Rollover};
 use protocol::Transport;
-pub use protocol::{Interface, inspect};
+pub use protocol::{Interface, WriteInterrupted, inspect};
 
 pub const MODEL: &str = "VELOTA NOTHING 68";
+
+pub struct RestartTarget {
+    slot:   u8,
+    params: Option<Params>,
+}
+
+impl RestartTarget {
+    pub fn for_command(current: &KeyboardState, command: &KeyboardCommand) -> Option<Self> {
+        match command {
+            KeyboardCommand::SelectSlot(slot) if *slot != current.active_slot => Some(Self {
+                slot:   *slot,
+                params: None,
+            }),
+            KeyboardCommand::SetParams(params) if params.polling_hz != current.params.polling_hz => Some(Self {
+                slot:   current.active_slot,
+                params: Some(*params),
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn verify(&self, actual: &KeyboardState) -> Result<()> {
+        ensure!(
+            actual.active_slot == self.slot,
+            "键盘重连后板载配置不一致，请确认当前配置"
+        );
+        if let Some(expected) = self.params {
+            params::verify(expected, actual.params)?;
+        }
+        Ok(())
+    }
+}
 
 pub struct Keyboard {
     transport:          Transport,
@@ -87,7 +119,11 @@ impl Keyboard {
             } => self.save_macro(current, *slot, *mode, *count, sequence)?,
             _ => bail!("此命令不属于已验证的 ATK 写入操作"),
         }
-        ensure!(self.active_slot()? == slot, "写入后键盘活动槽不一致，请刷新");
+        let restart = RestartTarget::for_command(current, command).is_some();
+        ensure!(
+            protocol::after_write(self.active_slot(), restart)? == slot,
+            "写入后键盘活动槽不一致，请刷新"
+        );
         Ok(())
     }
 }
