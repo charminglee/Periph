@@ -72,6 +72,58 @@ impl Recording {
     }
 }
 
+pub(super) fn macro_card(
+    id: String,
+    name: String,
+    summary: String,
+    preview: String,
+    disabled: bool,
+    cx: &App,
+) -> gpui::base::Button {
+    let theme = ThemeManager::current(cx);
+    let c = theme.colors;
+    let metrics = &theme.metrics;
+    gpui::base::Button::new(id.clone())
+        .debug_selector(|| id.clone())
+        .accessibility_label(format!("编辑宏「{}」，{summary}", name))
+        .disabled(disabled)
+        .w_full()
+        .min_w_0()
+        .flex_col()
+        .items_stretch()
+        .gap(px(14.))
+        .px(px(20.))
+        .py(px(18.))
+        .rounded(metrics.radius.lg)
+        .border(metrics.border)
+        .border_color(c.rule)
+        .bg(c.surface)
+        .when(!disabled, |el| {
+            el.cursor_pointer()
+                .hover(|s| s.bg(c.surface_muted).border_color(c.border))
+                .active(|s| s.bg(c.surface_pressed))
+                .focus_visible(|s| s.shadow(metrics.focus_ring(c.focus)))
+        })
+        .child(
+            column()
+                .pr(metrics.control_height)
+                .gap(px(4.))
+                .child(title(name, cx).truncate())
+                .child(hint(summary, cx).truncate()),
+        )
+        .child(
+            hint(preview, cx)
+                .truncate()
+                .font_family(theme.typography.mono_family.clone())
+                .rounded(metrics.radius.sm)
+                .bg(c.canvas)
+                .border(metrics.border)
+                .border_color(c.rule)
+                .px(metrics.spacing.lg)
+                .py(metrics.spacing.md),
+        )
+}
+
 impl Periph {
     pub(super) fn load_macro(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.state.library.macro_by_id(id).ok();
@@ -89,8 +141,16 @@ impl Periph {
         cx.notify();
     }
 
+    fn active_sequence(&self) -> &Entity<TextareaState> {
+        if self.keyboard.active {
+            &self.keyboard.sequence
+        } else {
+            &self.sequence
+        }
+    }
+
     fn append_steps(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.sequence.update(cx, |state, cx| {
+        self.active_sequence().update(cx, |state, cx| {
             let current = state.value();
             let end = current.len();
             let space = if current.is_empty() || current.ends_with(char::is_whitespace) {
@@ -111,7 +171,9 @@ impl Periph {
         if !text.is_empty() {
             self.append_steps(&text, window, cx);
         }
-        self.message = Ok("录制已停止，可编辑步骤后保存".into());
+        if !self.keyboard.active {
+            self.message = Ok("录制已停止，可编辑步骤后保存".into());
+        }
         cx.notify();
     }
 
@@ -132,7 +194,9 @@ impl Periph {
             RecorderEvent::Modifiers(m) => r.modifiers(*m),
             RecorderEvent::MouseDown(button) => r.mouse(*button, true),
             RecorderEvent::MouseUp(button) => r.mouse(*button, false),
-            RecorderEvent::Scroll(y) => r.push(if *y > px(0.) { "WheelUp" } else { "WheelDown" }.into()),
+            RecorderEvent::Scroll(y) if !self.keyboard.active => {
+                r.push(if *y > px(0.) { "WheelUp" } else { "WheelDown" }.into())
+            },
             RecorderEvent::Stop => return self.stop_recording(window, cx),
             _ => return,
         }
@@ -169,7 +233,11 @@ impl Periph {
                             ),
                     )
                     .child(hint(
-                        "在此区域按键、点击或滚动。按 Esc 或切走窗口会停止录制并补齐松开动作。",
+                        if self.keyboard.active {
+                            "在此区域按键或点击鼠标。按 Esc 或切走窗口会停止录制并补齐松开动作。"
+                        } else {
+                            "在此区域按键、点击或滚动。按 Esc 或切走窗口会停止录制并补齐松开动作。"
+                        },
                         cx,
                     )),
             )
@@ -261,46 +329,15 @@ impl Periph {
                 summary.push_str(&format!(" · 板载 #{slot}"));
             }
             let preview = m.sequence.split_whitespace().collect::<Vec<_>>().join(" ");
-            let open = gpui::base::Button::new(("macro", id as usize))
-                .debug_selector(|| format!("macro-{id}"))
-                .accessibility_label(format!("编辑宏「{}」，{summary}", m.name))
-                .disabled(self.pending)
-                .w_full()
-                .min_w_0()
-                .flex_col()
-                .items_stretch()
-                .gap(px(14.))
-                .px(px(20.))
-                .py(px(18.))
-                .rounded(metrics.radius.lg)
-                .border(metrics.border)
-                .border_color(c.rule)
-                .bg(c.surface)
-                .when(!self.pending, |el| {
-                    el.cursor_pointer()
-                        .hover(|s| s.bg(c.surface_muted).border_color(c.border))
-                        .active(|s| s.bg(c.surface_pressed))
-                        .focus_visible(|s| s.shadow(metrics.focus_ring(c.focus)))
-                })
-                .child(
-                    column()
-                        .pr(metrics.control_height)
-                        .gap(px(4.))
-                        .child(title(m.name.clone(), cx).truncate())
-                        .child(hint(summary, cx).truncate()),
-                )
-                .child(
-                    hint(preview, cx)
-                        .truncate()
-                        .font_family(theme.typography.mono_family.clone())
-                        .rounded(metrics.radius.sm)
-                        .bg(c.canvas)
-                        .border(metrics.border)
-                        .border_color(c.rule)
-                        .px(metrics.spacing.lg)
-                        .py(metrics.spacing.md),
-                )
-                .on_click(cx.listener(move |ui, _, window, cx| ui.load_macro(id, window, cx)));
+            let open = macro_card(
+                format!("macro-{id}"),
+                m.name.clone(),
+                summary,
+                preview,
+                self.pending,
+                cx,
+            )
+            .on_click(cx.listener(move |ui, _, window, cx| ui.load_macro(id, window, cx)));
             div().relative().min_w_0().child(open).child(
                 div()
                     .absolute()
@@ -370,9 +407,13 @@ impl Periph {
             .child(FormField::new("播放方式", choices).label_width(px(64.)))
     }
 
-    fn step_shortcuts(&self, cx: &Context<Self>) -> Div {
-        let disabled = self.pending || self.recording.is_some();
-        let buttons = ["50ms", "150ms", "M1", "M2", "WheelUp", "WheelDown", "Ctrl+C"].map(|token| {
+    fn step_shortcuts(&self, disabled: bool, cx: &Context<Self>) -> Div {
+        let tokens = if self.keyboard.active {
+            ["50ms", "150ms", "M1", "M2", "M3", "M4", "Ctrl+C"]
+        } else {
+            ["50ms", "150ms", "M1", "M2", "WheelUp", "WheelDown", "Ctrl+C"]
+        };
+        let buttons = tokens.map(|token| {
             action_button(format!("insert-{token}"), format!("+{token}"))
                 .size(ButtonSize::Compact)
                 .disabled(disabled)
@@ -384,6 +425,53 @@ impl Periph {
             .gap(px(6.))
             .child(row().gap(px(6.)).child(hint("快捷插入", cx)).children(buttons))
             .child(hint("M1～M5 为左、右、中、后退、前进", cx))
+    }
+
+    pub(super) fn macro_steps(&self, header: Div, status: Div, cx: &mut Context<Self>) -> Card {
+        let pending = if self.keyboard.active {
+            self.keyboard.pending.is_some()
+        } else {
+            self.pending
+        };
+        let disabled = pending || self.recording.is_some();
+        let clear = Button::new("clear-sequence")
+            .label("清空")
+            .variant(ButtonVariant::Ghost)
+            .disabled(disabled || self.active_sequence().read(cx).value().is_empty())
+            .on_click(cx.listener(|ui, _, window, cx| {
+                ui.active_sequence()
+                    .update(cx, |state, cx| state.replace_all("", window, cx));
+            }));
+        let record = if self.recording.is_some() {
+            primary_button("stop-record", "停止录制")
+                .on_click(cx.listener(|ui, _, window, cx| ui.stop_recording(window, cx)))
+        } else {
+            action_button("record", "追加录制")
+                .child(StatusDot::new("record-dot", "录制").tone(StatusTone::Error))
+                .disabled(pending)
+                .on_click(cx.listener(|ui, _, window, cx| {
+                    ui.recording = Some(Recording::default());
+                    window.focus(&ui.capture_focus, cx);
+                    cx.notify();
+                }))
+        };
+        card()
+            .flex_grow_1()
+            .child(
+                row()
+                    .gap(px(10.))
+                    .child(header)
+                    .child(status)
+                    .child(clear)
+                    .child(record),
+            )
+            .when_some(self.recording.as_ref(), |card, r| card.child(self.capture_area(r, cx)))
+            .child(
+                library_editor(self.active_sequence(), "宏步骤输入框", disabled, cx)
+                    .h(px(120.))
+                    .flex_grow_1(),
+            )
+            .child(self.step_shortcuts(disabled, cx))
     }
 
     pub(super) fn macros(&self, compact: bool, cx: &mut Context<Self>) -> (Div, Div) {
@@ -430,43 +518,7 @@ impl Periph {
              宏默认保存到本机，由托盘后台执行。将配置写入板载时，会一并写入该配置绑定的宏。",
             cx,
         );
-        let clear = Button::new("clear-sequence")
-            .label("清空")
-            .variant(ButtonVariant::Ghost)
-            .disabled(disabled || text.is_empty())
-            .on_click(cx.listener(|ui, _, window, cx| {
-                ui.sequence.update(cx, |state, cx| state.replace_all("", window, cx));
-            }));
-        let record = if self.recording.is_some() {
-            primary_button("stop-record", "停止录制")
-                .on_click(cx.listener(|ui, _, window, cx| ui.stop_recording(window, cx)))
-        } else {
-            action_button("record", "追加录制")
-                .child(StatusDot::new("record-dot", "录制").tone(StatusTone::Error))
-                .disabled(self.pending)
-                .on_click(cx.listener(|ui, _, window, cx| {
-                    ui.recording = Some(Recording::default());
-                    window.focus(&ui.capture_focus, cx);
-                    cx.notify();
-                }))
-        };
-        let steps = card()
-            .flex_grow_1()
-            .child(
-                row()
-                    .gap(px(10.))
-                    .child(header)
-                    .child(status)
-                    .child(clear)
-                    .child(record),
-            )
-            .when_some(self.recording.as_ref(), |card, r| card.child(self.capture_area(r, cx)))
-            .child(
-                library_editor(&self.sequence, "宏步骤输入框", disabled, cx)
-                    .h(px(120.))
-                    .flex_grow_1(),
-            )
-            .child(self.step_shortcuts(cx));
+        let steps = self.macro_steps(header, status, cx);
         let editor = column()
             .flex_grow_1()
             .gap(px(14.))

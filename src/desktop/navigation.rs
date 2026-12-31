@@ -21,14 +21,34 @@ impl Periph {
     pub(super) fn page_header(&self, actions: Option<AnyElement>, compact: bool, cx: &Context<Self>) -> Div {
         let heading = ThemeManager::current(cx).typography.heading;
         let inset = px(if compact { 18. } else { 26. });
-        let editing = self.editing_macro.filter(|_| self.page == 5 && self.connected);
+        let keyboard = &self.keyboard;
+        let (editing, heading_text, input, pending) = if keyboard.active {
+            (
+                keyboard
+                    .editing_macro
+                    .filter(|_| keyboard.page == 5 && keyboard.online())
+                    .map(u32::from),
+                keyboard::PAGES[keyboard.page],
+                &keyboard.macro_name,
+                keyboard.pending.is_some(),
+            )
+        } else {
+            (
+                self.editing_macro.filter(|_| self.page == 5 && self.connected),
+                PAGES[self.page],
+                &self.macro_name,
+                self.pending,
+            )
+        };
         let name: SharedString = match editing {
-            None => PAGES[self.page].into(),
+            None => heading_text.into(),
             Some(0) => "新建宏".into(),
-            Some(_) => {
-                let name = self.macro_name.read(cx).value();
+            Some(id) => {
+                let name = input.read(cx).value();
                 if name.trim().is_empty() {
                     "编辑宏".into()
+                } else if keyboard.active && name.as_ref() != format!("M{id}") {
+                    format!("M{id} · {name}").into()
                 } else {
                     name
                 }
@@ -45,9 +65,13 @@ impl Periph {
                     div().pl(inset).child(
                         action_button("back-macros", "返回")
                             .icon(IconName::ChevronLeft)
-                            .disabled(self.pending || self.recording.is_some())
+                            .disabled(pending || self.recording.is_some())
                             .on_click(cx.listener(|ui, _, _, cx| {
-                                ui.editing_macro = None;
+                                if ui.keyboard.active {
+                                    ui.keyboard.editing_macro = None;
+                                } else {
+                                    ui.editing_macro = None;
+                                }
                                 cx.notify();
                             })),
                     ),
@@ -70,15 +94,40 @@ impl Periph {
             .children(actions)
     }
 
-    fn device_row(&self, popup: bool, cx: &Context<Self>) -> impl IntoElement {
+    fn device_row(&self, popup: bool, keyboard: bool, cx: &Context<Self>) -> impl IntoElement {
         let c = ThemeManager::current(cx).colors;
         let online = self.state.connection == Connection::Online;
-        let name = self.device_name();
-        let subtitle = if online { self.profile_label() } else { self.status() };
-        let id = if popup { "current-device" } else { "device-switcher" };
+        let selected = self.keyboard.active == keyboard;
+        let (name, subtitle, image) = if keyboard {
+            (
+                vendor_atk::MODEL.to_owned(),
+                self.keyboard.subtitle(),
+                self.keyboard.thumbnail.clone(),
+            )
+        } else {
+            (
+                if self.state.model.is_empty() {
+                    "Basilisk V3 Pro 35K".to_owned()
+                } else {
+                    self.device_name()
+                },
+                if online { self.profile_label() } else { self.status() },
+                self.thumbnail.clone(),
+            )
+        };
+        let id = match (popup, keyboard) {
+            (false, _) => "device-switcher",
+            (true, false) => "current-device",
+            (true, true) => "keyboard-device",
+        };
+        let battery = if !keyboard && online {
+            format!(" · 电量 {}", self.battery())
+        } else {
+            String::new()
+        };
         gpui::base::Button::new(id)
             .debug_selector(|| id.to_string())
-            .accessibility_label(format!("{name} · {subtitle} · 电量 {}", self.battery()))
+            .accessibility_label(format!("{name} · {subtitle}{battery}"))
             .flex()
             .items_center()
             .w_full()
@@ -88,6 +137,7 @@ impl Periph {
             .cursor_pointer()
             .rounded(px(if popup { 8. } else { 12. }))
             .when(!popup, |el| el.bg(c.surface).border_1().border_color(c.rule))
+            .when(popup && selected, |el| el.bg(c.surface_muted))
             .hover(move |el| {
                 if popup {
                     el.bg(c.surface_hover)
@@ -98,6 +148,11 @@ impl Periph {
             .focus_visible(|el| el.border_1().border_color(c.focus))
             .on_click(cx.listener(move |ui, _, window, cx| {
                 ui.stop_recording(window, cx);
+                if popup && !selected {
+                    nyui::close_dialog(window, cx);
+                    ui.shortcut = None;
+                    ui.keyboard.active = keyboard;
+                }
                 ui.devices_open = !popup && !ui.devices_open;
                 cx.notify()
             }))
@@ -110,7 +165,7 @@ impl Periph {
                     .p(px(2.))
                     .bg(rgb(0x111111))
                     .flex_shrink_0()
-                    .child(img(self.thumbnail.clone()).size_full().object_fit(ObjectFit::Contain)),
+                    .child(img(image).size_full().object_fit(ObjectFit::Contain)),
             )
             .child(
                 column()
@@ -128,7 +183,9 @@ impl Periph {
                     .child(
                         row()
                             .gap(px(6.))
-                            .when(online, |el| el.child(self.battery_icon(px(20.), c.success)))
+                            .when(online && !keyboard, |el| {
+                                el.child(self.battery_icon(px(20.), c.success))
+                            })
                             .child(
                                 hint(subtitle.to_owned(), cx)
                                     .min_w_0()
@@ -139,13 +196,15 @@ impl Periph {
                             ),
                     ),
             )
-            .child(
-                if popup {
-                    IconSource::from(IconName::Check).render(px(14.), c.success)
-                } else {
-                    IconSource::from(IconName::ChevronsUpDown).render(px(14.), c.on_inverse_muted)
-                },
-            )
+            .when(!popup || selected, |el| {
+                el.child(
+                    if popup {
+                        IconSource::from(IconName::Check).render(px(14.), c.success)
+                    } else {
+                        IconSource::from(IconName::ChevronsUpDown).render(px(14.), c.on_inverse_muted)
+                    },
+                )
+            })
     }
 
     pub(super) fn navigation(&self, compact: bool, cx: &Context<Self>) -> Div {
@@ -173,9 +232,18 @@ impl Periph {
             IconName::List,
             IconName::Battery,
         ];
-        let items = icons.into_iter().enumerate().map(|(i, icon)| {
-            let active = i == self.page;
-            let label = PAGES[i];
+        let (pages, current): (&[&str], _) = if self.keyboard.active {
+            (&keyboard::PAGES, self.keyboard.page)
+        } else {
+            (&PAGES, self.page)
+        };
+        let items = pages.iter().enumerate().map(|(i, &label)| {
+            let active = i == current;
+            let icon = match (self.keyboard.active, i) {
+                (true, 1) => IconName::SlidersHorizontal,
+                (true, 2) => IconName::ArrowUpDown,
+                _ => icons[i],
+            };
             gpui::base::Button::new(label)
                 .debug_selector(|| label.to_owned())
                 .accessibility_label(label)
@@ -230,44 +298,37 @@ impl Periph {
             )
             .child(div().flex_1())
             .child(
-                column()
-                    .mx(px(12.))
-                    .gap(px(8.))
-                    .when(self.devices_open, |el| {
-                        el.on_mouse_down_out(cx.listener(|ui, _, _, cx| {
-                            ui.devices_open = false;
-                            cx.notify()
-                        }))
-                        .on_key_down(cx.listener(|ui, event: &KeyDownEvent, _, cx| {
-                            if event.keystroke.key == "escape" {
+                div().relative().mx(px(12.)).h(px(60.)).flex_shrink_0().child(
+                    column()
+                        .absolute()
+                        .bottom_0()
+                        .w_full()
+                        .occlude()
+                        .gap(px(8.))
+                        .when(self.devices_open, |el| {
+                            el.on_mouse_down_out(cx.listener(|ui, _, _, cx| {
                                 ui.devices_open = false;
                                 cx.notify()
-                            }
-                        }))
-                        .child(
-                            Card::new()
-                                .p(px(6.))
-                                .gap(px(4.))
-                                .rounded(px(12.))
-                                .shadow(vec![
-                                    BoxShadow::new(px(0.), px(12.), Hsla::from(rgb(0)).opacity(0.55))
-                                        .blur_radius(px(32.)),
-                                ])
-                                .bg(rgb(0x161619))
-                                .border_color(c.border)
-                                .child(
-                                    row()
-                                        .pl(px(8.))
-                                        .justify_between()
-                                        .child(hint(
-                                            if self.state.connection == Connection::Online {
-                                                "已连接设备"
-                                            } else {
-                                                "设备状态"
-                                            },
-                                            cx,
-                                        ))
-                                        .child(
+                            }))
+                            .on_key_down(cx.listener(|ui, event: &KeyDownEvent, _, cx| {
+                                if event.keystroke.key == "escape" {
+                                    ui.devices_open = false;
+                                    cx.notify()
+                                }
+                            }))
+                            .child(
+                                Card::new()
+                                    .p(px(6.))
+                                    .gap(px(4.))
+                                    .rounded(px(12.))
+                                    .shadow(vec![
+                                        BoxShadow::new(px(0.), px(12.), Hsla::from(rgb(0)).opacity(0.55))
+                                            .blur_radius(px(32.)),
+                                    ])
+                                    .bg(rgb(0x161619))
+                                    .border_color(c.border)
+                                    .child(
+                                        row().pl(px(8.)).justify_between().child(hint("设备状态", cx)).child(
                                             Button::new("devices-refresh")
                                                 .variant(ButtonVariant::Ghost)
                                                 .size(ButtonSize::Small)
@@ -276,29 +337,33 @@ impl Periph {
                                                     foreground: Some(c.text_muted),
                                                     ..Default::default()
                                                 })
-                                                .disabled(self.pending)
-                                                .on_click(cx.listener(|ui, _, _, cx| ui.submit(Command::Refresh, cx))),
+                                                .disabled(self.pending || self.keyboard.pending.is_some())
+                                                .on_click(cx.listener(|ui, _, _, cx| ui.refresh_devices(cx))),
                                         ),
-                                )
-                                .child(self.device_row(true, cx))
-                                .child(Divider::new())
-                                .child(
-                                    row()
-                                        .justify_between()
-                                        .px(px(8.))
-                                        .py(px(4.))
-                                        .child(hint("登录自启", cx))
-                                        .child(switch(
-                                            "auto",
-                                            "登录自启",
-                                            self.state.autostart,
-                                            !self.connected || self.pending,
-                                            cx.listener(|ui, on: &bool, _, cx| ui.submit(Command::Autostart(*on), cx)),
-                                        )),
-                                ),
-                        )
-                    })
-                    .child(self.device_row(false, cx)),
+                                    )
+                                    .child(self.device_row(true, false, cx))
+                                    .child(self.device_row(true, true, cx))
+                                    .child(Divider::new())
+                                    .child(
+                                        row()
+                                            .justify_between()
+                                            .px(px(8.))
+                                            .py(px(4.))
+                                            .child(hint("登录自启", cx))
+                                            .child(switch(
+                                                "auto",
+                                                "登录自启",
+                                                self.state.autostart,
+                                                !self.connected || self.pending,
+                                                cx.listener(|ui, on: &bool, _, cx| {
+                                                    ui.submit(Command::Autostart(*on), cx)
+                                                }),
+                                            )),
+                                    ),
+                            )
+                        })
+                        .child(self.device_row(false, self.keyboard.active, cx)),
+                ),
             )
     }
 }

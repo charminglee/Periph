@@ -23,6 +23,7 @@ use super::{Field, Periph, config};
 
 mod buttons;
 mod controls;
+mod keyboard;
 mod library;
 mod lights;
 
@@ -91,11 +92,19 @@ fn setup_with_updates(
     cx: &mut TestAppContext,
     updates: async_channel::Receiver<crate::Update>,
 ) -> (Entity<Periph>, &mut VisualTestContext, mpsc::Receiver<(u64, Command)>) {
+    setup_with_devices(cx, updates, mpsc::channel(8).0)
+}
+
+fn setup_with_devices(
+    cx: &mut TestAppContext,
+    updates: async_channel::Receiver<crate::Update>,
+    keyboard_send: mpsc::Sender<(u64, device_core::keyboard::KeyboardCommand)>,
+) -> (Entity<Periph>, &mut VisualTestContext, mpsc::Receiver<(u64, Command)>) {
     cx.update(|cx| nyui::init(config(), cx).unwrap());
     let (send, commands) = mpsc::channel(8);
     let mut view = None;
     let (_, w) = cx.add_window_view(|window, cx| {
-        let periph = cx.new(|cx| Periph::new(send, updates, window, cx));
+        let periph = cx.new(|cx| Periph::new(send, updates, keyboard_send, window, cx));
         view = Some(periph.clone());
         Root::new(periph, window, cx)
     });

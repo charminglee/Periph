@@ -4,12 +4,13 @@ use std::time::Duration;
 
 use desktop::Periph;
 use device_core::buttons::Action;
+use device_core::keyboard::{KeyboardCommand, KeyboardSnapshot};
 use device_core::profiles::Edit;
 use device_core::{Command, Snapshot};
 use nyui::gpui::{self, *};
 use nyui::windows_shell::instance::{InstanceAcquire, acquire_single_instance, wake_existing};
 use nyui::windows_shell::placement::apply_after_open;
-use periph::ipc::Client;
+use periph::ipc::{Client, KeyboardClient};
 use periph::launch;
 use periph::platform::window as placement;
 use tokio::sync::mpsc;
@@ -24,10 +25,20 @@ enum Update {
     State(Snapshot),
     Result(Snapshot, Result<String, String>, RequestKind),
     Disconnected(String),
+    Keyboard(Box<KeyboardSnapshot>),
+    KeyboardResult(Box<KeyboardSnapshot>, Result<String, String>, Option<u8>),
+    KeyboardDisconnected(String),
     Quit,
 }
 
-fn background() -> (mpsc::Sender<(u64, Command)>, async_channel::Receiver<Update>) {
+struct Background {
+    mouse:    mpsc::Sender<(u64, Command)>,
+    keyboard: mpsc::Sender<(u64, KeyboardCommand)>,
+    updates:  async_channel::Receiver<Update>,
+}
+
+fn background() -> Background {
+    let (keyboard, keyboard_requests) = mpsc::channel(8);
     let (tx, requests) = mpsc::channel::<(u64, Command)>(8);
     let (out, rx) = async_channel::unbounded();
     std::thread::spawn(move || {
@@ -35,9 +46,84 @@ fn background() -> (mpsc::Sender<(u64, Command)>, async_channel::Receiver<Update
             .enable_all()
             .build()
             .unwrap();
-        runtime.block_on(sync_agent(requests, out));
+        runtime.block_on(async {
+            tokio::join!(sync_agent(requests, out.clone()), sync_keyboard(keyboard_requests, out));
+        });
     });
-    (tx, rx)
+    Background {
+        mouse: tx,
+        keyboard,
+        updates: rx,
+    }
+}
+
+async fn sync_keyboard(mut requests: mpsc::Receiver<(u64, KeyboardCommand)>, out: async_channel::Sender<Update>) {
+    loop {
+        let mut client = match KeyboardClient::connect().await {
+            Ok(client) => client,
+            Err(e) => {
+                let event = Update::KeyboardDisconnected(format!("键盘后台连接失败 {e:#}"));
+                if out.send(event).await.is_err() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(1200)).await;
+                if requests.is_closed() {
+                    return;
+                }
+                continue;
+            },
+        };
+        if client.command(0, KeyboardCommand::Refresh).await.is_ok() {
+            if out
+                .send(Update::Keyboard(Box::new(client.state.clone())))
+                .await
+                .is_err()
+            {
+                return;
+            }
+            loop {
+                let event = tokio::select! {
+                    update = client.update() => {
+                        if update.is_err() { break; }
+                        Update::Keyboard(Box::new(client.state.clone()))
+                    }
+                    job = requests.recv() => {
+                        let Some((generation, command)) = job else { return };
+                        let (message, saved) = match &command {
+                            KeyboardCommand::Refresh => ("键盘已刷新", None),
+                            KeyboardCommand::RenameSlot { .. } => ("配置名称已保存到本机", None),
+                            KeyboardCommand::SaveMacro { slot, sequence, .. } => {
+                                let message = if sequence.trim().is_empty() {
+                                    "板载宏已清空"
+                                } else {
+                                    "板载宏已保存并读回"
+                                };
+                                (message, Some(*slot))
+                            },
+                            KeyboardCommand::SelectSlot(_) => ("已切换板载配置", None),
+                            _ => ("已写入键盘并读回", None),
+                        };
+                        let Ok(reply) = client.command(generation, command).await else { break };
+                        let result = reply.error.map_or_else(|| Ok(message.to_owned()), Err);
+                        Update::KeyboardResult(Box::new(reply.state), result, saved)
+                    }
+                };
+                if out.send(event).await.is_err() {
+                    return;
+                }
+            }
+        }
+        if out
+            .send(Update::KeyboardDisconnected(
+                "键盘后台连接已断开，请刷新确认状态".into(),
+            ))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }
 
 async fn sync_agent(mut requests: mpsc::Receiver<(u64, Command)>, out: async_channel::Sender<Update>) {
@@ -173,8 +259,8 @@ fn main() -> std::io::Result<()> {
                     placement::save(window, cx);
                     true
                 });
-                let (send, updates) = background();
-                cx.new(|cx| Periph::new(send, updates, window, cx))
+                let background = background();
+                cx.new(|cx| Periph::new(background.mouse, background.updates, background.keyboard, window, cx))
             })
             .detach_and_log_err(cx);
             cx.activate(true);

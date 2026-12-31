@@ -22,7 +22,7 @@ const CALLOUTS: [(Key, f32, f32, f32, f32); 13] = [
     (Key::Dpi, 338., 534., 430., 196.),
 ];
 
-fn binding_group(name: &'static str, cx: &App) -> Div {
+pub(super) fn binding_group(name: &'static str, cx: &App) -> Div {
     column().gap(px(6.)).child(
         div()
             .text_size(px(11.))
@@ -295,11 +295,13 @@ impl Periph {
                         })),
                 );
             }
-            body = body.child(binding_group(name, cx).child(
-                choice_group(format!("assign-{name}"), name, choices, window, cx)
-                    .flex_wrap()
-                    .gap(px(7.)),
-            ));
+            body = body.child(
+                binding_group(name, cx).child(
+                    choice_group(format!("assign-{name}"), name, choices, window, cx)
+                        .flex_wrap()
+                        .gap(px(7.)),
+                ),
+            );
         }
         body
     }
@@ -340,7 +342,7 @@ impl Periph {
         cx.notify();
     }
 
-    fn shortcut_recorder(&self, disabled: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn shortcut_recorder(&self, disabled: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = ThemeManager::current(cx);
         let c = theme.colors;
         let m = &theme.metrics;
@@ -454,29 +456,35 @@ impl Periph {
                         cx,
                     ))
                 })
-                .child(binding_group("键盘", cx).child(input_row(
-                    self.shortcut_recorder(disabled, window, cx),
-                    action_button("set-key", "绑定按键或组合键")
-                        .disabled(disabled || self.shortcut.is_none() || self.binding_focus.is_focused(window))
-                        .on_click(cx.listener(|ui, _, _, cx| {
-                            if let Some(shortcut) = ui.shortcut {
-                                ui.assign(Action::Keyboard(shortcut), cx);
-                            }
-                        })),
-                )))
-                .child(binding_group("DPI", cx).child(input_row(
-                    TextInput::new(&self.clutch_dpi).surface(Surface::Inverse).into_any_element(),
-                    action_button("set-clutch", "按住切换 DPI")
-                        .disabled(disabled)
-                        .on_click(cx.listener(|ui, _, _, cx| {
-                            if let Ok(v) = ui.clutch_dpi.read(cx).value().trim().parse() {
-                                ui.assign(Action::Clutch(Dpi { x: v, y: v }), cx)
-                            } else {
-                                ui.message = Err("请填写 100～35000 之间的 DPI".into());
-                                cx.notify()
-                            }
-                        })),
-                ))),
+                .child(
+                    binding_group("键盘", cx).child(input_row(
+                        self.shortcut_recorder(disabled, window, cx),
+                        action_button("set-key", "绑定按键或组合键")
+                            .disabled(disabled || self.shortcut.is_none() || self.binding_focus.is_focused(window))
+                            .on_click(cx.listener(|ui, _, _, cx| {
+                                if let Some(shortcut) = ui.shortcut {
+                                    ui.assign(Action::Keyboard(shortcut), cx);
+                                }
+                            })),
+                    )),
+                )
+                .child(
+                    binding_group("DPI", cx).child(input_row(
+                        TextInput::new(&self.clutch_dpi)
+                            .surface(Surface::Inverse)
+                            .into_any_element(),
+                        action_button("set-clutch", "按住切换 DPI")
+                            .disabled(disabled)
+                            .on_click(cx.listener(|ui, _, _, cx| {
+                                if let Ok(v) = ui.clutch_dpi.read(cx).value().trim().parse() {
+                                    ui.assign(Action::Clutch(Dpi { x: v, y: v }), cx)
+                                } else {
+                                    ui.message = Err("请填写 100～35000 之间的 DPI".into());
+                                    cx.notify()
+                                }
+                            })),
+                    )),
+                ),
         )
     }
 }

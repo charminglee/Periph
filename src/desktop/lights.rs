@@ -15,7 +15,7 @@ const EFFECTS: [(Effect, &str); 9] = [
     (Audio, "音频计"),
 ];
 
-fn color(input: &Entity<InputState>, cx: &App) -> Option<u32> {
+pub(super) fn color(input: &Entity<InputState>, cx: &App) -> Option<u32> {
     let value = input.read(cx).value();
     let text = value.trim();
     let text = text.strip_prefix('#').unwrap_or(text);

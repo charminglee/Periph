@@ -1,5 +1,6 @@
 mod buttons;
 mod controls;
+mod keyboard;
 mod lights;
 mod macros;
 mod navigation;
@@ -55,6 +56,7 @@ fn title(text: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 pub struct Periph {
+    keyboard:      keyboard::Keyboard,
     state:         Snapshot,
     page:          usize,
     connected:     bool,
@@ -62,6 +64,7 @@ pub struct Periph {
     message:       Result<String, String>,
     send:          mpsc::Sender<(u64, Command)>,
     mouse:         Arc<Image>,
+    razer_logo:    Arc<Image>,
     thumbnail:     Arc<Image>,
     devices_open:  bool,
     fields:        Vec<NumberField>,
@@ -95,6 +98,7 @@ impl Periph {
     pub fn new(
         send: mpsc::Sender<(u64, Command)>,
         updates: async_channel::Receiver<Update>,
+        keyboard_send: mpsc::Sender<(u64, device_core::keyboard::KeyboardCommand)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -108,10 +112,17 @@ impl Periph {
                                 cx.quit();
                                 return;
                             },
+                            Update::Keyboard(state) => ui.sync_keyboard(*state, None, None, window, cx),
+                            Update::KeyboardResult(state, result, slot) => {
+                                ui.sync_keyboard(*state, Some(result), slot, window, cx)
+                            },
+                            Update::KeyboardDisconnected(reason) => ui.disconnect_keyboard(reason, window, cx),
                             Update::Disconnected(reason) => {
-                                nyui::close_dialog(window, cx);
-                                ui.stop_recording(window, cx);
-                                ui.devices_open = false;
+                                if !ui.keyboard.active {
+                                    nyui::close_dialog(window, cx);
+                                    ui.stop_recording(window, cx);
+                                    ui.devices_open = false;
+                                }
                                 ui.connected = false;
                                 ui.pending = false;
                                 ui.state = Snapshot::default();
@@ -133,7 +144,8 @@ impl Periph {
                                     cx,
                                 );
                                 if !ui.pending {
-                                    if matches!(ui.page, 3 | 5 | 6)
+                                    if !ui.keyboard.active
+                                        && matches!(ui.page, 3 | 5 | 6)
                                         && let Err(error) = &message
                                     {
                                         let error = error.clone();
@@ -216,6 +228,7 @@ impl Periph {
         })
         .detach();
         Self {
+            keyboard: keyboard::Keyboard::new(keyboard_send, window, cx),
             state: Snapshot::default(),
             page: 0,
             connected: false,
@@ -226,6 +239,10 @@ impl Periph {
             thumbnail: Arc::new(Image::from_bytes(
                 ImageFormat::Png,
                 include_bytes!("../../assets/phantom-w-500.png").to_vec(),
+            )),
+            razer_logo: Arc::new(Image::from_bytes(
+                ImageFormat::Png,
+                include_bytes!("../../assets/razer-wordmark.png").to_vec(),
             )),
             mouse: Arc::new(Image::from_bytes(
                 ImageFormat::Jpeg,
@@ -278,7 +295,7 @@ impl Periph {
         let switched =
             current != prev.current_profile || (library.manual != prev.library.manual && current == library.manual);
         if library_changed || switched {
-            if library_changed || self.page == 6 {
+            if !self.keyboard.active && (library_changed || self.page == 6) {
                 nyui::close_dialog(window, cx);
             }
             if let Some(id) = self.renaming
@@ -311,12 +328,14 @@ impl Periph {
             && id != 0
             && self.state.library.macro_by_id(id).is_err()
         {
-            self.stop_recording(window, cx);
+            if !self.keyboard.active {
+                self.stop_recording(window, cx);
+            }
             self.editing_macro = None;
         }
         let v = &self.state.values;
         let profile_changed = reset || switched || self.state.board.active != prev.board.active;
-        if profile_changed {
+        if profile_changed && !self.keyboard.active {
             self.shortcut = None;
             if self.binding_focus.is_focused(window) {
                 window.blur(cx);
@@ -365,7 +384,11 @@ impl Periph {
         self.stop_recording(window, cx);
         nyui::close_dialog(window, cx);
         self.devices_open = false;
-        self.page = page;
+        if self.keyboard.active {
+            self.keyboard.page = page;
+        } else {
+            self.page = page;
+        }
         cx.notify();
     }
 
@@ -479,7 +502,9 @@ impl Render for Periph {
         let available = online || (self.connected && matches!(self.page, 5 | 6));
         let compact = window.viewport_size().width < px(980.);
         let mut actions = None;
-        let content = if !available {
+        let content = if self.keyboard.active {
+            self.keyboard_content(&mut actions, compact, window, cx)
+        } else if !available {
             column().mt(px(60.)).child(
                 EmptyState::new(self.status())
                     .image(
@@ -504,7 +529,7 @@ impl Render for Periph {
                         Button::new("reconnect")
                             .label("刷新")
                             .disabled(self.pending)
-                            .on_click(cx.listener(|ui, _, _, cx| ui.submit(Command::Refresh, cx))),
+                            .on_click(cx.listener(|ui, _, _, cx| ui.refresh_devices(cx))),
                     ),
             )
         } else {
@@ -527,16 +552,22 @@ impl Render for Periph {
             }
         };
         let notice = self.message.as_ref().ok().filter(|text| {
-            !text.is_empty()
+            !self.keyboard.active
+                && !text.is_empty()
                 && self.connected
                 && !self.pending
                 && self.state.library_error.is_none()
                 && self.state.error.is_none()
         });
+        let (section_id, page, available) = if self.keyboard.active {
+            ("keyboard-content", self.keyboard.page, self.keyboard.online())
+        } else {
+            ("content", self.page, available)
+        };
         let main = column()
             .w_full()
             .min_w_0()
-            .when(self.page == 5 && available, |el| el.min_h_full())
+            .when(page == 5 && available, |el| el.min_h_full())
             .px(px(if compact { 18. } else { 26. }))
             .pb(px(32.))
             .child(content);
@@ -555,7 +586,7 @@ impl Render for Periph {
                     .flex_1()
                     .h_full()
                     .child(self.page_header(actions, compact, cx))
-                    .child(ScrollArea::new(("content", self.page)).flex_1().child(main)),
+                    .child(ScrollArea::new((section_id, page)).flex_1().child(main)),
             )
             .child(Self::titlebar())
             .when_some(notice, |el, message| {

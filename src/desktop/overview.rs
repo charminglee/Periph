@@ -1,7 +1,16 @@
 use device_core::profiles::Edit;
-use periph::theme::RAZER_GREEN;
 
 use super::*;
+
+pub(super) fn device_info(compact: bool, wordmark: impl IntoElement+Styled) -> Div {
+    column()
+        .flex_1()
+        .min_w_0()
+        .self_start()
+        .items_start()
+        .pt(px(if compact { 27. } else { 23.5 }))
+        .child(wordmark.h(px(14.)).mb(px(2.)))
+}
 
 impl Periph {
     pub(super) fn overview(&self, compact: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -26,60 +35,59 @@ impl Periph {
             .px(px(if compact { 24. } else { 34. }))
             .py(px(26.))
             .child(
-                column()
-                    .flex_1()
-                    .min_w_0()
-                    .items_start()
-                    .child(
-                        hint("RAZER", cx)
-                            .font_family(mono.clone())
-                            .line_height(px(18.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(RAZER_GREEN)),
+                device_info(
+                    compact,
+                    img(self.razer_logo.clone())
+                        .object_fit(ObjectFit::Contain)
+                        .id("razer-wordmark")
+                        .debug_selector(|| "razer-wordmark".to_owned())
+                        .role(Role::Image)
+                        .aria_label("RAZER")
+                        .w(px(89.)),
+                )
+                .child(
+                    div()
+                        .mt(px(10.))
+                        .mb(px(8.))
+                        .font_family(theme::DISPLAY)
+                        .text_size(px(model_size))
+                        .line_height(relative(1.2))
+                        .font_weight(FontWeight::BOLD)
+                        .child(self.device_name()),
+                )
+                .child(
+                    hint(
+                        if self.state.idle {
+                            "HyperSpeed · 等待唤醒"
+                        } else {
+                            "HyperSpeed · 2.4 GHz"
+                        },
+                        cx,
                     )
-                    .child(
-                        div()
-                            .mt(px(10.))
-                            .mb(px(8.))
-                            .font_family(theme::DISPLAY)
-                            .text_size(px(model_size))
-                            .line_height(relative(1.2))
-                            .font_weight(FontWeight::BOLD)
-                            .child(self.device_name()),
-                    )
-                    .child(
-                        hint(
-                            if self.state.idle {
-                                "HyperSpeed · 等待唤醒"
-                            } else {
-                                "HyperSpeed · 2.4 GHz"
-                            },
-                            cx,
-                        )
-                        .font_family(mono.clone())
-                        .text_size(px(14.))
-                        .line_height(px(21.)),
-                    )
-                    .child(
-                        gpui::base::Button::new("go-power")
-                            .accessibility_label(format!(
-                                "电量 {}，{}，查看电源设置",
-                                self.battery(),
-                                self.charging_status()
-                            ))
-                            .debug_selector(|| "go-power".to_string())
-                            .flex()
-                            .flex_col()
-                            .items_start()
-                            .w_full()
-                            .max_w(px(280.))
-                            .mt(px(28.))
-                            .cursor_pointer()
-                            .rounded(px(8.))
-                            .focus_visible(|el| el.shadow(theme.metrics.focus_ring(c.focus)))
-                            .on_click(cx.listener(|ui, _, window, cx| ui.navigate(7, window, cx)))
-                            .child(self.battery_meter(cx)),
-                    ),
+                    .font_family(mono.clone())
+                    .text_size(px(14.))
+                    .line_height(px(21.)),
+                )
+                .child(
+                    gpui::base::Button::new("go-power")
+                        .accessibility_label(format!(
+                            "电量 {}，{}，查看电源设置",
+                            self.battery(),
+                            self.charging_status()
+                        ))
+                        .debug_selector(|| "go-power".to_string())
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .w_full()
+                        .max_w(px(280.))
+                        .mt(px(28.))
+                        .cursor_pointer()
+                        .rounded(px(8.))
+                        .focus_visible(|el| el.shadow(theme.metrics.focus_ring(c.focus)))
+                        .on_click(cx.listener(|ui, _, window, cx| ui.navigate(7, window, cx)))
+                        .child(self.battery_meter(cx)),
+                ),
             )
             .child(
                 img(self.mouse.clone())
@@ -132,92 +140,27 @@ impl Periph {
             .collect::<Vec<_>>();
         let profile = choice_group("overview-profile", "切换配置", buttons, window, cx);
         let detail = |text| hint(text, cx).font_family(mono.clone()).text_color(c.on_inverse_muted);
-        let metric = |id: &'static str,
-                      page,
-                      label: &'static str,
-                      value: String,
-                      unit: Option<Div>,
-                      extra: Option<Div>,
-                      controls: AnyElement| {
-            column()
-                .id(id)
-                .debug_selector(|| id.to_owned())
-                .role(Role::Button)
-                .aria_label(label)
-                .tab_index(0)
-                .cursor_pointer()
-                .rounded(theme.metrics.radius.lg)
-                .bg(c.surface)
-                .border_1()
-                .border_color(c.rule)
-                .hover(|el| el.border_color(c.border).bg(rgb(0x151518)))
-                .focus_visible(|el| el.shadow(theme.metrics.focus_ring(c.focus)))
-                .on_click(cx.listener(move |ui, _, window, cx| ui.navigate(page, window, cx)))
-                .px(px(22.))
-                .py(px(18.))
-                .gap(px(10.))
-                .child(
-                    row()
-                        .justify_between()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(c.text_muted)
-                                .child(label),
-                        )
-                        .children(extra),
-                )
-                .child(
-                    row()
-                        .flex_wrap()
-                        .justify_between()
-                        .gap(px(16.))
-                        .child(
-                            row()
-                                .min_w_0()
-                                .max_w_full()
-                                .items_baseline()
-                                .gap(px(10.))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .font_family(theme::DISPLAY)
-                                        .text_size(px(if id == "go-profiles" { 24. } else { 26. }))
-                                        .line_height(relative(1.1))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(value),
-                                )
-                                .children(unit),
-                        )
-                        .child(controls),
-                )
-        };
         column()
             .gap(px(12.))
             .child(hero.mb(px(2.)))
             .child(metric(
-                "go-dpi",
-                1,
-                "灵敏度",
+                ("go-dpi", 1, "灵敏度"),
                 v.dpi.map_or("—".into(), |d| d.to_string()),
                 Some(detail("DPI".into())),
                 None,
                 self.stage_choices(true, cx).into_any_element(),
+                cx,
             ))
             .child(metric(
-                "go-polling",
-                1,
-                "轮询率",
+                ("go-polling", 1, "轮询率"),
                 v.polling.map_or("—".into(), |p| p.to_string()),
                 Some(detail("Hz".into())),
                 None,
                 polling.gap(px(6.)).flex_wrap().into_any_element(),
+                cx,
             ))
             .child(metric(
-                "go-profiles",
-                6,
-                "当前配置",
+                ("go-profiles", 6, "当前配置"),
                 self.profile_label().to_owned(),
                 None,
                 self.state.board.active.map(|s| detail(format!("板载槽 {s}"))),
@@ -227,6 +170,72 @@ impl Periph {
                     .gap(px(6.))
                     .flex_wrap()
                     .into_any_element(),
+                cx,
             ))
     }
+}
+
+pub(super) fn metric(
+    (id, page, label): (&'static str, usize, &'static str),
+    value: String,
+    unit: Option<Div>,
+    extra: Option<Div>,
+    controls: AnyElement,
+    cx: &Context<Periph>,
+) -> Stateful<Div> {
+    let theme = ThemeManager::current(cx);
+    let c = theme.colors;
+    column()
+        .id(id)
+        .debug_selector(|| id.to_owned())
+        .role(Role::Button)
+        .aria_label(label)
+        .tab_index(0)
+        .cursor_pointer()
+        .rounded(theme.metrics.radius.lg)
+        .bg(c.surface)
+        .border_1()
+        .border_color(c.rule)
+        .hover(|el| el.border_color(c.border).bg(rgb(0x151518)))
+        .focus_visible(|el| el.shadow(theme.metrics.focus_ring(c.focus)))
+        .on_click(cx.listener(move |ui, _, window, cx| ui.navigate(page, window, cx)))
+        .px(px(22.))
+        .py(px(18.))
+        .gap(px(10.))
+        .child(
+            row()
+                .justify_between()
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(c.text_muted)
+                        .child(label),
+                )
+                .children(extra),
+        )
+        .child(
+            row()
+                .flex_wrap()
+                .justify_between()
+                .gap(px(16.))
+                .child(
+                    row()
+                        .min_w_0()
+                        .max_w_full()
+                        .items_baseline()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_family(theme::DISPLAY)
+                                .text_size(px(if id == "go-profiles" { 24. } else { 26. }))
+                                .line_height(relative(1.1))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(value),
+                        )
+                        .children(unit),
+                )
+                .child(controls),
+        )
 }
