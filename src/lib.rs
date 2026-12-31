@@ -15,3 +15,7 @@ pub fn single_instance(name: &str) -> Result<Option<InstanceGuard>> {
         _ => None,
     })
 }
+
+#[cfg(test)]
+#[path = "tests/keyboard.rs"]
+mod keyboard_sample;

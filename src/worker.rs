@@ -12,6 +12,7 @@ use std::{
 use tokio::sync::{mpsc, watch};
 use vendor_razer::{MODEL, Mouse};
 
+pub mod keyboard;
 mod lamps;
 mod playback;
 mod profiles;
@@ -285,7 +286,7 @@ pub fn start(background: bool) -> (mpsc::Sender<Job>, watch::Receiver<Snapshot>,
             player: playback::Player::default(),
             switching: profiles::Switching::default(),
         };
-        let mut topology = platform::TOPOLOGY.load(Relaxed);
+        let mut topology = platform::MOUSE_TOPOLOGY.load(Relaxed);
         let mut idle = 0;
         let mut next_scan = Instant::now();
         let mut next_motion = next_scan;
@@ -295,7 +296,7 @@ pub fn start(background: bool) -> (mpsc::Sender<Job>, watch::Receiver<Snapshot>,
         let mut failures = 0;
         loop {
             let now = Instant::now();
-            let serial = platform::TOPOLOGY.load(Relaxed);
+            let serial = platform::MOUSE_TOPOLOGY.load(Relaxed);
             if serial != topology {
                 topology = serial;
                 device.disconnect(Connection::Missing, None);

@@ -2,6 +2,7 @@ use std::ptr::null_mut;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
+use device_core::keyboard::{KeyboardCommand, KeyboardSnapshot};
 use device_core::{Command, Snapshot};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -17,19 +18,20 @@ use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use crate::launch::user_sid;
 
 const NAME: &str = r"\\.\pipe\Periph.v2";
-const VERSION: u8 = 3;
+const KEYBOARD_NAME: &str = r"\\.\pipe\Periph.Keyboard.v4";
+const VERSION: u8 = 4;
 const MAX_FRAME: usize = 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
-pub struct Request {
-    version: u8,
-    pub id: u64,
+pub struct Request<C=Command> {
+    version:        u8,
+    pub id:         u64,
     pub generation: u64,
-    pub command: Command,
+    pub command:    C,
 }
 
-impl Request {
-    pub fn new(id: u64, generation: u64, command: Command) -> Self {
+impl<C> Request<C> {
+    pub fn new(id: u64, generation: u64, command: C) -> Self {
         Self {
             version: VERSION,
             id,
@@ -40,15 +42,15 @@ impl Request {
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct Reply {
-    version: u8,
-    pub id: u64,
-    pub state: Snapshot,
+pub struct Reply<S=Snapshot> {
+    version:   u8,
+    pub id:    u64,
+    pub state: S,
     pub error: Option<String>,
 }
 
-impl Reply {
-    pub fn new(id: u64, state: Snapshot, error: Option<String>) -> Self {
+impl<S> Reply<S> {
+    pub fn new(id: u64, state: S, error: Option<String>) -> Self {
         Self {
             version: VERSION,
             id,
@@ -58,10 +60,13 @@ impl Reply {
     }
 }
 
-pub type Job = (Request, oneshot::Sender<Reply>);
-pub type Queue = mpsc::Sender<Job>;
+pub type Job<C=Command, S=Snapshot> = (Request<C>, oneshot::Sender<Reply<S>>);
+pub type Queue<C=Command, S=Snapshot> = mpsc::Sender<Job<C, S>>;
+pub type KeyboardRequest = Request<KeyboardCommand>;
+pub type KeyboardReply = Reply<KeyboardSnapshot>;
+pub type KeyboardQueue = Queue<KeyboardCommand, KeyboardSnapshot>;
 
-async fn send(stream: &mut (impl AsyncWrite + Unpin), value: &impl Serialize) -> Result<()> {
+async fn send(stream: &mut (impl AsyncWrite+Unpin), value: &impl Serialize) -> Result<()> {
     let data = serde_json::to_vec(value)?;
     ensure!(data.len() <= MAX_FRAME, "消息过长");
     stream.write_u32_le(data.len() as u32).await?;
@@ -69,7 +74,7 @@ async fn send(stream: &mut (impl AsyncWrite + Unpin), value: &impl Serialize) ->
     Ok(())
 }
 
-async fn receive<T: DeserializeOwned>(stream: &mut (impl AsyncRead + Unpin)) -> Result<T> {
+async fn receive<T: DeserializeOwned>(stream: &mut (impl AsyncRead+Unpin)) -> Result<T> {
     let len = stream.read_u32_le().await? as usize;
     ensure!(len <= MAX_FRAME, "消息过长");
     let mut bytes = vec![0; len];
@@ -82,13 +87,7 @@ fn create(name: &str, first: bool) -> Result<NamedPipeServer> {
     let access = HSTRING::from(format!("D:P(A;;GRGW;;;{})S:(ML;;NWNR;;;ME)", user_sid()?));
     unsafe {
         let mut descriptor = null_mut();
-        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            access.as_ptr(),
-            1,
-            &mut descriptor,
-            null_mut(),
-        ) == 0
-        {
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(access.as_ptr(), 1, &mut descriptor, null_mut()) == 0 {
             return Err(std::io::Error::last_os_error().into());
         }
         let mut attrs = SECURITY_ATTRIBUTES {
@@ -105,16 +104,16 @@ fn create(name: &str, first: bool) -> Result<NamedPipeServer> {
     }
 }
 
-async fn session(
+async fn session<C: DeserializeOwned, S: Clone+Serialize>(
     pipe: NamedPipeServer,
-    queue: Queue,
-    mut state: watch::Receiver<Snapshot>,
+    queue: Queue<C, S>,
+    mut state: watch::Receiver<S>,
 ) -> Result<()> {
     let (mut read, mut write) = tokio::io::split(pipe);
     let initial = state.borrow_and_update().clone();
     send(&mut write, &Reply::new(0, initial, None)).await?;
     loop {
-        let incoming = receive::<Request>(&mut read);
+        let incoming = receive::<Request<C>>(&mut read);
         tokio::pin!(incoming);
         let request = loop {
             tokio::select! {
@@ -127,10 +126,7 @@ async fn session(
                 }
             }
         };
-        ensure!(
-            request.version == VERSION && request.id > 0,
-            "IPC 版本或请求 ID 无效"
-        );
+        ensure!(request.version == VERSION && request.id > 0, "IPC 版本或请求 ID 无效");
         let (tx, rx) = oneshot::channel();
         queue
             .send((request, tx))
@@ -141,10 +137,22 @@ async fn session(
 }
 
 pub async fn serve(queue: Queue, state: watch::Receiver<Snapshot>) -> Result<()> {
-    let mut pipe = create(NAME, true)?;
+    serve_pipe(NAME, queue, state).await
+}
+
+pub async fn serve_keyboard(queue: KeyboardQueue, state: watch::Receiver<KeyboardSnapshot>) -> Result<()> {
+    serve_pipe(KEYBOARD_NAME, queue, state).await
+}
+
+async fn serve_pipe<C, S>(name: &str, queue: Queue<C, S>, state: watch::Receiver<S>) -> Result<()>
+where
+    C: DeserializeOwned+Send+'static,
+    S: Clone+Serialize+Send+Sync+'static,
+{
+    let mut pipe = create(name, true)?;
     loop {
         pipe.connect().await?;
-        let next = create(NAME, false)?;
+        let next = create(name, false)?;
         let tx = queue.clone();
         let rx = state.clone();
         tokio::spawn(async move {
@@ -156,17 +164,54 @@ pub async fn serve(queue: Queue, state: watch::Receiver<Snapshot>) -> Result<()>
     }
 }
 
-pub struct Client {
-    pipe: tokio::io::WriteHalf<NamedPipeClient>,
-    events: mpsc::Receiver<Result<Reply>>,
-    pub state: Snapshot,
-    next: u64,
+pub type Client = DeviceClient<Command, Snapshot>;
+pub type KeyboardClient = DeviceClient<KeyboardCommand, KeyboardSnapshot>;
+
+enum Transport<C, S> {
+    Pipe {
+        pipe:   tokio::io::WriteHalf<NamedPipeClient>,
+        events: mpsc::Receiver<Result<Reply<S>>>,
+    },
+    Direct(Queue<C, S>),
+}
+
+pub struct DeviceClient<C, S> {
+    transport: Transport<C, S>,
+    pub state: S,
+    next:      u64,
 }
 
 impl Client {
     pub async fn connect() -> Result<Self> {
-        let mut pipe = ClientOptions::new().open(NAME)?;
-        let hello: Reply = timeout(Duration::from_secs(3), receive(&mut pipe)).await??;
+        Self::from_pipe(ClientOptions::new().open(NAME)?).await
+    }
+}
+
+impl KeyboardClient {
+    pub async fn connect() -> Result<Self> {
+        Self::from_pipe(ClientOptions::new().open(KEYBOARD_NAME)?).await
+    }
+
+    pub async fn connect_or_direct() -> Result<Self> {
+        match ClientOptions::new().open(KEYBOARD_NAME) {
+            Ok(pipe) => Self::from_pipe(pipe).await,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let (queue, state, _) = crate::worker::keyboard::start(false)?;
+                let initial = state.borrow().clone();
+                Ok(Self {
+                    transport: Transport::Direct(queue),
+                    state:     initial,
+                    next:      1,
+                })
+            },
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+impl<C: Serialize, S: Clone+DeserializeOwned+Send+'static> DeviceClient<C, S> {
+    async fn from_pipe(mut pipe: NamedPipeClient) -> Result<Self> {
+        let hello: Reply<S> = timeout(Duration::from_secs(3), receive(&mut pipe)).await??;
         ensure!(
             hello.version == VERSION && hello.id == 0,
             "后台版本不兼容，请退出旧版托盘后台再启动 Periph"
@@ -175,7 +220,10 @@ impl Client {
         let (tx, events) = mpsc::channel(8);
         tokio::spawn(async move {
             loop {
-                let reply = receive::<Reply>(&mut reader).await;
+                let reply = tokio::select! {
+                    _ = tx.closed() => break,
+                    reply = receive::<Reply<S>>(&mut reader) => reply,
+                };
                 let failed = reply.is_err();
                 if tx.send(reply).await.is_err() || failed {
                     break;
@@ -183,24 +231,44 @@ impl Client {
             }
         });
         Ok(Self {
-            pipe,
-            events,
-            state: hello.state,
-            next: 1,
+            transport: Transport::Pipe { pipe, events },
+            state:     hello.state,
+            next:      1,
         })
     }
+
     pub async fn update(&mut self) -> Result<()> {
-        let event = self.events.recv().await.context("后台已退出")??;
+        let Transport::Pipe { events, .. } = &mut self.transport else {
+            bail!("直连模式不推送事件")
+        };
+        let event = events.recv().await.context("后台已退出")??;
         ensure!(event.version == VERSION && event.id == 0, "后台消息不匹配");
         self.state = event.state;
         Ok(())
     }
-    pub async fn command(&mut self, generation: u64, command: Command) -> Result<Reply> {
+
+    pub async fn command(&mut self, generation: u64, command: C) -> Result<Reply<S>> {
         let id = self.next;
         self.next += 1;
-        send(&mut self.pipe, &Request::new(id, generation, command)).await?;
+        let request = Request::new(id, generation, command);
+        let events = match &mut self.transport {
+            Transport::Direct(queue) => {
+                let (tx, rx) = oneshot::channel();
+                queue
+                    .send((request, tx))
+                    .await
+                    .map_err(|_| anyhow::anyhow!("键盘线程已退出"))?;
+                let reply = rx.await?;
+                self.state = reply.state.clone();
+                return Ok(reply);
+            },
+            Transport::Pipe { pipe, events } => {
+                send(pipe, &request).await?;
+                events
+            },
+        };
         loop {
-            let reply: Reply = timeout(Duration::from_secs(30), self.events.recv())
+            let reply: Reply<S> = timeout(Duration::from_secs(30), events.recv())
                 .await
                 .context("后台未及时响应")?
                 .context("后台已退出")??;

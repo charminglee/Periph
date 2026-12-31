@@ -33,13 +33,15 @@ pub mod window;
 
 pub static DISPLAY_OFF: AtomicBool = AtomicBool::new(false);
 pub static CLICKED: AtomicBool = AtomicBool::new(false);
-pub static TOPOLOGY: AtomicU64 = AtomicU64::new(0);
+pub static KEYBOARD_TOPOLOGY: AtomicU64 = AtomicU64::new(0);
+pub static MOUSE_TOPOLOGY: AtomicU64 = AtomicU64::new(0);
 
 static LAST_INPUT: AtomicU64 = AtomicU64::new(0);
 static LAST_BUTTON: AtomicU64 = AtomicU64::new(0);
 static PRESSED: Mutex<BTreeSet<(isize, VIRTUAL_KEY, bool)>> = Mutex::new(BTreeSet::new());
 
 thread_local! {
+    static KEYBOARD_INPUTS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
     static RECEIVER_INPUTS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -180,32 +182,43 @@ pub(crate) fn switch_input_active() -> bool {
     })
 }
 
-fn track_receiver(handle: HANDLE, arrival: bool) -> bool {
+fn track_device(handle: HANDLE, arrival: bool) -> Option<&'static AtomicU64> {
     let id = handle as isize;
-
-    let known = RECEIVER_INPUTS.with_borrow(|m| m.contains(&id));
-    if known == arrival {
-        return false;
-    }
-    if arrival {
-        let mut name = [0u16; 512];
-        let mut len = name.len() as u32;
-        let n = unsafe {
-            GetRawInputDeviceInfoW(handle, RIDI_DEVICENAME, name.as_mut_ptr().cast(), &mut len)
-        };
-        if n == u32::MAX
-            || n as usize > name.len()
-            || !vendor_razer::matches_input(&String::from_utf16_lossy(&name[..n as usize]))
-        {
-            return false;
+    if RECEIVER_INPUTS.with_borrow(|m| m.contains(&id)) {
+        if arrival {
+            return None;
         }
-        RECEIVER_INPUTS.with_borrow_mut(|m| m.push(id));
-        mark_input();
-    } else {
         RECEIVER_INPUTS.with_borrow_mut(|m| m.retain(|&h| h != id));
         PRESSED.lock().unwrap().retain(|&(device, ..)| device != id);
+        return Some(&MOUSE_TOPOLOGY);
     }
-    true
+    if KEYBOARD_INPUTS.with_borrow(|m| m.contains(&id)) {
+        if arrival {
+            return None;
+        }
+        KEYBOARD_INPUTS.with_borrow_mut(|m| m.retain(|&h| h != id));
+        return Some(&KEYBOARD_TOPOLOGY);
+    }
+    if !arrival {
+        return None;
+    }
+    let mut name = [0u16; 512];
+    let mut len = name.len() as u32;
+    let n = unsafe { GetRawInputDeviceInfoW(handle, RIDI_DEVICENAME, name.as_mut_ptr().cast(), &mut len) };
+    if n as usize > name.len() {
+        return None;
+    }
+    let path = String::from_utf16_lossy(&name[..n as usize]);
+    if vendor_razer::matches_input(&path) {
+        RECEIVER_INPUTS.with_borrow_mut(|m| m.push(id));
+        mark_input();
+        Some(&MOUSE_TOPOLOGY)
+    } else if vendor_atk::matches_input(&path) {
+        KEYBOARD_INPUTS.with_borrow_mut(|m| m.push(id));
+        Some(&KEYBOARD_TOPOLOGY)
+    } else {
+        None
+    }
 }
 
 pub struct Audio {
@@ -295,9 +308,11 @@ fn record_mouse_input(device: isize, dx: i32, dy: i32, buttons: u32) {
 unsafe extern "system" fn events(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match msg {
-            WM_INPUT_DEVICE_CHANGE if track_receiver(l as HANDLE, w == GIDC_ARRIVAL as usize) => {
-                TOPOLOGY.fetch_add(1, Relaxed);
-            }
+            WM_INPUT_DEVICE_CHANGE => {
+                if let Some(counter) = track_device(l as HANDLE, w == GIDC_ARRIVAL as usize) {
+                    counter.fetch_add(1, Relaxed);
+                }
+            },
             WM_POWERBROADCAST if w == PBT_POWERSETTINGCHANGE as usize && l != 0 => {
                 let event = &*(l as *const POWERBROADCAST_SETTING);
                 if event.DataLength == 4 {
@@ -387,7 +402,7 @@ pub fn register_events() -> Result<()> {
                     .take(n as usize)
                     .filter(|d| matches!(d.dwType, RIM_TYPEMOUSE | RIM_TYPEKEYBOARD))
                 {
-                    track_receiver(dev.hDevice, true);
+                    track_device(dev.hDevice, true);
                 }
             }
         }
@@ -475,7 +490,7 @@ fn process_path(pid: u32) -> Option<String> {
     }
 }
 
-fn settings_path(file: &str) -> Result<PathBuf> {
+pub(crate) fn settings_path(file: &str) -> Result<PathBuf> {
     Ok(
         PathBuf::from(std::env::var_os("LOCALAPPDATA").context("缺少 LOCALAPPDATA")?)
             .join("Periph")
@@ -519,7 +534,7 @@ pub fn save_library(library: &Library) -> Result<()> {
     save_json(settings_path("profiles.json")?, library)
 }
 
-fn save_json(path: PathBuf, data: &impl serde::Serialize) -> Result<()> {
+pub(crate) fn save_json(path: PathBuf, data: &impl serde::Serialize) -> Result<()> {
     let body = serde_json::to_string_pretty(data)?.replace('\n', "\r\n");
     ensure!(
         body.len() <= MAX_CONFIG_BYTES,

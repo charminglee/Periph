@@ -1,4 +1,5 @@
 use super::*;
+use crate::keyboard_sample as sample;
 
 #[tokio::test]
 async fn same_user_can_read_and_write_across_pipe_instances() {
@@ -20,9 +21,7 @@ async fn same_user_can_read_and_write_across_pipe_instances() {
 #[tokio::test]
 async fn bounded_frames() {
     let (mut a, mut b) = tokio::io::duplex(512);
-    send(&mut a, &Request::new(3, 7, Command::Refresh))
-        .await
-        .unwrap();
+    send(&mut a, &Request::new(3, 7, Command::Refresh)).await.unwrap();
     let r: Request = receive(&mut b).await.unwrap();
     assert_eq!((r.id, r.generation), (3, 7));
     a.write_u32_le((MAX_FRAME + 1) as u32).await.unwrap();
@@ -35,4 +34,58 @@ async fn truncated_messages_do_not_produce_commands() {
     a.write_all(b"{}").await.unwrap();
     drop(a);
     assert!(receive::<Request>(&mut b).await.is_err());
+}
+
+#[tokio::test]
+async fn keyboard_delivers_snapshots_and_correlated_replies_on_a_separate_pipe() {
+    let name = format!(r"\\.\pipe\Periph.test.keyboard.{}", std::process::id());
+    let server = create(&name, true).unwrap();
+    let pipe = ClientOptions::new().open(&name).unwrap();
+    server.connect().await.unwrap();
+    let (queue, mut jobs) = mpsc::channel::<Job<KeyboardCommand, KeyboardSnapshot>>(2);
+    let (states, watcher) = watch::channel(sample::snapshot());
+    let session = tokio::spawn(session(server, queue, watcher));
+    let mut client = KeyboardClient::from_pipe(pipe).await.unwrap();
+    assert_eq!(client.state, sample::snapshot());
+    states.send_modify(|s| s.generation += 1);
+    client.update().await.unwrap();
+    assert_eq!(client.state.generation, 4);
+    let (reply, ()) = tokio::join!(client.command(3, KeyboardCommand::SelectSlot(2)), async {
+        let (request, response) = jobs.recv().await.unwrap();
+        assert_eq!((request.id, request.generation), (1, 3));
+        assert_eq!(request.command, KeyboardCommand::SelectSlot(2));
+        let _ = response.send(KeyboardReply::new(
+            1,
+            states.borrow().clone(),
+            Some("状态已变化".into()),
+        ));
+    });
+    assert_eq!(reply.unwrap().error.as_deref(), Some("状态已变化"));
+    assert_eq!(client.state.generation, 4);
+    drop(client);
+    assert!(
+        timeout(Duration::from_secs(2), session)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn v3_commands_never_enter_the_keyboard_queue() {
+    let name = format!(r"\\.\pipe\Periph.test.old.{}", std::process::id());
+    let server = create(&name, true).unwrap();
+    let mut pipe = ClientOptions::new().open(&name).unwrap();
+    server.connect().await.unwrap();
+    let (tx, mut rx) = mpsc::channel::<Job<KeyboardCommand, KeyboardSnapshot>>(1);
+    let (_states, watcher) = watch::channel(KeyboardSnapshot::default());
+    let task = tokio::spawn(session(server, tx, watcher));
+    let hello: KeyboardReply = receive(&mut pipe).await.unwrap();
+    assert_eq!(hello.version, 4);
+    let mut request = KeyboardRequest::new(1, 3, KeyboardCommand::SelectSlot(4));
+    request.version = 3;
+    send(&mut pipe, &request).await.unwrap();
+    assert!(task.await.unwrap().is_err());
+    assert!(rx.recv().await.is_none());
 }

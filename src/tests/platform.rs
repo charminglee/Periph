@@ -124,14 +124,27 @@ fn removing_a_receiver_interface_only_clears_its_own_held_keys() {
     );
     record_mouse_input(1, 0, 0, RI_MOUSE_RIGHT_BUTTON_DOWN);
     assert!(CLICKED.swap(false, Relaxed));
-    assert!(track_receiver(1 as HANDLE, false));
+    assert!(std::ptr::eq(track_device(1 as HANDLE, false).unwrap(), &MOUSE_TOPOLOGY));
     assert!(!receiver_key_down(VK_RBUTTON));
     assert!(receiver_key_down(VK_RCONTROL));
-    assert!(track_receiver(2 as HANDLE, false));
+    assert!(std::ptr::eq(track_device(2 as HANDLE, false).unwrap(), &MOUSE_TOPOLOGY));
     assert!(!receiver_key_down(VK_RCONTROL));
     LAST_BUTTON.store(0, Relaxed);
     assert!(!input_blocks_switch(1000, |_| false));
     LAST_INPUT.store(0, Relaxed);
+}
+
+#[test]
+fn unplugging_keyboard_only_updates_keyboard_topology() {
+    let _guard = INPUT.lock().unwrap();
+    KEYBOARD_INPUTS.with_borrow_mut(|devices| devices.push(42));
+    assert!(track_device(42 as HANDLE, true).is_none());
+    assert!(std::ptr::eq(
+        track_device(42 as HANDLE, false).unwrap(),
+        &KEYBOARD_TOPOLOGY
+    ));
+    assert!(track_device(42 as HANDLE, false).is_none());
+    assert!(RECEIVER_INPUTS.with_borrow(|m| !m.contains(&42)));
 }
 
 #[test]
