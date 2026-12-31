@@ -11,7 +11,7 @@ use device_core::keyboard::{KeyboardCommand, KeyboardSnapshot};
 use device_core::{Command, Connection, Snapshot};
 use flyout::Flyout;
 use muda::{CheckMenuItem, ContextMenu as _, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use nyui_win32::dpi::enable_per_monitor_v2;
+use nyui_win32::dpi::{MonitorMetrics, ScreenRect, cursor_position, enable_per_monitor_v2, monitor_at_point};
 use nyui_win32::tray::{TrayConfig, TrayEvent, TrayHandle};
 use periph::ipc::{self, KeyboardRequest, Request};
 use periph::{launch, platform, worker};
@@ -460,6 +460,46 @@ fn keyboard_tags(state: &KeyboardSnapshot) -> Vec<String> {
     ]
 }
 
+fn tray_menu_position(icon: ScreenRect, monitor: MonitorMetrics) -> (i32, i32, TRACK_POPUP_MENU_FLAGS) {
+    let (x, y) = icon.center();
+    let work = monitor.work_area;
+    let gap = monitor.px(6.);
+    if x < work.left {
+        (work.left + gap, y, TPM_LEFTALIGN | TPM_VCENTERALIGN)
+    } else if x >= work.right {
+        (work.right - gap, y, TPM_RIGHTALIGN | TPM_VCENTERALIGN)
+    } else if y < work.center().1 {
+        (x, icon.bottom.max(work.top) + gap, TPM_CENTERALIGN | TPM_TOPALIGN)
+    } else {
+        (x, icon.top.min(work.bottom) - gap, TPM_CENTERALIGN | TPM_BOTTOMALIGN)
+    }
+}
+
+fn show_tray_menu(tray: &TrayHandle, menu: &Menu) {
+    let Ok(icon) = tray
+        .icon_rect()
+        .or_else(|_| cursor_position().map(|p| ScreenRect::from_origin(p, (0, 0))))
+    else {
+        return;
+    };
+    let (cx, cy) = icon.center();
+    let (x, y, align) = tray_menu_position(icon, monitor_at_point(cx, cy));
+    let hwnd = tray.message_hwnd();
+    // 菜单与托盘窗口均由当前消息线程持有。
+    unsafe {
+        SetForegroundWindow(hwnd as _);
+        let flags = align | TPM_RETURNCMD | TPM_NONOTIFY;
+        let command = TrackPopupMenu(menu.hpopupmenu() as _, flags, x, y, 0, hwnd as _, null());
+        if command > 0 {
+            // 让 muda 在处理下一份设备快照前同步更新勾选状态并派发菜单事件。
+            menu.attach_menu_subclass_for_hwnd(hwnd);
+            SendMessageW(hwnd as _, WM_COMMAND, command as _, 0);
+            menu.detach_menu_subclass_from_hwnd(hwnd);
+        }
+        PostMessageW(hwnd as _, WM_NULL, 0, 0);
+    }
+}
+
 fn run() -> Result<()> {
     enable_per_monitor_v2();
     let Some(_lock) = launch::agent_instance()? else {
@@ -526,12 +566,7 @@ fn run() -> Result<()> {
                         tray.notify("Periph", &e.to_string());
                     }
                 },
-                TrayEvent::ContextMenu => unsafe {
-                    // 菜单与托盘都在当前消息线程创建，弹出期间窗口保持存活。
-                    let hwnd = tray.message_hwnd();
-                    menu.show_context_menu_for_hwnd(hwnd, None);
-                    PostMessageW(hwnd as _, WM_NULL, 0, 0);
-                },
+                TrayEvent::ContextMenu => show_tray_menu(&tray, &menu),
                 TrayEvent::PointerEntered if last_hover.elapsed() > Duration::from_secs(3) => {
                     action.get_or_insert(Command::Refresh);
                     last_hover = Instant::now();

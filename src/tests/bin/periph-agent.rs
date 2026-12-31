@@ -1,4 +1,44 @@
 use super::*;
+
+#[test]
+fn tray_menu_clears_the_taskbar_and_stays_near_an_overflow_icon() {
+    let monitor = MonitorMetrics {
+        monitor_area: ScreenRect::from_origin((-1920, 0), (1920, 1080)),
+        work_area:    ScreenRect::from_origin((-1920, 0), (1920, 1008)),
+        dpi:          144,
+    };
+    let above = TPM_CENTERALIGN | TPM_BOTTOMALIGN;
+    let icon = ScreenRect::from_origin((-284, 1020), (48, 48));
+    assert_eq!(tray_menu_position(icon, monitor), (-260, 999, above));
+    let overflow = ScreenRect::from_origin((-420, 860), (48, 48));
+    assert_eq!(tray_menu_position(overflow, monitor), (-396, 851, above));
+}
+
+#[test]
+fn tray_menu_opens_inward_on_top_and_side_taskbars() {
+    let monitor_area = ScreenRect::from_origin((0, 0), (1920, 1080));
+    let position = |origin, work_area| {
+        let monitor = MonitorMetrics {
+            monitor_area,
+            work_area,
+            dpi: 96,
+        };
+        tray_menu_position(ScreenRect::from_origin(origin, (32, 32)), monitor)
+    };
+    assert_eq!(
+        position((1640, 8), ScreenRect::from_origin((0, 48), (1920, 1032))),
+        (1656, 54, TPM_CENTERALIGN | TPM_TOPALIGN)
+    );
+    assert_eq!(
+        position((8, 900), ScreenRect::from_origin((48, 0), (1872, 1080))),
+        (54, 916, TPM_LEFTALIGN | TPM_VCENTERALIGN)
+    );
+    assert_eq!(
+        position((1880, 900), ScreenRect::from_origin((0, 0), (1872, 1080))),
+        (1866, 916, TPM_RIGHTALIGN | TPM_VCENTERALIGN)
+    );
+}
+
 #[test]
 fn once_per_cycle() {
     let mut a = Alerts::default();
