@@ -1,6 +1,6 @@
 # Periph
 
-离线管理 Windows 上通过 HyperSpeed 2.4 GHz 接收器连接的 Razer Basilisk V3 Pro 35K 幻影白。当前只匹配本机 `1532:00D7`，不依赖雷云。
+离线管理 Windows 上通过 HyperSpeed 2.4 GHz 接收器连接的 Razer Basilisk V3 Pro 35K 幻影白。鼠标匹配 `1532:00D7`，不依赖雷云。命令行另支持通过 USB 只读诊断 ATK VELOTA NOTHING 68 键盘。
 
 ## 使用
 
@@ -51,6 +51,27 @@
 
 本机已验证两个已有槽位的读取、后退键临时改绑及恢复、F13 板载宏的四种播放与清理，以及前台程序匹配。已实测普通模式下滚轮模式键的短按和长按报告，以及新版后台运行时的左右连续横滚、拇指扳机 Win 按下和松开、DPI 循环。板载槽位的创建、切换、覆写、删除和未用宏批量清理已通过模拟设备测试。
 
+## ATK 键盘只读诊断
+
+支持 `373B:12AE`、固件 `2.12` 的 VELOTA NOTHING 68。键盘命令直接访问独立的 USB 控制接口，无需启动托盘或 ATK HUB。建议先断开网页驱动对键盘的连接，避免同时通信。桌面端和托盘仍只管理鼠标。
+
+```powershell
+cargo build --release --locked --no-default-features --bin periph-cli
+.\build\release\periph-cli.exe list
+.\build\release\periph-cli.exe kbd inspect
+.\build\release\periph-cli.exe kbd info
+.\build\release\periph-cli.exe kbd params get
+.\build\release\periph-cli.exe kbd slot list
+.\build\release\periph-cli.exe kbd actuation get W
+.\build\release\periph-cli.exe kbd light get
+.\build\release\periph-cli.exe kbd keymap get base
+.\build\release\periph-cli.exe kbd keymap get fn
+.\build\release\periph-cli.exe kbd macro list
+.\build\release\periph-cli.exe kbd macro get M1
+```
+
+`inspect` 只枚举 HID 集合。其余 `kbd` 查询以 JSON 输出，读取前后会核对当前板载槽。槽号从 1 开始，`sleep_minutes` 为 `null` 表示从不休眠。省略 `actuation get` 后的键名可查看全部 68 键，`_um` 表示微米。宏槽可选 M1～M8，步骤中的延时单独计数。详见[只读协议与实机核对记录](docs/atk-nothing68.md)。
+
 ## 本机构建和诊断
 
 桌面端通过 `../NyUI/crates/nyui` 引用 NyUI，构建时请把 `Periph` 和 `NyUI` 放在同一父目录。构建需要 Windows x64、Rust MSVC 工具链、Windows SDK 和 PowerShell 7。双击根目录的 `release.cmd` 或运行 `.\release.cmd`，脚本会编译并将三个可执行文件复制到 `release\`，成功后自动启动该目录下的 `periph.exe`。如果正在使用该目录的程序，请先从托盘选择「完全退出」。
@@ -78,6 +99,6 @@ cargo clippy --release --workspace --all-targets --locked -- -D warnings
 .\release\periph-cli.exe agent status
 ```
 
-`board` 显示板载槽和当前按键，`profiles` 显示本地配置与程序关联，`macros` 只列出本地宏名称、编号和播放方式。命令行在后台运行时复用同一队列，未启动后台时可独立读写硬件。需要持续驱动的效果和单区预览需先打开 Periph。CLI 设置档位时使用从 1 开始的序号，JSON 中 `active` 从 0 开始。
+`board` 显示板载槽和当前按键，`profiles` 显示本地配置与程序关联，`macros` 只列出本地宏名称、编号和播放方式。鼠标命令在后台运行时复用同一队列，未启动后台时可独立读写硬件。需要持续驱动的效果和单区预览需先打开 Periph。CLI 设置档位时使用从 1 开始的序号，JSON 中 `active` 从 0 开始。
 
 首版范围见[需求](docs/首版需求.md)。[技术方案](docs/技术方案.md)保留立项时的候选协议与计划，实际取值和测试范围见[实机验收记录](docs/首版验收记录.md)。
