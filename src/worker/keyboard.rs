@@ -7,7 +7,7 @@ use device_core::keyboard::{KeyboardCommand, KeyboardSnapshot, KeyboardState, La
 use device_core::{Connection, timestamp};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
-use vendor_atk::Keyboard;
+use vendor_atk::{Keyboard, RestartTarget, WriteInterrupted};
 
 use crate::ipc::{Job, KeyboardQueue, KeyboardReply};
 use crate::{platform, single_instance};
@@ -49,6 +49,7 @@ struct Device {
     keyboard:    Option<Keyboard>,
     state:       KeyboardSnapshot,
     names_error: Option<String>,
+    topology:    u64,
 }
 
 impl Device {
@@ -129,6 +130,35 @@ impl Device {
         self.read(full).inspect_err(|e| self.disconnect(Some(format!("{e:#}"))))
     }
 
+    fn confirm_switch(
+        &mut self,
+        target: RestartTarget,
+        deadline: Instant,
+        mut refresh: impl FnMut(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        // 重启可能发生在写入应答前或读回途中。只重新打开接口并查询，不重发设置。
+        loop {
+            self.keyboard = None;
+            thread::sleep(Duration::from_millis(250));
+            let serial = platform::KEYBOARD_TOPOLOGY.load(Relaxed);
+            let read = refresh(self);
+            if read.is_ok()
+                && let Some(actual) = &self.state.data
+                && serial == platform::KEYBOARD_TOPOLOGY.load(Relaxed)
+            {
+                // 即使读回的仍是原配置，旧连接排队的编辑也不能继续执行。
+                self.state.generation += 1;
+                self.topology = serial;
+                return target.verify(actual);
+            }
+            if Instant::now() >= deadline {
+                read.context("键盘重启后读取失败，请刷新确认设置")?;
+                self.disconnect(None);
+                bail!("键盘未能及时重新连接，请检查连接后刷新确认设置");
+            }
+        }
+    }
+
     fn execute(&mut self, generation: u64, command: KeyboardCommand) -> Result<()> {
         if command == KeyboardCommand::Refresh {
             if self.names_error.is_some() {
@@ -170,6 +200,13 @@ impl Device {
             let kbd = self.keyboard.as_ref().context("键盘未连接，请先刷新")?;
             let data = self.state.data.as_ref().context("键盘数据尚未就绪")?;
             let write = kbd.apply(data, &command);
+            if let Some(target) = RestartTarget::for_command(data, &command)
+                && write.as_ref().err().is_none_or(|e| e.is::<WriteInterrupted>())
+            {
+                return self.confirm_switch(target, Instant::now() + Duration::from_secs(6), |device| {
+                    device.refresh(true)
+                });
+            }
             // 跨包操作即使中断，也要把已落盘的部分同步回界面，禁止自动重发。
             let read = self.refresh(true);
             write?;
@@ -191,10 +228,14 @@ impl Device {
     }
 
     fn publish(&mut self, states: &watch::Sender<KeyboardSnapshot>) {
-        if *states.borrow() != self.state {
-            self.state.generation += 1;
-            states.send_replace(self.state.clone());
-        }
+        states.send_if_modified(|previous| {
+            if *previous == self.state {
+                return false;
+            }
+            self.state.generation = previous.generation + 1;
+            previous.clone_from(&self.state);
+            true
+        });
     }
 }
 
@@ -222,12 +263,12 @@ pub fn start(background: bool) -> Result<(KeyboardQueue, watch::Receiver<Keyboar
         }
         let _lock = lock;
         device.load_names();
-        let mut topology = platform::KEYBOARD_TOPOLOGY.load(Relaxed);
+        device.topology = platform::KEYBOARD_TOPOLOGY.load(Relaxed);
         let mut next = Instant::now();
         loop {
             let serial = platform::KEYBOARD_TOPOLOGY.load(Relaxed);
-            if serial != topology {
-                topology = serial;
+            if serial != device.topology {
+                device.topology = serial;
                 device.disconnect(None);
                 device.publish(&states);
                 next = Instant::now() + Duration::from_millis(300);

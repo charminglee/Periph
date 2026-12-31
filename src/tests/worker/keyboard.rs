@@ -2,6 +2,80 @@ use super::*;
 use crate::keyboard_sample as sample;
 
 #[test]
+fn switch_waits_for_a_complete_snapshot_without_publishing_the_restart() -> Result<()> {
+    let initial = sample::snapshot();
+    let (tx, mut rx) = watch::channel(initial.clone());
+    let target = RestartTarget::for_command(initial.data.as_ref().unwrap(), &KeyboardCommand::SelectSlot(3)).unwrap();
+    let mut device = Device {
+        state: initial.clone(),
+        topology: u64::MAX,
+        ..Device::default()
+    };
+    let mut attempts = 0;
+    device.confirm_switch(target, Instant::now() + Duration::from_secs(5), |device| {
+        assert!(!rx.has_changed()?);
+        attempts += 1;
+        match attempts {
+            1 => device.disconnect(None),
+            2 => {
+                device.disconnect(Some("控制接口尚未就绪".into()));
+                bail!("控制接口尚未就绪");
+            },
+            3 => {
+                device.state = initial.clone();
+                let data = device.state.data.as_mut().unwrap();
+                data.active_slot = 3;
+                data.params.polling_hz = 1000;
+            },
+            _ => panic!("已成功读回"),
+        }
+        Ok(())
+    })?;
+    assert_eq!(attempts, 3);
+    assert_eq!(device.topology, platform::KEYBOARD_TOPOLOGY.load(Relaxed));
+    device.publish(&tx);
+    let next = rx.borrow_and_update();
+    assert_eq!(next.generation, initial.generation + 1);
+    assert_eq!(next.connection, Connection::Online);
+    assert!(next.error.is_none());
+    let data = next.data.as_ref().unwrap();
+    assert_eq!(data.active_slot, 3);
+    assert_eq!(data.params.polling_hz, 1000);
+    Ok(())
+}
+
+#[test]
+fn switch_reports_a_missing_keyboard_or_unapplied_slot() {
+    let initial = sample::snapshot();
+    let (tx, rx) = watch::channel(initial.clone());
+    let mut device = Device {
+        state: initial.clone(),
+        ..Device::default()
+    };
+    let target =
+        || RestartTarget::for_command(initial.data.as_ref().unwrap(), &KeyboardCommand::SelectSlot(2)).unwrap();
+    let error = device.confirm_switch(target(), Instant::now(), |_| Ok(())).unwrap_err();
+    assert!(error.to_string().contains("板载配置不一致"));
+    assert_eq!(device.state.data.as_ref().unwrap().active_slot, 1);
+    device.publish(&tx);
+    assert_eq!(rx.borrow().generation, initial.generation + 1);
+    assert!(
+        device
+            .execute(initial.generation, KeyboardCommand::SetDisplayOff(false))
+            .is_err()
+    );
+    let error = device
+        .confirm_switch(target(), Instant::now(), |device| {
+            device.disconnect(None);
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("未能及时重新连接"));
+    assert_eq!(device.state.connection, Connection::Missing);
+    assert!(device.state.data.is_none());
+}
+
+#[test]
 fn snapshots_invalidate_edits_after_changes_or_reconnect() {
     let initial = sample::snapshot();
     let (tx, mut rx) = watch::channel(initial.clone());
