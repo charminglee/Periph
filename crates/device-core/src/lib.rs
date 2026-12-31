@@ -5,6 +5,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 pub mod buttons;
+pub mod keyboard;
 pub mod lighting;
 pub mod macros;
 pub mod profiles;
