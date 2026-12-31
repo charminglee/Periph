@@ -61,7 +61,7 @@ impl Periph {
                         .child(vendor_atk::MODEL),
                 )
                 .child(
-                    hint("USB · 有线连接", cx)
+                    hint(format!("USB · 有线连接 · 固件 v{firmware}"), cx)
                         .font_family(mono.clone())
                         .text_size(px(14.))
                         .line_height(px(21.)),
@@ -69,11 +69,9 @@ impl Periph {
                 .child(
                     row()
                         .mt(px(24.))
-                        .flex_wrap()
                         .gap(px(8.))
                         .child(StatusDot::new("atk-connected", "已连接").tone(StatusTone::Success))
-                        .child(hint("已连接", cx).text_color(c.success))
-                        .child(hint(format!("·  固件 v{firmware}"), cx)),
+                        .child(hint("已连接", cx).text_color(c.success)),
                 ),
             )
             .child(
