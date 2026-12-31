@@ -147,14 +147,14 @@ impl Periph {
             })
             .focus_visible(|el| el.border_1().border_color(c.focus))
             .on_click(cx.listener(move |ui, _, window, cx| {
-                ui.stop_recording(window, cx);
-                if popup && !selected {
-                    nyui::close_dialog(window, cx);
-                    ui.shortcut = None;
-                    ui.keyboard.active = keyboard;
+                if popup {
+                    let page = if keyboard { ui.keyboard.page } else { ui.page };
+                    ui.navigate_to(&(keyboard, page), window, cx);
+                } else {
+                    ui.stop_recording(window, cx);
+                    ui.devices_open = !ui.devices_open;
+                    cx.notify();
                 }
-                ui.devices_open = !popup && !ui.devices_open;
-                cx.notify()
             }))
             .child(
                 div()
@@ -306,9 +306,11 @@ impl Periph {
                         .occlude()
                         .gap(px(8.))
                         .when(self.devices_open, |el| {
-                            el.on_mouse_down_out(cx.listener(|ui, _, _, cx| {
-                                ui.devices_open = false;
-                                cx.notify()
+                            el.on_mouse_down_out(cx.listener(|ui, event: &MouseDownEvent, _, cx| {
+                                if !matches!(event.button, MouseButton::Navigate(_)) {
+                                    ui.devices_open = false;
+                                    cx.notify();
+                                }
                             }))
                             .on_key_down(cx.listener(|ui, event: &KeyDownEvent, _, cx| {
                                 if event.keystroke.key == "escape" {

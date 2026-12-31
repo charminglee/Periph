@@ -381,10 +381,18 @@ impl Periph {
     }
 
     fn navigate(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.navigate_to(&(self.keyboard.active, page), window, cx);
+    }
+
+    fn navigate_to(&mut self, &(keyboard, page): &(bool, usize), window: &mut Window, cx: &mut Context<Self>) {
         self.stop_recording(window, cx);
         nyui::close_dialog(window, cx);
         self.devices_open = false;
-        if self.keyboard.active {
+        if self.keyboard.active != keyboard {
+            self.shortcut = None;
+            self.keyboard.active = keyboard;
+        }
+        if keyboard {
             self.keyboard.page = page;
         } else {
             self.page = page;
@@ -579,6 +587,22 @@ impl Render for Periph {
             .text_size(px(13.))
             .line_height(px(19.5))
             .text_color(colors.text)
+            .child(MouseNavigation::new(
+                "page-history",
+                (self.keyboard.active, page),
+                cx.listener(Self::navigate_to),
+            ))
+            .when(
+                self.devices_open || self.recording.is_some() || self.binding_focus.is_focused(window),
+                |el| {
+                    el.child(on_mouse_navigation(cx.listener(|ui, &direction, _, cx| {
+                        if ui.devices_open && direction == NavigationDirection::Back {
+                            ui.devices_open = false;
+                            cx.notify();
+                        }
+                    })))
+                },
+            )
             .child(self.navigation(compact, cx))
             .child(
                 column()

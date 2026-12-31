@@ -93,13 +93,20 @@ fn inline_recording_captures_only_the_recording_area_at_minimum_size(cx: &mut Te
     assert!(area.bottom() < editor.top() && editor.size.height >= px(120.));
     assert!(w.debug_bounds("insert-Ctrl+C").unwrap().bottom() < px(610.));
     click(w, "record-area");
+    side_button(w, Back, "record-area");
+    side_button(w, Forward, "record-area");
+    side_button(w, Back, "设备概览");
     click(w, "stop-record");
+    side_button(w, Back, "设备概览");
+    w.update(|_, cx| assert_eq!(view.read(cx).page, 0));
+    side_button(w, Forward, "设备概览");
+    assert!(w.debug_bounds("back-macros").is_some());
     w.update(|_, cx| {
         let ui = view.read(cx);
         assert!(ui.recording.is_none());
         let value = ui.sequence.read(cx).value();
         let tokens: Vec<_> = value.split_whitespace().filter(|s| !s.ends_with("ms")).collect();
-        assert_eq!(tokens, ["M2", "+M1", "-M1"]);
+        assert_eq!(tokens, ["M2", "+M1", "-M1", "+M4", "-M4", "+M5", "-M5"]);
         assert!(parse_sequence(&value).is_ok());
     });
     assert!(w.debug_bounds("record-area").is_none());

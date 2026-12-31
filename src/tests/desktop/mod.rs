@@ -3,6 +3,7 @@ use std::sync::Arc;
 use device_core::lighting::{Effect, Lighting, Zone};
 use device_core::profiles::{Library, Preset, Profile};
 use device_core::{Command, Connection, Dpi, Readings, Setting, Snapshot, StageEdit, Stages};
+use nyui::gpui::NavigationDirection::{Back, Forward};
 use nyui::gpui::base::Root;
 use nyui::gpui::test::TestWindowExt as _;
 use nyui::gpui::{
@@ -125,6 +126,76 @@ fn click(w: &mut VisualTestContext, selector: &'static str) {
     let bounds = w.debug_bounds(selector).unwrap_or_else(|| panic!("找不到 {selector}"));
     w.simulate_click(bounds.center(), Default::default());
     w.run_until_parked();
+}
+
+fn side_button(w: &mut VisualTestContext, direction: gpui::NavigationDirection, selector: &'static str) {
+    let button = gpui::MouseButton::Navigate(direction);
+    let position = w.debug_bounds(selector).unwrap().center();
+    w.simulate_mouse_down(position, button, Default::default());
+    w.simulate_mouse_up(position, button, Default::default());
+    w.run_until_parked();
+}
+
+#[gpui::test]
+fn side_buttons_follow_devices_and_pages_without_consuming_history_in_the_device_menu(cx: &mut TestAppContext) {
+    let (send, mut keyboard) = mpsc::channel(8);
+    let (view, w, mut mouse) = setup_with_devices(cx, async_channel::unbounded().1, send);
+    let navigate = |w: &mut VisualTestContext, direction, expected| {
+        side_button(w, direction, "设备概览");
+        w.update(|_, cx| {
+            let ui = view.read(cx);
+            let page = if ui.keyboard.active { ui.keyboard.page } else { ui.page };
+            assert_eq!((ui.keyboard.active, page), expected);
+        });
+    };
+    click(w, "性能");
+    click(w, "device-switcher");
+    click(w, "keyboard-device");
+    click(w, "参数");
+    click(w, "device-switcher");
+    click(w, "current-device");
+    navigate(w, Back, (true, 1));
+    click(w, "device-switcher");
+    side_button(w, Forward, "设备概览");
+    assert!(w.debug_bounds("keyboard-device").is_some());
+    side_button(w, Back, "current-device");
+    assert!(w.debug_bounds("keyboard-device").is_none());
+    w.update(|_, cx| assert!(view.read(cx).keyboard.active));
+    navigate(w, Forward, (false, 1));
+    navigate(w, Back, (true, 1));
+    navigate(w, Back, (true, 0));
+    navigate(w, Back, (false, 1));
+    click(w, "性能");
+    navigate(w, Forward, (true, 0));
+    click(w, "触发");
+    navigate(w, Forward, (true, 2));
+    navigate(w, Back, (true, 0));
+    assert!(mouse.try_recv().is_err());
+    assert!(keyboard.try_recv().is_err());
+}
+
+#[gpui::test]
+fn side_buttons_wait_for_shortcut_recording_and_dismiss_confirmation_before_leaving(cx: &mut TestAppContext) {
+    let (view, w, mut commands) = setup(cx);
+    click(w, "按键映射");
+    click(w, "record-shortcut");
+    side_button(w, Back, "shortcut-recorder");
+    side_button(w, Back, "设备概览");
+    assert!(w.debug_bounds("shortcut-recorder").is_some());
+    w.simulate_keystrokes("escape");
+    w.run_until_parked();
+    click(w, "配置文件");
+    click(w, "overwrite");
+    side_button(w, Forward, "library-edit-cancel");
+    w.update(|window, cx| assert!(nyui::has_dialog(window, cx)));
+    side_button(w, Back, "library-edit-cancel");
+    w.update(|window, cx| {
+        assert!(!nyui::has_dialog(window, cx));
+        assert_eq!(view.read(cx).page, 6);
+    });
+    side_button(w, Back, "设备概览");
+    w.update(|_, cx| assert_eq!(view.read(cx).page, 3));
+    assert!(commands.try_recv().is_err());
 }
 
 #[gpui::test]
