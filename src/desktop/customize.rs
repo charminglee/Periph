@@ -441,10 +441,8 @@ impl Periph {
             row()
                 .gap(px(8.))
                 .child(
-                    Button::new("custom-reset")
-                        .label("恢复默认")
+                    action_button("custom-reset", "恢复默认")
                         .icon(IconName::RotateCcw)
-                        .variant(ButtonVariant::Ghost)
                         .disabled(!custom || busy)
                         .on_click(cx.listener(move |ui, _, _, cx| {
                             if let Some(draft) = ui.custom.drafts.get_mut(&device) {
@@ -455,7 +453,7 @@ impl Periph {
                         })),
                 )
                 .child(
-                    action_button("custom-pick", if custom { "更换图片" } else { "选择图片" })
+                    primary_button("custom-pick", if custom { "更换图片" } else { "选择图片" })
                         .icon(IconName::FolderOpen)
                         .disabled(busy)
                         .on_click(cx.listener(|ui, _, window, cx| ui.pick_photo(window, cx))),
