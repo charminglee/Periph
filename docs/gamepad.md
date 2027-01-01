@@ -6,7 +6,7 @@
 
 **只读边界**　Periph 共享读取设备数据，保留原有游戏和 Steam 的输入行为。不拦截、屏蔽、重映射或模拟输入，不联动宏，不创建虚拟手柄，不安装驱动，不改配对、灯光、震动或自适应扳机。下文的「关联」只用于认回同一只手柄。
 
-**实现架构**　后台用 Windows 即插即用设备树（PnP）识别连接。桌面端打开「手柄测试」时，Xbox 用 GameInput v4，DualSense 直接读 HID 输入报告。高频输入留在桌面进程，托盘只显示设备状态。
+**实现架构**　后台用 Windows 即插即用设备树（PnP）识别连接。桌面端打开「手柄测试」时，Xbox 优先用 GameInput v4，蓝牙还可通过同一设备节点的 XUSB 接口读取。DualSense 直接读 HID 输入报告。高频输入留在桌面进程，托盘只显示设备状态。
 
 ## 型号、实体和连接
 
@@ -31,6 +31,7 @@
 | [xpadneo](https://github.com/atar-axis/xpadneo/blob/master/docs/README.md) | 说明 Xbox 蓝牙 HID 和有线 GIP（Gaming Input Protocol）的差异 | 核对型号与传输差异。Windows 继续使用系统驱动 |
 | [nondebug/dualsense](https://github.com/nondebug/dualsense) 和 [Linux hid-playstation](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c) | 对照两种连接的 HID 描述符、配对信息报告和地址布局 | 核对协议和构造脱敏测试数据，不移植内核代码 |
 | [DirectXTK](https://github.com/microsoft/DirectXTK/blob/main/Src/GamePad.cpp) 和 [SDL GameInput 后端](https://github.com/libsdl-org/SDL/blob/main/src/joystick/gdk/SDL_gameinputjoystick.cpp) | 管理多只手柄的到达和移除，按设备取 PnP 路径和容器 | 按实体匹配 Xbox 的输入来源，独立读取两只手柄 |
+| [OpenXinput 状态布局](https://github.com/Nemirtingas/OpenXinput/blob/OpenXinput1_4/src/OpenXinput.cpp#L120-L142)和[连接状态判定](https://github.com/Nemirtingas/OpenXinput/blob/OpenXinput1_4/src/OpenXinput.cpp#L793-L813) | 区分请求的布局和驱动返回的版本，检查活动状态和每个输入字段 | 蓝牙手柄缺少 GameInput 输入源时，限定在相同设备实例内读取 XUSB，使用 SDL 3 对照实测 |
 | [Battery Hub](https://github.com/battery-hub/battery-hub) 和 [PS Controller Monitor](https://github.com/DazXL/PSControllerMonitor) | Windows 多外设托盘、手柄连接状态和多手柄显示 | 参考展示方式。电量不可读时仍可识别手柄 |
 
 只用 [XInput](https://learn.microsoft.com/en-us/windows/win32/xinput/getting-started-with-xinput) 会拿到系统分配的 0～3 号槽，无法据此认回某只实体。[Windows.Gaming.Input 的 NonRoamableId](https://learn.microsoft.com/en-us/uwp/api/windows.gaming.input.rawgamecontroller.nonroamableid) 受应用和本机限制，[GameInput 的设备 ID](https://learn.microsoft.com/en-us/gaming/gdk/docs/features/common/input/overviews/input-devices) 对有线重连的稳定性也只保证到同一 USB 口。两者均未保证跨 USB 和蓝牙一致。
@@ -100,7 +101,11 @@
 
 按 PnP 路径或唯一容器匹配各自的 `IGameInputDevice`。每只单独调用 [GetCurrentReading](https://learn.microsoft.com/en-us/gaming/gdk/docs/reference/input/gameinput/interfaces/igameinput/methods/igameinput_getcurrentreading)，明确指定 `GameInputKindGamepad` 和设备，用 [GetGamepadState](https://learn.microsoft.com/en-us/gaming/gdk/docs/reference/input/gameinput/structs/gameinputgamepadstate) 取得按键位、四个摇杆轴和两个扳机值。每只保留自己的读取位置，用 [GetNextReading](https://learn.microsoft.com/en-us/gaming/gdk/docs/features/common/input/overviews/input-readings) 依次处理两帧之间的变化。历史过期时重新建立当前状态，不补造按键事件。Guide 和 Share 只在系统提供[独立按键状态](https://learn.microsoft.com/en-us/gaming/gdk/docs/reference/input/gameinput/enums/gameinputsystembuttons)时显示。
 
-当前版本从 Windows 系统目录、微软安装目录和程序目录查找 [GameInput v4 运行库](https://learn.microsoft.com/en-us/gaming/gdk/docs/features/common/input/overviews/input-agility-redistributable)，发布包未内置该运行库。由桌面端自行检查窗口焦点，不启用后台输入。运行库不可用或无法唯一匹配时，保留连接信息并说明输入不可用，不回退到任意玩家槽。
+当前版本从 Windows 系统目录、微软安装目录和程序目录查找 [GameInput v4 运行库](https://learn.microsoft.com/en-us/gaming/gdk/docs/features/common/input/overviews/input-agility-redistributable)，发布包未内置该运行库。桌面端检查窗口焦点，失焦或离开测试页时停止读取。
+
+命令行进程通常不拥有前台窗口，GameInput 默认可能只返回全零。只有 `pad test` 在匹配到手柄后调用 [EnableBackgroundInput](https://docs.xbox.com/build/core-features/common/input/porting/input-porting-xinput#application-focus)，让限时测试可以收到输入。实测在注册设备通知前启用时，首帧仍可能是中立值。`pad list`、`pad inspect` 和托盘不启动输入检测。
+
+蓝牙手柄无法初始化 GameInput，或枚举 400 毫秒后仍没有匹配的输入源时，按当前 HID 实例查找 XUSB 接口。只接受同一设备节点下的唯一接口，再核对实例 ID。驱动要求共享读写权限，Periph 仅发送 `GET_STATE` 状态查询。请求 1.1 布局时，驱动可能返回 1.3 版本号。校验 29 字节长度、兼容版本和活动状态后，读取 14 个常规按键、四个摇杆轴及独立的左右扳机。对于 [Guide 和 Share](https://github.com/Nemirtingas/OpenXinput/blob/OpenXinput1_4/src/OpenXinput.h#L369-L384)，本次检测实际收到对应按键位后才标为可用。没有可靠匹配时保留连接信息，提示输入不可用，不按玩家槽猜测归属。
 
 ### DualSense
 
@@ -126,7 +131,7 @@
 | --- | --- |
 | `crates/device-core/src/gamepad.rs` | 定义通用输入状态和动态设备列表。每项区分 `model_id` 和 `device_id`，包含显示名、连接方式、在线状态、身份是否确认、连接代次和错误。临时 ID 只在当前会话有效 |
 | `src/platform/gamepad.rs` | 负责 Windows 接口枚举、父节点查询、设备通知和查找型号表。保持[键鼠事件处理](../src/platform.rs)不变 |
-| `src/platform/gamepad/xbox.rs`、`dualsense.rs` | 按协议集中实现身份读取和输入解析，由同一协议的所有型号复用。每次打开接口都创建独立的读取状态，型号定义不保存任何手柄的实时数据 |
+| `src/platform/gamepad/xbox.rs`、`xusb.rs`、`dualsense.rs` | 按协议集中实现身份读取和输入解析，由同一协议的所有型号复用。每次打开接口都创建独立的读取状态，型号定义不保存任何手柄的实时数据 |
 | `src/desktop/gamepad.rs` | 在独立线程调用读取逻辑，把按键变化和最新轴值分别交给通用检测页。按 `device_id` 和连接代次更新显示，不按型号分支 |
 | `src/worker/gamepad.rs` | 按 `device_id` 管理动态列表和关联，禁止用 `model_id` 去重。每只手柄切换连接时独立递增代次，丢弃旧连接迟到的结果。单只读取失败只更新该项。整轮枚举失败时报告列表过期，保留上次快照 |
 | [IPC](../src/ipc.rs) 和 [Agent](../src/bin/periph-agent.rs) | 增加独立的 `\\.\pipe\Periph.Gamepad.v4`，复用 `DeviceClient`、首帧和 `watch` 变更推送，保持原键鼠报文。通过同用户管道提供本次连接的接口路径和容器，供桌面匹配输入源。改名、关联和解除关联校验目标 ID 和代次 |
@@ -149,8 +154,11 @@
 | 同一只 DualSense 通过蓝牙接入 | 使用上次 USB 实测的隔离配置，后台与 Release 版 `pad inspect` 均认回 1 号手柄，显示「DualSense 《原神》限定版」。色码 `ZE` 来自 USB 缓存。无缓存时显示「DualSense」 |
 | 有缓存和无缓存的蓝牙输入对照 | 两组均收到 ×、○、□、△、方向键四向、L1、R1、L3、R3 的按下与松开。左右摇杆四个轴均覆盖 −100% 到 +100%，L2 和 R2 可同时达到 100% 并回零 |
 | 本机 GameInput v4 | 最终版模块可初始化运行库并注册设备通知，传入无法匹配的设备时在 3 秒后报告找不到输入源 |
+| 首只 Xbox 蓝牙接入 | [SDL 3.4.22](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.22) 和 Periph 均识别为 Xbox Series 系列，蓝牙 `045E:0B13`。本机 GameInput 未列出此设备，Periph 通过同一节点的 XUSB 接口读取。两边记录的 14 个常规按键按下和松开顺序一致，左右摇杆四轴均覆盖 −100% 到 +100%，LT 和 RT 均覆盖 0 到 100%，同时压到底后都归零。切换连接前仅 SDL 读到了 Guide。后续补充的 XUSB 系统键解析已用模拟报告验证，待实机复测 |
+| 首只 Xbox 有线接入 | 后置 USB 直连保持在线。SDL 显示兼容接口 `045E:02FF`，Periph 沿设备树识别实体 `045E:0B12`，与蓝牙共用 Xbox Series X\|S 型号。SDL 与 Release 版 `pad test` 均收到 14 个常规按键的按下和松开，包括 LS 和 RS。摇杆四轴均覆盖 −100% 到 +100%，单压 RT、单压 LT 和同时压满时分别读到 `[0, 100]`、`[100, 0]`、`[100, 100]`，松开后两侧归零 |
+| 本机 USB 连接差异 | 前三次接入时，USB 实体仍在，游戏手柄子接口却在约 2 秒内被移除。GameInput 和 Windows.Gaming.Input 同时检测到离线。退出 Periph 手柄读取模块后，仅用 XInput 复测，约 1.75 秒后同样离线。后置直连未复现，尚不能确定原因 |
 | 离线回放 | 验证蓝牙简报、增强报告及错误校验、无色码仍有输入、跨连接恢复款式、两只同型号 Xbox 和两只同型号 DualSense 混接、独立断开，以及桌面菜单、焦点和托盘计数 |
-| 仍需实机验证 | 第二只 DualSense、两只 Xbox 的有线和蓝牙输入、四只同时操作，以及实际桌面与托盘显示 |
+| 仍需实机验证 | Xbox 的 Guide 和 Share、第二只 Xbox 和第二只 DualSense 的两种连接、四只同时操作，以及实际桌面与托盘显示 |
 
 当前版本通过活动 HID 游戏手柄接口识别蓝牙，通过 USB 设备树补充只有 GIP 节点的 Xbox。未匹配的接口不列入在线手柄。`pad inspect` 只输出识别成功的在线项，尚未为隐藏接口、未知型号或虚拟总线提供逐项诊断。
 
