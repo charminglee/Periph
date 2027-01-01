@@ -51,11 +51,20 @@ fn association_sources_reflow_and_long_rules_stay_inside_the_card(cx: &mut TestA
         click(w, "program-detail-0");
         assert!(w.debug_bounds("save-programs").is_none());
         assert!(w.debug_bounds("revert-programs").is_none());
+        let panel = w.debug_bounds("program-panel").unwrap();
+        let running = w.debug_bounds("running-programs").unwrap();
+        assert_eq!(running.size.height, px(248.));
+        assert_eq!(panel.bottom(), running.bottom());
+        click(w, "program-source-segment-1");
+        assert!(w.debug_bounds("browse-programs").is_some());
+        assert_eq!(w.debug_bounds("program-panel").unwrap(), panel);
+        click(w, "program-source-segment-2");
+        assert!(w.debug_bounds("program-input").is_some());
+        assert_eq!(w.debug_bounds("program-panel").unwrap(), panel);
+        click(w, "program-source-segment-0");
+        assert_eq!(w.debug_bounds("running-programs").unwrap(), running);
     }
-    click(w, "program-source-segment-1");
-    assert!(w.debug_bounds("browse-programs").is_some());
     click(w, "program-source-segment-2");
-    assert!(w.debug_bounds("program-input").is_some());
     w.simulate_resize(size(px(870.), px(610.)));
     w.run_until_parked();
     let position = w.debug_bounds("前台程序关联").unwrap().center();

@@ -1,6 +1,9 @@
 use super::profiles::{library_header, library_row};
 use super::*;
 
+const SOURCE_GAP: Pixels = px(10.);
+const RUNNING_LIST_HEIGHT: Pixels = px(248.);
+
 struct ProgramTip(SharedString);
 
 impl Render for ProgramTip {
@@ -316,7 +319,7 @@ impl Periph {
             column().child(EmptyState::new(message.to_owned()))
         };
         column()
-            .gap(px(10.))
+            .gap(SOURCE_GAP)
             .child(
                 row()
                     .gap(px(8.))
@@ -329,7 +332,7 @@ impl Periph {
                     )
                     .child(refresh),
             )
-            .child(ScrollArea::new("running-programs").h(px(248.)).child(list))
+            .child(ScrollArea::new("running-programs").flex_1().child(list))
     }
 
     fn manual_program(&self, cx: &Context<Self>) -> Div {
@@ -357,7 +360,7 @@ impl Periph {
             hint("只填文件名会匹配任意目录下的同名程序。", cx)
         };
         column()
-            .gap(px(10.))
+            .gap(SOURCE_GAP)
             .child(modes)
             .child(
                 column()
@@ -436,29 +439,32 @@ impl Periph {
                 }
                 cx.notify();
             }));
+        let search_height = theme.metrics.control_height + theme.metrics.border * 2.;
+        let content = match programs.source {
+            Source::Running => self.running_programs(cx),
+            Source::Manual => self.manual_program(cx),
+            Source::Browse => column().justify_center().child(
+                EmptyState::new("选择可执行文件")
+                    .description("可多选 .exe 文件，按完整路径添加。")
+                    .action(
+                        primary_button("browse-programs", "浏览")
+                            .icon(IconName::FolderOpen)
+                            .disabled(self.pending || programs.editing.is_some() || programs.picking)
+                            .on_click(cx.listener(|ui, _, window, cx| ui.browse_programs(window, cx))),
+                    ),
+            ),
+        };
         let panel = column()
+            .debug_selector(|| "program-panel".into())
             .min_w_0()
-            .gap(px(10.))
+            .gap(SOURCE_GAP)
             .border_color(theme.colors.rule)
             .when(compact, |el| el.border_t_1().pt(CARD_GAP))
             .when(!compact, |el| {
                 el.w(relative(0.44)).min_w(px(300.)).border_l_1().pl(CARD_GAP)
             })
             .child(source)
-            .child(match programs.source {
-                Source::Running => self.running_programs(cx),
-                Source::Manual => self.manual_program(cx),
-                Source::Browse => column().flex_grow_1().justify_center().child(
-                    EmptyState::new("选择可执行文件")
-                        .description("可多选 .exe 文件，按完整路径添加。")
-                        .action(
-                            primary_button("browse-programs", "浏览")
-                                .icon(IconName::FolderOpen)
-                                .disabled(self.pending || programs.editing.is_some() || programs.picking)
-                                .on_click(cx.listener(|ui, _, window, cx| ui.browse_programs(window, cx))),
-                        ),
-                ),
-            });
+            .child(content.h(search_height + SOURCE_GAP + RUNNING_LIST_HEIGHT));
         card().child(header).child(
             column()
                 .gap(CARD_GAP)
