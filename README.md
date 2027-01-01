@@ -1,16 +1,31 @@
 # Periph
 
-在 Windows 上离线管理 Razer Basilisk V3 Pro 35K 幻影白鼠标（HyperSpeed 2.4 GHz，`1532:00D7`）和 ATK VELOTA NOTHING 68 有线磁轴键盘（USB，`373B:12AE`）。无需运行雷云或 ATK HUB。
+在 Windows 上离线管理 Razer Basilisk V3 Pro 35K 幻影白鼠标（HyperSpeed 2.4 GHz，`1532:00D7`）和 ATK VELOTA NOTHING 68 有线磁轴键盘（USB，`373B:12AE`），检测 Xbox 和 DualSense 手柄输入。无需运行雷云或 ATK HUB。
 
 ## 使用
 
 打开 `release\periph.exe`。移动到其他目录时，将同目录的 `periph-agent.exe` 和 `periph-cli.exe` 一起复制。首次打开会启动托盘后台，关闭窗口后托盘和后台灯效继续运行。单击托盘图标可重新打开窗口，右键菜单可刷新设备、设置登录自启或完全退出。登录自启默认关闭。窗口位置保存在 `%USERPROFILE%\.periph\window.json`。
 
-本版后台通信已升级到 IPC v4。升级时先在旧托盘选择「完全退出」，再一起更新三个程序。鼠标和键盘有各自的工作线程和热插拔状态。侧栏左下角的菜单可以切换设备，分别保留上次停留的页面。用鼠标侧键可按访问顺序在两个设备的页面间返回、前进。设备菜单打开时，返回只收起菜单。录制宏或快捷键时，侧键不会切页。托盘浮窗显示两张设备卡，托盘图标仍显示鼠标电量。
+本版后台通信使用 IPC v4。升级时先在旧托盘选择「完全退出」，再一起更新三个程序。鼠标、键盘和手柄各有独立的工作线程和热插拔状态。侧栏左下角的菜单可以切换设备，分别保留上次停留的页面。用鼠标侧键可按访问顺序在设备页面间返回、前进。设备菜单打开时，返回只收起菜单。录制宏或快捷键时，侧键不会切页。托盘浮窗列出键鼠和每只手柄，托盘图标仍显示鼠标电量。
 
 如果从旧名称的应用迁移，先关闭旧版登录自启并完全退出。首次打开 Periph 前，将原有的 `profiles.json` 和 `settings.json` 移至 `%LOCALAPPDATA%\Periph\`，将 `window.json` 移至 `%USERPROFILE%\.periph\`。目标目录已有配置时请先备份。升级后可在新托盘中重新启用登录自启。
 
 托盘后台 `periph-agent.exe` 以当前用户的管理员权限运行，方便切换配置时向管理员权限的游戏补发松开按键事件。手动启动和登录自启都可能触发 Windows 授权提示。取消后后台不会启动，可在窗口中点「刷新」重试。桌面窗口和命令行可保持普通权限。
+
+## 手柄测试
+
+支持标准 DualSense（DS5）、Xbox Series X|S、Xbox One S 和 Xbox Elite Series 2 的 USB 与蓝牙连接。两只同款可以同时接入，不用分别配置。打开设备菜单，选择手柄，在「手柄测试」里按键即可看到对应手柄高亮。点选一只可查看组合键、最近按键、摇杆位置与按压、左右扳机行程。灰色虚线表示该连接无法读取此键。离开测试页或窗口失焦时暂停检测。Periph 不接管输入映射，不改灯光、震动或配对。
+
+- **DualSense**　通过 USB 查询出厂配色码，识别到已知款式时显示名称，例如 `ZE` 对应《原神》限定版。蓝牙只读输入报告。托盘曾通过 USB 认出同一只手柄时，可沿用已保存的款式。无法确认身份或款式时仍可测试输入。
+- **Xbox**　输入检测需要 Microsoft GameInput v4 运行库。若有线和蓝牙产生两条记录，可在当前手柄的「关联手柄」中选择同型号、另一种连接方式的离线记录。关联只保存在本机，可解除。身份不确定的手柄按临时连接显示。
+
+后台把手柄编号、本机名称、配色码和加盐后的标识保存在 `%LOCALAPPDATA%\Periph\gamepads.json`，不保存输入历史。命令行可独立检测，未启动托盘时不会写入手柄配置。详见[适配方案和验收记录](docs/gamepad.md)。
+
+```powershell
+.\release\periph-cli.exe pad list
+.\release\periph-cli.exe pad inspect
+.\release\periph-cli.exe pad test 30
+```
 
 ## ATK VELOTA NOTHING 68
 
