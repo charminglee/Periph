@@ -402,8 +402,6 @@ impl Periph {
             return card().child(header).child(EmptyState::new("请先新建本地配置"));
         };
         let count = programs.rules.len();
-        let header = header
-            .child(Badge::new(format!("{count} / {MAX_PROGRAMS}")).font_family(theme.typography.mono_family.clone()));
         let list = column().gap(px(8.)).pr(px(6.)).children(
             programs
                 .rules
