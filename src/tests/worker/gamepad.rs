@@ -416,6 +416,27 @@ fn series_changed_serial_invalidates_an_automatic_link_without_moving_the_usb_al
 }
 
 #[test]
+fn series_only_reuses_the_verified_controllers_firmware_on_a_wired_handoff() {
+    let mut list = devices();
+    let mut first = series("bt-a", Transport::Bluetooth, Some("usb-01"));
+    let mut second = series("bt-b", Transport::Bluetooth, Some("usb-02"));
+    first.pad.firmware = Some("5.23.6.0".into());
+    second.pad.firmware = Some("5.17.3202.0".into());
+    list.update(vec![first, second], list.book.clone());
+    let mut a = series("usb-01", Transport::Usb, None);
+    let b = series("usb-02", Transport::Usb, None);
+    list.update(vec![b, a.clone()], list.book.clone());
+    let pads = &list.state.devices;
+    assert_eq!(pads[0].firmware.as_deref(), Some("5.23.6.0"));
+    assert_eq!(pads[1].firmware.as_deref(), Some("5.17.3202.0"));
+    assert!(pads.iter().all(|p| p.battery.is_none()));
+    a.pad.firmware = Some("5.24.0.0".into());
+    list.update(vec![a], list.book.clone());
+    assert_eq!(list.state.devices[0].firmware.as_deref(), Some("5.24.0.0"));
+    assert_eq!(list.state.devices[1].firmware, None);
+}
+
+#[test]
 fn series_explicit_unlink_persists_and_manual_link_takes_priority() {
     let mut list = devices();
     let usb = series("usb-01", Transport::Usb, None);
