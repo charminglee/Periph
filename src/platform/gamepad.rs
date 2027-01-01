@@ -76,6 +76,32 @@ fn property<const N: usize>(node: u32, key: &DEVPROPKEY) -> Option<[u8; N]> {
     (status == CR_SUCCESS && size == N as u32).then_some(bytes)
 }
 
+fn product_name(value: &str) -> Option<String> {
+    let value = value.trim();
+    (!value.is_empty() && !value.chars().any(char::is_control)).then(|| value.to_owned())
+}
+
+fn usb_product_name(node: u32) -> Option<String> {
+    let mut value = [0u16; 256];
+    let mut size = size_of_val(&value) as u32;
+    let mut kind = 0;
+    let result = unsafe {
+        CM_Get_DevNode_PropertyW(
+            node,
+            &DEVPKEY_Device_BusReportedDeviceDesc,
+            &mut kind,
+            value.as_mut_ptr().cast(),
+            &mut size,
+            0,
+        )
+    };
+    if result != CR_SUCCESS || kind != DEVPROP_TYPE_STRING {
+        return None;
+    }
+    let len = value.iter().position(|&ch| ch == 0)?;
+    product_name(&String::from_utf16_lossy(&value[..len]))
+}
+
 #[derive(Default)]
 struct Location {
     parents:   Vec<String>,
@@ -265,6 +291,7 @@ fn detect(hid: &DeviceInfo, previous: &[Endpoint], retry: bool) -> Option<Endpoi
         })?;
     let mut pad = Gamepad {
         model,
+        product_name: hid.product_string().and_then(product_name),
         transport,
         path: path.to_owned(),
         container: loc.container,
@@ -286,7 +313,11 @@ fn detect(hid: &DeviceInfo, previous: &[Endpoint], retry: bool) -> Option<Endpoi
         if let Some(known) = previous
             && (!retry || (loc.arrival != 0 && known.identity.is_some() && known.pad.color_code.is_some()))
         {
-            return Some(known.clone());
+            let mut cached = known.clone();
+            if pad.product_name.is_some() {
+                cached.pad.product_name = pad.product_name;
+            }
+            return Some(cached);
         }
         identity = None;
         if let Ok(info) = dualsense::identify(path) {
@@ -349,10 +380,14 @@ fn add_usb_xbox(devices: &mut Vec<Endpoint>) {
             if ep.identity.is_none() {
                 ep.identity = identity;
             }
+            if ep.pad.product_name.is_none() {
+                ep.pad.product_name = usb_product_name(node);
+            }
             continue;
         }
         let pad = Gamepad {
             model,
+            product_name: usb_product_name(node),
             transport,
             pid,
             path: format!("gip:{container:032x}"),

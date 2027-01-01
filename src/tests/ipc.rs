@@ -51,12 +51,17 @@ async fn gamepad_pipe_preserves_full_container_ids_and_isolates_metadata_from_in
             id: 2,
             generation: 17,
             container: Some(u128::MAX - 1),
+            product_name: Some("DualSense Wireless Controller".into()),
             color_code: Some("ZE".into()),
             ..Default::default()
         })
     });
     client.update().await.unwrap();
     assert_eq!(client.state.devices[0].container, Some(u128::MAX - 1));
+    assert_eq!(
+        client.state.devices[0].product_name.as_deref(),
+        Some("DualSense Wireless Controller")
+    );
     let (reply, ()) = tokio::join!(
         client.command(
             17,

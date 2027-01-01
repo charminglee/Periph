@@ -16,13 +16,14 @@ use crate::platform::gamepad::{self, Endpoint, Notifications};
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Record {
-    id:         u64,
-    model:      Model,
-    transport:  Transport,
-    key:        String,
-    other:      Option<String>,
-    alias:      Option<String>,
-    color_code: Option<String>,
+    id:           u64,
+    model:        Model,
+    product_name: Option<String>,
+    transport:    Transport,
+    key:          String,
+    other:        Option<String>,
+    alias:        Option<String>,
+    color_code:   Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -87,6 +88,9 @@ impl Book {
             if pad.color_code.is_some() {
                 record.color_code.clone_from(&pad.color_code);
             }
+            if pad.product_name.is_some() {
+                record.product_name.clone_from(&pad.product_name);
+            }
             record.transport = pad.transport;
             return record.id;
         }
@@ -95,6 +99,7 @@ impl Book {
         self.records.push(Record {
             id,
             model: pad.model,
+            product_name: pad.product_name.clone(),
             transport: pad.transport,
             key,
             other: None,
@@ -154,6 +159,7 @@ impl Book {
                     .context("未找到要关联的记录")?;
                 saved.other = Some(std::mem::replace(&mut saved.key, source.key));
                 saved.transport = source.transport;
+                saved.product_name = source.product_name.or(saved.product_name.take());
                 saved.alias = saved.alias.take().or(source.alias);
             },
             Unlink { .. } => {
@@ -270,6 +276,7 @@ impl Devices {
                 }
             });
             pad.color_code.clone_from(&record.color_code);
+            pad.product_name.clone_from(&record.product_name);
             pad.alias.clone_from(&record.alias);
             pad.linked = record.other.is_some();
         }

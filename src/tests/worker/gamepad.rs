@@ -99,6 +99,38 @@ fn editions_follow_the_controller_across_transports_and_never_the_model() {
 }
 
 #[test]
+fn product_names_are_per_device_and_follow_the_latest_reading_independently_of_aliases() {
+    let mut list = devices();
+    let mut first = pad("usb", Some("one"), Transport::Usb, Some("ZE"));
+    first.pad.product_name = Some("DualSense Wireless Controller".into());
+    let other = pad("bt2", Some("two"), Transport::Bluetooth, None);
+    list.update(vec![first, other], list.book.clone());
+    assert!(list.state.devices[1].product_name.is_none());
+    let mut config = serde_json::to_value(&list.book).unwrap();
+    config["records"][1].as_object_mut().unwrap().remove("product_name");
+    config["records"][0]["alias"] = "客厅".into();
+    list.update(vec![], serde_json::from_value(config).unwrap());
+    assert_eq!(
+        list.state.devices[0].product_name.as_deref(),
+        Some("DualSense Wireless Controller")
+    );
+    assert_eq!(list.state.devices[0].name, "客厅");
+    let mut bt = pad("bt", Some("one"), Transport::Bluetooth, None);
+    list.update(vec![bt.clone()], list.book.clone());
+    assert_eq!(
+        list.state.devices[0].product_name.as_deref(),
+        Some("DualSense Wireless Controller")
+    );
+    bt.pad.product_name = Some("Wireless Controller".into());
+    list.update(vec![bt], list.book.clone());
+    assert_eq!(
+        list.state.devices[0].product_name.as_deref(),
+        Some("Wireless Controller")
+    );
+    assert_eq!(list.state.devices[0].edition.as_deref(), Some("《原神》限定版"));
+}
+
+#[test]
 fn missing_conflicting_or_invalid_identities_do_not_disable_detection() {
     let mut list = devices();
     let pads = vec![

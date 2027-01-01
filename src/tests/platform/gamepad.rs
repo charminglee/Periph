@@ -1,6 +1,17 @@
 use super::*;
 
 #[test]
+fn product_names_keep_device_spelling_and_reject_invalid_values() {
+    assert_eq!(
+        product_name("  DualSense Wireless Controller  ").as_deref(),
+        Some("DualSense Wireless Controller")
+    );
+    assert_eq!(product_name("Xbox 控制器").as_deref(), Some("Xbox 控制器"));
+    assert_eq!(product_name(" "), None);
+    assert_eq!(product_name("Xbox\nController"), None);
+}
+
+#[test]
 fn same_model_has_separate_transport_rules() {
     let usb = classify(0x054C, 0x0CE6, &[r"USB\VID_054C&PID_0CE6&MI_03\7&X".into()]).unwrap();
     let bt = classify(

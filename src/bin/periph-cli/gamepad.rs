@@ -31,6 +31,7 @@ pub(super) async fn run(args: &[&str]) -> Result<()> {
             .map(|pad| {
                 serde_json::json!({
                     "id":pad.id,"model":pad.model,"name":pad.name,"transport":pad.transport,
+                    "product_name":pad.product_name,
                     "vid":if pad.model.is_sony(){"054C"}else{"045E"},
                     "pid":format!("{:04X}",pad.pid),"hid_pid":(pad.hid_pid!=0).then(||format!("{:04X}",pad.hid_pid)),
                     "edition":pad.edition,"color_code":pad.color_code,"temporary":pad.temporary,
