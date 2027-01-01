@@ -83,6 +83,14 @@
 
 蓝牙和总线不明时跳过出厂查询。能用可靠的同一实体标识关联时，沿用该只在 USB 下读到的款式。未匹配、未知色码、超时或不支持时显示通用型号，仍可立即测试输入。不得把同型号另一只的配色套过来，不为获取配色开启增强报告。
 
+### Xbox Series X/S 的外观与跨连接识别
+
+[SDL](https://github.com/libsdl-org/SDL/blob/main/src/joystick/usb_ids.h#L221-L222) 和 [xpadneo](https://github.com/atar-axis/xpadneo/blob/b4af7636ed62c952e8ac1c7e224cc57709afc01c/hid-xpadneo/src/xpadneo/core.c#L59-L61) 可确认系列和连接方式。[xone 的 GIP 公告包](https://github.com/dlundqvist/xone/blob/2177538430140fcf010968931fc2a8b5745da020/bus/protocol.c#L119-L143) 中有厂商、产品和版本字段，仍有未定义的字节。[xboxctl 的 MERL](https://github.com/bb441db/xboxctl/blob/main/docs/protocol.md#L199-L206) 标识固件系列，[xbelite2 的颜色命令](https://github.com/lemonxah/xbelite2/blob/main/gip/src/led.rs#L1-L12) 控制指示灯。上述实现都没有给出可验证的出厂配色或限定款对照表。
+
+按微软 [USBView](https://github.com/microsoft/Windows-driver-samples/blob/main/usb/usbview/enum.c) 的方法只读检查本机有线手柄 `045E:0B12`。USB 只声明了厂商 `Microsoft`、产品 `Controller` 和序列号，配置和 6 个接口描述符都没有额外名称。Windows 报告的硬件版本为 `8.4.0.0`，固件为 `5.23.6.0`。两只蓝牙手柄的 Windows 缓存中，`Appearance`（`0x2A01`）均为 `0x03C4`，按[蓝牙规范](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Assigned_Numbers/out/en/index-en.html)只表示游戏手柄。[Xbox 官方公告](https://news.xbox.com/en-us/2026/05/29/xbox-insiders-july-2026-console-features/)展示了主机端的款式识别功能，未说明 Windows 应用如何取得该信息。概览继续使用型号示意图。
+
+**跨连接比对实测。** 参照 [SDL 的 14 字节序列号格式](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_xboxone.c#L1879-L1889)，将两条 USB 记录（当前一条、历史一条）的 28 位十六进制序列号分别解码，与两条 Windows 蓝牙缓存中[设备信息服务](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/DIS_v1.2/out/en/index-en.html)的序列号（`0x2A25`）逐字节比对。两只各自唯一匹配，交叉比对均不匹配。缓存中的固件版本可能过时。此结果只验证了两只样本的身份对应关系，当前程序仍使用手动关联。后续可在同型号、有效序列号唯一匹配且与已有绑定无冲突时建议关联，缺失或冲突时保留独立记录。
+
 ## 设备概览
 
 首次选择手柄时进入「设备概览」。Xbox Series X/S 手柄通过 USB 或蓝牙连接时，默认名称均为「Xbox Series X/S 无线控制器」。其他型号优先使用 HID 产品字符串。Xbox 有线接口没有该字段时，读取同一 USB 设备的总线产品描述。没有新读数时沿用同一只手柄上次读到的产品名，仍然没有时显示识别出的型号。`pad inspect` 中的 `product_name` 与本机显示名 `name` 分开。改名、同名编号和关联记录都不会改写设备上报的文字。
