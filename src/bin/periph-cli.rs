@@ -1,3 +1,5 @@
+#[path = "periph-cli/gamepad.rs"]
+mod gamepad;
 #[path = "periph-cli/keyboard.rs"]
 mod keyboard;
 
@@ -21,6 +23,7 @@ const HELP: &str = "Periph · 设备诊断
   light preview 0..11 RRGGBB  （需后台，0 为滚轮）
   light preset static|spectrum|breathing|wave|tide|reactive|fire|starlight|audio
   agent status | agent quit
+  pad list | pad inspect | pad test [秒数]  （只读手柄检测）
 
 ATK VELOTA NOTHING 68 · 写入作用于当前板载配置
   kbd inspect | kbd info | kbd params get
@@ -249,6 +252,7 @@ async fn main() -> Result<()> {
             return Ok(());
         },
         ["kbd", rest @ ..] => return keyboard::run(rest).await,
+        ["pad", rest @ ..] => return gamepad::run(rest).await,
         ["inspect"] => {
             let interfaces = vendor_razer::inspect()?;
             println!("1532:00D7 · {} 个集合", interfaces.len());
@@ -324,6 +328,11 @@ async fn main() -> Result<()> {
         reply.state
     };
     show(&state, &args)?;
+    if args == ["list"]
+        && let Err(e) = gamepad::run(&["list"]).await
+    {
+        eprintln!("手柄列表不可用 {e:#}");
+    }
     if watch {
         loop {
             let next = if let Some(client) = &mut client {
