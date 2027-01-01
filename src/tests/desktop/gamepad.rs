@@ -1,5 +1,6 @@
 use device_core::gamepad::{Input, Model};
 use nyui::gpui::NavigationDirection::{Back, Forward};
+use nyui::gpui::test::TestQueryExt as _;
 use nyui::gpui::{self, TestAppContext, px, size};
 use tokio::sync::mpsc;
 
@@ -43,6 +44,36 @@ fn devices() -> GamepadSnapshot {
         ],
         error:   None,
     }
+}
+
+#[gpui::test]
+fn device_switcher_and_menu_keep_the_full_controller_name_at_minimum_width(cx: &mut TestAppContext) {
+    let (tx, rx) = async_channel::unbounded();
+    let (_, w, _) = setup_with_updates(cx, rx);
+    w.simulate_resize(size(px(870.), px(610.)));
+    let mut snapshot = devices();
+    let pad = &mut snapshot.devices[0];
+    pad.alias = None;
+    pad.color_code = Some("ZK".into());
+    pad.edition = Some("《漫威金刚狼》艾德曼合金限定版".into());
+    pad.name = pad.default_name();
+    tx.try_send(Update::Gamepads(snapshot)).unwrap();
+    click(w, "device-switcher");
+    let label = format!("{WOLVERINE} · USB 有线");
+    let menu = w.debug_bounds("gamepad-device-1").unwrap();
+    w.update(|window, _| assert_eq!(window.find_by_label(&label).bounds(), menu));
+    click(w, "gamepad-device-1");
+    let switcher = w.debug_bounds("device-switcher").unwrap();
+    w.update(|window, _| assert_eq!(window.find_by_label(&label).bounds(), switcher));
+    w.update(|window, _| window.activate_window());
+    w.run_until_parked();
+    w.simulate_mouse_move(gpui::point(px(2.), px(3.)), None, Default::default());
+    w.simulate_mouse_move(switcher.center(), None, Default::default());
+    w.run_until_parked();
+    w.executor().advance_clock(std::time::Duration::from_secs(1));
+    w.run_until_parked();
+    let tip = w.debug_bounds("device-name-tip").unwrap();
+    assert!(tip.size.width > switcher.size.width, "{tip:?}");
 }
 
 #[gpui::test]

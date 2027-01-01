@@ -14,6 +14,26 @@ pub(super) fn sidebar_width(compact: bool) -> Pixels {
     px(if compact { 196. } else { 236. })
 }
 
+struct DeviceNameTip(SharedString);
+
+impl Render for DeviceNameTip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = ThemeManager::current(cx);
+        let m = &theme.metrics;
+        gpui::base::Tooltip::new("device-name-tip")
+            .max_w(px(360.))
+            .bg(theme.colors.inverse_surface)
+            .rounded(m.radius.sm)
+            .px(m.spacing.md)
+            .py(m.spacing.xs)
+            .child(
+                hint(self.0.clone(), cx)
+                    .debug_selector(|| "device-name-tip".to_owned())
+                    .text_color(theme.colors.on_inverse),
+            )
+    }
+}
+
 impl Periph {
     pub(super) fn titlebar() -> Div {
         div().absolute().top_0().right_0().left_0().child(
@@ -181,6 +201,7 @@ impl Periph {
                 )
             },
         };
+        let name = SharedString::from(name);
         let id = match (popup, device) {
             (false, _) => "device-switcher".to_owned(),
             (true, Device::Mouse) => "current-device".to_owned(),
@@ -195,6 +216,10 @@ impl Periph {
         gpui::base::Button::new(id.clone())
             .debug_selector(|| id)
             .accessibility_label(format!("{name} · {subtitle}{battery}"))
+            .when(matches!(device, Device::Gamepad(_)), |el| {
+                let title = name.clone();
+                el.tooltip(move |_, cx| cx.new(|_| DeviceNameTip(title.clone())).into())
+            })
             .flex()
             .flex_shrink_0()
             .items_center()
