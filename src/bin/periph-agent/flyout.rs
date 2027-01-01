@@ -1,7 +1,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use device_core::gamepad::{Gamepad, GamepadSnapshot, Model, Transport};
+use device_core::gamepad::{ChargeStatus, Gamepad, GamepadSnapshot, Model, Transport};
 use device_core::keyboard::KeyboardSnapshot;
 use device_core::{Connection, Snapshot};
 use nyui_lite::presets::TrayFlyout;
@@ -33,6 +33,7 @@ const THUMBNAILS: [(ImageId, &[u8]); 4] = [
     ),
 ];
 const FILL: Length = Length::Fill(1.);
+const CHARGING: Color = Color::rgb(0x38BDF8);
 
 fn gamepad_thumbnails() -> impl Iterator<Item=(&'static str, ImageId, &'static [u8])> {
     GAMEPAD_THUMBNAILS
@@ -217,6 +218,7 @@ fn device_title(
     theme: &ThemeTokens,
     brand: &str,
     brand_color: Color,
+    online: bool,
     connection: &str,
     model: &str,
     (image, opacity): (ImageId, f32),
@@ -235,16 +237,19 @@ fn device_title(
         .child(
             detail(brand)
                 .weight(theme.typography.semibold)
-                .color(brand_color)
+                .color(if online { brand_color } else { c.control_thumb })
                 .node(),
         )
         .child(detail("·").color(Color::rgb(0x52525B)).node())
         .child(detail(connection).color(c.control_thumb).node().width(FILL));
-    let name = Text::new(theme, model).font(theme, FontRole::Display).style(TypeStyle {
-        size:        13.5,
-        line_height: 19.,
-        weight:      theme.typography.semibold,
-    });
+    let name = Text::new(theme, model)
+        .font(theme, FontRole::Display)
+        .color(if online { c.text } else { c.control_thumb })
+        .style(TypeStyle {
+            size:        13.5,
+            line_height: 19.,
+            weight:      theme.typography.semibold,
+        });
     Node::row()
         .width(FILL)
         .align(Align::Start, Align::Center)
@@ -260,7 +265,7 @@ fn device_title(
             well(theme)
                 .size(36., 36.)
                 .background(Color::rgb(0x111111))
-                .child(Node::image(image, ImageFit::Contain, opacity).size(28., 28.)),
+                .child(Node::image(image, ImageFit::Contain, if online { opacity } else { 0.3 }).size(28., 28.)),
         )
 }
 
@@ -273,25 +278,15 @@ fn mouse_card(theme: &ThemeTokens, state: &Snapshot) -> Node {
         Connection::Online if state.idle => "HyperSpeed · 等待唤醒",
         Connection::Online => "HyperSpeed · 2.4 GHz",
     };
-    let brand = if online {
-        Color::rgb(RAZER_GREEN)
-    } else {
-        c.control_thumb
-    };
-    let thumbnail = if !online {
-        (MOUSE_OFFLINE, 0.3)
-    } else if state.idle {
-        (MOUSE, 0.65)
-    } else {
-        (MOUSE, 1.)
-    };
+    let image = if online { MOUSE } else { MOUSE_OFFLINE };
     let title = device_title(
         theme,
         "RAZER",
-        brand,
+        Color::rgb(RAZER_GREEN),
+        online,
         connection,
         &format!("{} 幻影白", state.model),
-        thumbnail,
+        (image, if state.idle { 0.65 } else { 1. }),
     );
     let battery = TrayBattery::read(state);
     let level = battery.level.unwrap_or_default();
@@ -299,35 +294,13 @@ fn mouse_card(theme: &ThemeTokens, state: &Snapshot) -> Node {
         Connection::Missing => (c.control_thumb, "未连接"),
         Connection::Unresponsive => (c.control_thumb, "等待唤醒"),
         _ if battery.level.is_none() => (c.control_thumb, "电量未知"),
-        _ if battery.charging => (Color::rgb(0x38BDF8), "充电中"),
+        _ if battery.charging => (CHARGING, "充电中"),
         _ if battery.is_low() => (Color::rgb(0xFACC15), "电量偏低"),
         _ if state.idle => (c.text_muted, "休眠中"),
         _ if state.values.charging.is_none() => (c.success, "充电状态未知"),
         _ => (c.success, "未充电"),
     };
     let percent = battery.level.map_or_else(|| "—".into(), |p| format!("{p}%"));
-    let readout = Node::row()
-        .align(Align::Start, Align::Center)
-        .gap(8.)
-        .child(battery_glyph(level, battery.charging, color))
-        .child(
-            mono(theme, percent)
-                .style(TypeStyle {
-                    size:        16.,
-                    line_height: 16.,
-                    weight:      theme.typography.bold,
-                })
-                .node(),
-        )
-        .child(
-            Text::new(theme, status)
-                .style(theme.typography.hint)
-                .color(c.control_thumb)
-                .node(),
-        );
-    let progress = progress_bar(theme, f32::from(level) / 100., color)
-        .height(Length::Fixed(5.))
-        .background(Color::rgb(0x232327));
     let mut tags = Node::wrap().width(FILL).gap(6.);
     let last = if online {
         if let Some(dpi) = state.values.dpi {
@@ -342,29 +315,70 @@ fn mouse_card(theme: &ThemeTokens, state: &Snapshot) -> Node {
     };
     tags = tags.child(pill(theme, last).width(Length::FillLine { min_width: 72. }));
     device_card(theme)
-        .child(
-            Node::column()
-                .width(FILL)
-                .gap(6.)
-                .child(title)
-                .child(readout)
-                .child(progress),
-        )
+        .child(battery_header(
+            theme,
+            title,
+            level,
+            battery.charging,
+            color,
+            percent,
+            status,
+        ))
         .child(tags)
 }
 
+fn battery_header(
+    theme: &ThemeTokens,
+    title: Node,
+    level: u8,
+    charging: bool,
+    color: Color,
+    percent: String,
+    status: &str,
+) -> Node {
+    let readout = Node::row()
+        .align(Align::Start, Align::Center)
+        .gap(8.)
+        .child(battery_glyph(level, charging, color))
+        .child(
+            mono(theme, percent)
+                .style(TypeStyle {
+                    size:        16.,
+                    line_height: 16.,
+                    weight:      theme.typography.bold,
+                })
+                .node(),
+        )
+        .child(
+            Text::new(theme, status)
+                .style(theme.typography.hint)
+                .color(theme.colors.control_thumb)
+                .node(),
+        );
+    let progress = progress_bar(theme, f32::from(level) / 100., color)
+        .height(Length::Fixed(5.))
+        .background(Color::rgb(0x232327));
+    Node::column()
+        .width(FILL)
+        .gap(6.)
+        .child(title)
+        .child(readout)
+        .child(progress)
+}
+
 fn keyboard_card(theme: &ThemeTokens, state: &KeyboardSnapshot) -> Node {
-    let (brand, thumbnail) = if state.connection == Connection::Online {
-        (Color::rgb(ATK_ORANGE), (KEYBOARD, 1.))
-    } else {
-        (theme.colors.control_thumb, (KEYBOARD_OFFLINE, 0.3))
-    };
-    let connection = if state.connection == Connection::Online {
-        "USB · 有线连接"
-    } else {
-        "USB · 有线"
-    };
-    let title = device_title(theme, "ATK", brand, connection, vendor_atk::MODEL, thumbnail);
+    let online = state.connection == Connection::Online;
+    let image = if online { KEYBOARD } else { KEYBOARD_OFFLINE };
+    let connection = if online { "USB · 有线连接" } else { "USB · 有线" };
+    let title = device_title(
+        theme,
+        "ATK",
+        Color::rgb(ATK_ORANGE),
+        online,
+        connection,
+        vendor_atk::MODEL,
+        (image, 1.),
+    );
     let labels = keyboard_tags(state, false);
     let mut tags = Node::wrap().width(FILL).gap(6.);
     for (index, label) in labels.iter().enumerate() {
@@ -400,18 +414,28 @@ fn gamepad_card(theme: &ThemeTokens, pad: &Gamepad) -> Node {
         (_, Transport::Bluetooth) => "蓝牙 · 无线连接",
         (_, Transport::Unknown) => pad.transport.label(),
     };
-    let (color, opacity) = if pad.connection == Connection::Online {
-        (color, 1.)
-    } else {
-        (theme.colors.control_thumb, 0.3)
-    };
-    device_card(theme).child(device_title(
+    let title = device_title(
         theme,
         brand,
         color,
+        pad.connection == Connection::Online,
         connection,
         &pad.name,
-        (thumbnail, opacity),
+        (thumbnail, 1.),
+    );
+    let Some((battery, percent, status)) = pad.battery_display() else {
+        return device_card(theme).child(title);
+    };
+    let charging = battery.status == ChargeStatus::Charging;
+    let color = if charging { CHARGING } else { theme.colors.success };
+    device_card(theme).child(battery_header(
+        theme,
+        title,
+        battery.level,
+        charging,
+        color,
+        percent,
+        status,
     ))
 }
 

@@ -89,6 +89,23 @@ pub struct Gamepad {
 }
 
 impl Gamepad {
+    pub fn battery_display(&self) -> Option<(Battery, String, &'static str)> {
+        let battery = self.battery.filter(|_| self.connection == Connection::Online)?;
+        let status = match battery.status {
+            ChargeStatus::Charging => "充电中",
+            ChargeStatus::Discharging => "未充电",
+            ChargeStatus::Full => "已充满",
+            ChargeStatus::Unknown if battery.level == 100 => "电量已满",
+            ChargeStatus::Unknown => "充电状态未知",
+        };
+        let prefix = if !self.model.is_sony() && self.transport == Transport::Usb {
+            "≈"
+        } else {
+            ""
+        };
+        Some((battery, format!("{prefix}{}%", battery.level), status))
+    }
+
     pub fn default_name(&self) -> String {
         let product = self
             .product_name

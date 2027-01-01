@@ -501,50 +501,34 @@ impl Periph {
 }
 
 struct BatteryView {
-    level:     Option<u8>,
-    status:    &'static str,
-    updated:   Option<u64>,
-    estimated: bool,
+    level:   Option<u8>,
+    status:  &'static str,
+    updated: Option<u64>,
+    label:   String,
 }
 
 impl BatteryView {
     fn mouse(values: &device_core::Readings) -> Self {
         Self {
-            level:     values.battery,
-            status:    match values.charging {
+            level:   values.battery,
+            status:  match values.charging {
                 Some(true) => "充电中",
                 Some(false) => "未充电",
                 None => "充电状态未知",
             },
-            updated:   values.updated,
-            estimated: false,
+            updated: values.updated,
+            label:   values.battery.map_or_else(|| "—".into(), |level| format!("{level}%")),
         }
     }
 
     fn gamepad(pad: &device_core::gamepad::Gamepad) -> Option<Self> {
-        use device_core::gamepad::{ChargeStatus, Transport};
-
-        let battery = pad.battery.filter(|_| pad.connection == Connection::Online)?;
+        let (battery, label, status) = pad.battery_display()?;
         Some(Self {
-            level:     Some(battery.level),
-            status:    match battery.status {
-                ChargeStatus::Charging => "充电中",
-                ChargeStatus::Discharging => "未充电",
-                ChargeStatus::Full => "已充满",
-                ChargeStatus::Unknown if battery.level == 100 => "电量已满",
-                ChargeStatus::Unknown => "充电状态未知",
-            },
-            updated:   Some(battery.updated),
-            estimated: !pad.model.is_sony() && pad.transport == Transport::Usb,
+            level: Some(battery.level),
+            status,
+            updated: Some(battery.updated),
+            label,
         })
-    }
-
-    fn label(&self) -> String {
-        match self.level {
-            Some(level) if self.estimated => format!("≈{level}%"),
-            Some(level) => format!("{level}%"),
-            None => "—".into(),
-        }
     }
 
     fn section(&self, cx: &App) -> Section {
@@ -558,7 +542,7 @@ impl BatteryView {
     fn shortcut(&self, page: usize, cx: &Context<Periph>) -> AnyElement {
         let theme = ThemeManager::current(cx);
         gpui::base::Button::new("go-power")
-            .accessibility_label(format!("电量 {}，{}，查看{BATTERY_TITLE}", self.label(), self.status))
+            .accessibility_label(format!("电量 {}，{}，查看{BATTERY_TITLE}", self.label, self.status))
             .debug_selector(|| "go-power".to_string())
             .flex()
             .flex_col()
@@ -591,7 +575,7 @@ impl BatteryView {
                             .text_size(px(18.))
                             .line_height(px(27.))
                             .font_weight(FontWeight::BOLD)
-                            .child(self.label()),
+                            .child(self.label.clone()),
                     )
                     .child(div().text_color(c.on_inverse_muted).child(self.status)),
             )

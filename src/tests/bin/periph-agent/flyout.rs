@@ -1,3 +1,4 @@
+use device_core::gamepad::Battery;
 use device_core::profiles::{Library, Profile};
 use device_core::{Dpi, Readings};
 use nyui_lite::layout::layout;
@@ -130,6 +131,65 @@ fn gamepad_cards_count_each_controller_and_keep_its_edition_when_disconnected() 
     for pad in &pads {
         let label = labels.iter().find(|t| t.content == pad.name).unwrap();
         assert_eq!(label.style, name.style);
+        let expected = if pad.connection == Connection::Online {
+            name.color
+        } else {
+            theme_tokens().colors.control_thumb
+        };
+        assert_eq!(label.color, expected);
+    }
+}
+
+#[test]
+fn gamepad_cards_show_each_live_battery_and_drop_stale_values_on_disconnect() {
+    let mut pads = [
+        (Model::DualSense, Transport::Usb, 100, ChargeStatus::Full),
+        (Model::XboxSeries, Transport::Usb, 70, ChargeStatus::Charging),
+        (Model::XboxSeries, Transport::Bluetooth, 58, ChargeStatus::Unknown),
+    ]
+    .map(|(model, transport, level, status)| Gamepad {
+        model,
+        transport,
+        connection: Connection::Online,
+        name: format!("手柄 {level}"),
+        battery: Some(Battery {
+            level,
+            status,
+            updated: 123,
+        }),
+        ..Default::default()
+    });
+    let labels = labels_with_pads(&[mouse(40)], &keyboard::snapshot(), &pads);
+    let readings: Vec<_> = labels
+        .windows(2)
+        .filter(|pair| pair[0].content.ends_with('%'))
+        .map(|pair| (pair[0].content.as_str(), pair[1].content.as_str()))
+        .collect();
+    assert_eq!(
+        readings,
+        [
+            ("40%", "未充电"),
+            ("100%", "已充满"),
+            ("≈70%", "充电中"),
+            ("58%", "充电状态未知")
+        ]
+    );
+    pads[0].connection = Connection::Missing;
+    pads[1].connection = Connection::Unresponsive;
+    pads[2].battery = None;
+    let labels = labels_with_pads(&[], &keyboard::snapshot(), &pads);
+    assert!(!labels.iter().any(|t| t.content.ends_with('%')));
+    for pad in &pads {
+        let label = labels.iter().find(|t| t.content == pad.name).unwrap();
+        let colors = theme_tokens().colors;
+        assert_eq!(
+            label.color,
+            if pad.connection == Connection::Online {
+                colors.text
+            } else {
+                colors.control_thumb
+            }
+        );
     }
 }
 
@@ -248,6 +308,13 @@ fn cards_follow_icon_priority_and_keep_brand_green_until_disconnected() {
     let colors: Vec<_> = text.iter().filter(|t| t.content == "RAZER").map(|t| t.color).collect();
     let green = Color::rgb(0x44D62C);
     assert_eq!(colors, [green, green, green, Color::rgb(0x71717A)]);
+    let names: Vec<_> = text
+        .iter()
+        .filter(|t| t.content.ends_with("幻影白"))
+        .map(|t| t.color)
+        .collect();
+    let c = theme_tokens().colors;
+    assert_eq!(names, [c.text, c.text, c.text, c.control_thumb]);
     assert!(!strings.contains(&"2%"));
     assert!(strings.contains(&"未检测到接收器"));
     assert_eq!(strings.iter().filter(|s| **s == "FPS 竞技").count(), 3);
@@ -280,6 +347,10 @@ fn keyboard_shows_switches_only_in_the_menu_and_leaves_battery_to_the_mouse() {
 
     state.connection = Connection::Missing;
     let text = labels(&[mouse(41)], &state);
+    assert!(
+        text.iter()
+            .any(|t| t.content == vendor_atk::MODEL && t.color == theme_tokens().colors.control_thumb)
+    );
     assert!(text.iter().any(|t| t.content == "1/2 在线"));
     assert!(
         text.iter()
