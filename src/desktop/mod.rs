@@ -430,6 +430,10 @@ impl Periph {
     }
 
     fn navigate_to(&mut self, &(device, page): &(Device, usize), window: &mut Window, cx: &mut Context<Self>) {
+        let page = match device {
+            Device::Gamepad(id) if page >= self.gamepads.pages(id).len() => 0,
+            _ => page,
+        };
         self.stop_recording(window, cx);
         nyui::close_dialog(window, cx);
         self.devices_open = false;
@@ -485,38 +489,104 @@ impl Periph {
         }
     }
 
-    fn battery(&self) -> String {
-        self.state.values.battery.map_or("—".into(), |v| format!("{v}%"))
+    fn status(&self) -> &'static str {
+        if !self.connected {
+            return "等待后台连接";
+        }
+        match self.state.connection {
+            Connection::Online if self.state.idle => "闲置 · 等待唤醒",
+            Connection::Online => "已连接",
+            Connection::Missing => "未检测到接收器",
+            Connection::Unresponsive => "等待鼠标响应",
+        }
     }
+}
 
-    fn charging_status(&self) -> &'static str {
-        match self.state.values.charging {
-            Some(true) => "充电中",
-            Some(false) => "未充电",
-            None => "充电状态未知",
+struct BatteryView {
+    level:   Option<u8>,
+    status:  &'static str,
+    updated: Option<u64>,
+}
+
+impl BatteryView {
+    fn mouse(values: &device_core::Readings) -> Self {
+        Self {
+            level:   values.battery,
+            status:  match values.charging {
+                Some(true) => "充电中",
+                Some(false) => "未充电",
+                None => "充电状态未知",
+            },
+            updated: values.updated,
         }
     }
 
-    fn battery_meter(&self, cx: &App) -> Div {
+    fn gamepad(pad: &device_core::gamepad::Gamepad) -> Option<Self> {
+        use device_core::gamepad::ChargeStatus;
+
+        let battery = pad.battery.filter(|_| pad.connection == Connection::Online)?;
+        Some(Self {
+            level:   Some(battery.level),
+            status:  match battery.status {
+                ChargeStatus::Charging => "充电中",
+                ChargeStatus::Discharging => "未充电",
+                ChargeStatus::Full => "已充满",
+            },
+            updated: Some(battery.updated),
+        })
+    }
+
+    fn label(&self) -> String {
+        self.level.map_or_else(|| "—".into(), |v| format!("{v}%"))
+    }
+
+    fn section(&self, cx: &App) -> Section {
+        section("电量")
+            .when_some(self.updated, |card, stamp| {
+                card.action(hint(format!("更新于 {}", local_time(stamp)), cx))
+            })
+            .child(self.meter(cx))
+    }
+
+    fn shortcut(&self, page: usize, cx: &Context<Periph>) -> AnyElement {
+        let theme = ThemeManager::current(cx);
+        gpui::base::Button::new("go-power")
+            .accessibility_label(format!("电量 {}，{}，查看电量", self.label(), self.status))
+            .debug_selector(|| "go-power".to_string())
+            .flex()
+            .flex_col()
+            .items_start()
+            .w_full()
+            .max_w(px(280.))
+            .cursor_pointer()
+            .rounded(px(8.))
+            .focus_visible(|el| el.shadow(theme.metrics.focus_ring(theme.colors.focus)))
+            .on_click(cx.listener(move |ui, _, window, cx| ui.navigate(page, window, cx)))
+            .child(self.meter(cx))
+            .into_any_element()
+    }
+
+    fn meter(&self, cx: &App) -> Div {
         let theme = ThemeManager::current(cx);
         let c = theme.colors;
-        let battery = f32::from(self.state.values.battery.unwrap_or_default().min(100));
+        let level = self.level.unwrap_or_default().min(100);
+        let battery = f32::from(level);
         column()
             .w_full()
             .gap(px(10.))
             .child(
                 row()
                     .gap(px(9.))
-                    .child(self.battery_icon(px(24.), c.success))
+                    .child(Self::icon(level, px(24.), c.success))
                     .child(
                         div()
                             .font_family(theme.typography.mono_family.clone())
                             .text_size(px(18.))
                             .line_height(px(27.))
                             .font_weight(FontWeight::BOLD)
-                            .child(self.battery()),
+                            .child(self.label()),
                     )
-                    .child(div().text_color(c.on_inverse_muted).child(self.charging_status())),
+                    .child(div().text_color(c.on_inverse_muted).child(self.status)),
             )
             .child(
                 gpui::base::Progress::new("battery")
@@ -531,8 +601,8 @@ impl Periph {
             )
     }
 
-    fn battery_icon(&self, width: Pixels, color: Hsla) -> Canvas<()> {
-        let level = f32::from(self.state.values.battery.unwrap_or_default().min(100)) / 100.;
+    fn icon(level: u8, width: Pixels, color: Hsla) -> Canvas<()> {
+        let level = f32::from(level.min(100)) / 100.;
         let unit = width / 22.;
         canvas(
             |_, _, _| (),
@@ -556,18 +626,6 @@ impl Periph {
         .flex_shrink_0()
         .w(width)
         .h(unit * 12.)
-    }
-
-    fn status(&self) -> &'static str {
-        if !self.connected {
-            return "等待后台连接";
-        }
-        match self.state.connection {
-            Connection::Online if self.state.idle => "闲置 · 等待唤醒",
-            Connection::Online => "已连接",
-            Connection::Missing => "未检测到接收器",
-            Connection::Unresponsive => "等待鼠标响应",
-        }
     }
 }
 

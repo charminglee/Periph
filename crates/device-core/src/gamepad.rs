@@ -47,6 +47,21 @@ impl Transport {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChargeStatus {
+    Discharging,
+    Charging,
+    Full,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Battery {
+    pub level:   u8,
+    pub status:  ChargeStatus,
+    pub updated: u64,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Gamepad {
     pub id:           u64,
@@ -54,6 +69,7 @@ pub struct Gamepad {
     pub model:        Model,
     pub product_name: Option<String>,
     pub firmware:     Option<String>,
+    pub battery:      Option<Battery>,
     pub name:         String,
     pub alias:        Option<String>,
     pub edition:      Option<String>,

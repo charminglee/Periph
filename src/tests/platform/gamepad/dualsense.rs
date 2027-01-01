@@ -87,6 +87,44 @@ fn usb_and_bluetooth_full_reports_agree_and_corrupt_packets_are_dropped() {
 }
 
 #[test]
+fn battery_uses_only_valid_full_reports_and_respects_the_charge_status() {
+    use ChargeStatus::*;
+
+    let mut usb = [0; 64];
+    usb[0] = 1;
+    usb[8] = 8;
+    for (byte, battery) in [
+        (0x00, Some((5, Discharging))),
+        (0x06, Some((65, Discharging))),
+        (0x19, Some((95, Charging))),
+        (0x1A, Some((100, Charging))),
+        (0x28, Some((100, Full))),
+        (0x0F, None),
+        (0xA0, None),
+        (0xB1, None),
+        (0xF0, None),
+    ] {
+        usb[53] = byte;
+        assert_eq!(battery_status(Usb, &usb), battery);
+        assert!(parse(Usb, &usb).is_some());
+    }
+    assert_eq!(battery_status(Usb, &usb[..54]), None);
+    let mut bt = [0; 78];
+    bt[0] = 0x31;
+    bt[54] = 0x15;
+    let mut crc = crc32fast::Hasher::new();
+    crc.update(&[0xA1]);
+    crc.update(&bt[..74]);
+    bt[74..].copy_from_slice(&crc.finalize().to_le_bytes());
+    assert_eq!(battery_status(Bluetooth, &bt), Some((55, Charging)));
+    bt[54] ^= 1;
+    assert_eq!(battery_status(Bluetooth, &bt), None);
+    bt[0] = 1;
+    assert_eq!(battery_status(Bluetooth, &bt), None);
+    assert_eq!(battery_status(Bluetooth, &bt[..10]), None);
+}
+
+#[test]
 fn simple_bluetooth_keeps_buttons_and_axes_without_features_or_serial() {
     let packet = [1, 128, 128, 64, 255, 0x51, 0x60, 0xFC, 255, 0];
     let simple = parse(Bluetooth, &packet).unwrap();

@@ -184,24 +184,7 @@ impl Periph {
                 },
                 v.firmware.as_deref(),
             ),
-            status: gpui::base::Button::new("go-power")
-                .accessibility_label(format!(
-                    "电量 {}，{}，查看电源设置",
-                    self.battery(),
-                    self.charging_status()
-                ))
-                .debug_selector(|| "go-power".to_string())
-                .flex()
-                .flex_col()
-                .items_start()
-                .w_full()
-                .max_w(px(280.))
-                .cursor_pointer()
-                .rounded(px(8.))
-                .focus_visible(|el| el.shadow(theme.metrics.focus_ring(c.focus)))
-                .on_click(cx.listener(|ui, _, window, cx| ui.navigate(7, window, cx)))
-                .child(self.battery_meter(cx))
-                .into_any_element(),
+            status: BatteryView::mouse(v).shortcut(7, cx),
             image: img(self.mouse.clone()).object_fit(ObjectFit::Cover),
             image_share: 0.31,
             image_max: size(px(216.), px(248.)),

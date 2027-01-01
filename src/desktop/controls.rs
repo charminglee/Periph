@@ -697,11 +697,7 @@ impl Periph {
 
     pub(super) fn power(&self, cx: &Context<Self>) -> Div {
         let values = &self.state.values;
-        let battery = section("电量")
-            .when_some(values.updated, |card, stamp| {
-                card.action(hint(format!("更新于 {}", local_time(stamp)), cx))
-            })
-            .child(self.battery_meter(cx));
+        let battery = BatteryView::mouse(values).section(cx);
         let mut full = self.state.preferences.clone();
         full.full_alert = !full.full_alert;
         let mut display = self.state.preferences.clone();

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use std::{io, thread};
 
 use anyhow::{Result, bail, ensure};
-use device_core::gamepad::{Button, Input, Transport};
+use device_core::gamepad::{Battery, Button, ChargeStatus, Input, Transport};
 use windows_sys::Win32::Devices::HumanInterfaceDevice::{
     HIDD_ATTRIBUTES,
     HIDP_CAPS,
@@ -85,6 +85,7 @@ struct Hid {
 
 enum Request<'a> {
     Input(&'a AtomicBool),
+    Battery,
     Pairing,
     Firmware,
     SerialQuery,
@@ -141,7 +142,7 @@ impl Hid {
         const GET_FEATURE: u32 = 0x000B0192;
         const SET_FEATURE: u32 = 0x000B0191;
         let command: Option<(u32, &[u8])> = match request {
-            Request::Input(_) => None,
+            Request::Input(_) | Request::Battery => None,
             Request::Pairing => Some((GET_FEATURE, &[0x09])),
             Request::Firmware => Some((GET_FEATURE, &[0x20])),
             Request::SerialQuery => Some((SET_FEATURE, &[0x80, 1, 0x13])),
@@ -175,7 +176,11 @@ impl Hid {
                 return Err(error.into());
             }
         }
-        let timeout = if matches!(request, Request::Input(_)) { 32 } else { 250 };
+        let timeout = match request {
+            Request::Input(_) => 32,
+            Request::Battery => 80,
+            _ => 250,
+        };
         loop {
             if unsafe { GetOverlappedResultEx(handle, &op, &mut length, timeout, 0) } != 0 {
                 ensure!(length as usize <= self.buffer.len(), "DualSense 报告过长");
@@ -279,11 +284,10 @@ fn axis(value: u8) -> f32 {
     (f32::from(value) - 128.) / if value < 128 { 128. } else { 127. }
 }
 
-fn parse(transport: Transport, report: &[u8]) -> Option<Input> {
-    use Button::*;
+fn payload(transport: Transport, report: &[u8]) -> Option<(&[u8], bool)> {
     use Transport::{Bluetooth, Unknown, Usb};
 
-    let (data, simple) = match (transport, *report.first()?, report.len()) {
+    Some(match (transport, *report.first()?, report.len()) {
         (Usb | Unknown, 0x01, 64) => (&report[1..], false),
         // Windows 可能按最长输入报告补齐简报，不能只按 78 字节判定增强模式。
         (Bluetooth | Unknown, 0x01, 10 | 78) => (&report[1..], true),
@@ -297,7 +301,45 @@ fn parse(transport: Transport, report: &[u8]) -> Option<Input> {
             (&report[2..], false)
         },
         _ => return None,
-    };
+    })
+}
+
+fn battery_status(transport: Transport, report: &[u8]) -> Option<(u8, ChargeStatus)> {
+    let (data, simple) = payload(transport, report)?;
+    if simple {
+        return None;
+    }
+    let status = data[52] >> 4;
+    let step = data[52] & 0x0F;
+    // 完整报告按 10% 分档。与 SDL 一致，显示所在区间的中值，充满标志优先。
+    match status {
+        2 => Some((100, ChargeStatus::Full)),
+        0 | 1 if step <= 10 => Some((
+            (step * 10 + 5).min(100),
+            if status == 1 {
+                ChargeStatus::Charging
+            } else {
+                ChargeStatus::Discharging
+            },
+        )),
+        _ => None,
+    }
+}
+
+pub(super) fn battery(path: &str, transport: Transport) -> Option<Battery> {
+    let mut device = Hid::open(path).ok()?;
+    let (level, status) = battery_status(transport, device.report(Request::Battery).ok()?)?;
+    Some(Battery {
+        level,
+        status,
+        updated: device_core::timestamp(),
+    })
+}
+
+fn parse(transport: Transport, report: &[u8]) -> Option<Input> {
+    use Button::*;
+
+    let (data, simple) = payload(transport, report)?;
     let (keys, triggers) = if simple {
         (&data[4..7], &data[7..9])
     } else {

@@ -9,8 +9,9 @@ use periph::platform::gamepad::{Monitor, Reading};
 
 use super::*;
 
-pub(super) const PAGES: [&str; 2] = ["设备概览", "手柄测试"];
+pub(super) const PAGES: [&str; 3] = ["设备概览", "手柄测试", "电量"];
 pub(super) const TEST_PAGE: usize = 1;
+pub(super) const BATTERY_PAGE: usize = 2;
 
 pub(super) struct Gamepads {
     pub(super) page: usize,
@@ -45,6 +46,14 @@ impl Gamepads {
 
     pub(super) fn get(&self, id: u64) -> Option<&Gamepad> {
         self.snapshot.devices.iter().find(|pad| pad.id == id)
+    }
+
+    pub(super) fn pages(&self, id: u64) -> &'static [&'static str] {
+        if self.get(id).is_some_and(|pad| pad.model.is_sony()) {
+            &PAGES
+        } else {
+            &PAGES[..BATTERY_PAGE]
+        }
     }
 
     pub(super) fn monitor(&mut self, enabled: bool, cx: &mut Context<Periph>) {
@@ -131,7 +140,10 @@ impl Periph {
                 _ => {},
             }
         }
-        if matches!(self.device, Device::Gamepad(_)) {
+        if let Device::Gamepad(id) = self.device {
+            if pads.page >= pads.pages(id).len() {
+                pads.page = 0;
+            }
             pads.monitor(window.is_window_active(), cx);
         }
     }
@@ -215,6 +227,17 @@ impl Periph {
         });
         if pads.page == 0 {
             return page.child(overview::gamepad_overview(pad, compact, cx));
+        }
+        if pads.page == BATTERY_PAGE {
+            if let Some(battery) = BatteryView::gamepad(pad) {
+                return page.child(battery.section(cx));
+            }
+            let message = match (&pad.connection, pad.transport) {
+                (Connection::Missing, _) => "手柄已断开",
+                (_, Transport::Bluetooth) => "暂未读到电量，蓝牙简报不含电量信息。可通过 USB 连接查看。",
+                _ => "暂未读到电量，请稍后刷新设备状态。",
+            };
+            return page.child(section("电量").child(hint(message, cx)));
         }
         *actions = self.gamepad_link_action(pad, cx);
         let active = window.is_window_active();

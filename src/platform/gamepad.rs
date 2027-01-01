@@ -431,6 +431,20 @@ pub(crate) fn scan(previous: &[Endpoint], retry: bool) -> Result<Vec<Endpoint>> 
         }
     }
     add_usb_xbox(&mut devices);
+    let now = device_core::timestamp();
+    for ep in devices.iter_mut().filter(|ep| ep.pad.model.is_sony()) {
+        let last = previous.iter().find(|old| {
+            old.pad.path == ep.pad.path
+                && old.pad.transport == ep.pad.transport
+                && old.pad.container == ep.pad.container
+                && old.arrival == ep.arrival
+                && old.identity == ep.identity
+        });
+        ep.pad.battery = last
+            .and_then(|old| old.pad.battery)
+            .filter(|reading| !retry && (reading.updated..reading.updated + 30).contains(&now))
+            .or_else(|| dualsense::battery(&ep.pad.path, ep.pad.transport));
+    }
     devices.sort_by_key(|ep| ep.pad.transport != Transport::Usb);
     Ok(devices)
 }

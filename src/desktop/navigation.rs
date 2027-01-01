@@ -158,7 +158,16 @@ impl Periph {
 
     fn device_row(&self, popup: bool, device: Device, cx: &Context<Self>) -> impl IntoElement {
         let c = ThemeManager::current(cx).colors;
-        let battery_visible = device == Device::Mouse && self.state.connection == Connection::Online;
+        let mouse_online = self.state.connection == Connection::Online;
+        let level = match device {
+            Device::Mouse if mouse_online => self.state.values.battery,
+            Device::Gamepad(id) => self
+                .gamepads
+                .get(id)
+                .and_then(BatteryView::gamepad)
+                .and_then(|b| b.level),
+            _ => None,
+        };
         let selected = self.device == device;
         let (name, subtitle, image) = match device {
             Device::Keyboard => (
@@ -175,7 +184,7 @@ impl Periph {
                 } else {
                     self.device_name()
                 },
-                if battery_visible {
+                if mouse_online {
                     self.profile_label()
                 } else {
                     self.status()
@@ -208,11 +217,7 @@ impl Periph {
             (true, Device::Keyboard) => "keyboard-device".to_owned(),
             (true, Device::Gamepad(id)) => format!("gamepad-device-{id}"),
         };
-        let battery = if battery_visible {
-            format!(" · 电量 {}", self.battery())
-        } else {
-            String::new()
-        };
+        let battery = level.map_or_else(String::new, |level| format!(" · 电量 {level}%"));
         gpui::base::Button::new(id.clone())
             .debug_selector(|| id)
             .accessibility_label(format!("{name} · {subtitle}{battery}"))
@@ -283,7 +288,9 @@ impl Periph {
                     .child(
                         row()
                             .gap(px(6.))
-                            .when(battery_visible, |el| el.child(self.battery_icon(px(20.), c.success)))
+                            .when_some(level, |el, level| {
+                                el.child(BatteryView::icon(level, px(20.), c.success))
+                            })
                             .child(
                                 hint(subtitle.to_owned(), cx)
                                     .min_w_0()
@@ -334,7 +341,7 @@ impl Periph {
         let (pages, current): (&[&str], _) = match self.device {
             Device::Keyboard => (&keyboard::PAGES, self.keyboard.page),
             Device::Mouse => (&PAGES, self.page),
-            Device::Gamepad(_) => (&gamepad::PAGES, self.gamepads.page),
+            Device::Gamepad(id) => (self.gamepads.pages(id), self.gamepads.page),
         };
         let items = pages.iter().enumerate().map(|(i, &label)| {
             let active = i == current;
@@ -343,6 +350,7 @@ impl Periph {
                 (Device::Keyboard, 2) => IconName::ArrowUpDown,
                 (Device::Keyboard, keyboard::TEST_PAGE) => IconName::Keyboard,
                 (Device::Gamepad(_), gamepad::TEST_PAGE) => IconName::Gamepad2,
+                (Device::Gamepad(_), gamepad::BATTERY_PAGE) => IconName::Battery,
                 _ => icons[i],
             };
             gpui::base::Button::new(label)

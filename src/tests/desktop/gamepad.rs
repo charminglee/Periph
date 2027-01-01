@@ -1,4 +1,4 @@
-use device_core::gamepad::{Input, Model};
+use device_core::gamepad::{Battery, ChargeStatus, Input, Model};
 use nyui::gpui::NavigationDirection::{Back, Forward};
 use nyui::gpui::test::TestQueryExt as _;
 use nyui::gpui::{self, TestAppContext, px, size};
@@ -113,6 +113,56 @@ fn controller_card_matches_the_mouse_and_keeps_its_layout_when_disconnected(cx: 
     assert_eq!(w.debug_bounds("product-photo"), Some(photo));
     assert_eq!(w.debug_bounds("已断开").unwrap().origin, status.origin);
     assert!(w.debug_bounds("USB · 有线连接").is_none());
+}
+
+#[gpui::test]
+fn dualsense_battery_uses_the_mouse_layout_and_never_follows_another_device(cx: &mut TestAppContext) {
+    let (tx, rx) = async_channel::unbounded();
+    let (_, w, mut mouse_commands) = setup_with_updates(cx, rx);
+    w.simulate_resize(size(px(870.), px(610.)));
+    w.run_until_parked();
+    let meter = w.debug_bounds("battery").unwrap();
+    click(w, "go-power");
+    let power = w.debug_bounds("battery").unwrap();
+    let mut snapshot = devices();
+    snapshot.devices[0].battery = Some(Battery {
+        level:   100,
+        status:  ChargeStatus::Full,
+        updated: 123,
+    });
+    tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
+    click(w, "device-switcher");
+    click(w, "gamepad-device-1");
+    let pad_meter = w.debug_bounds("battery").unwrap();
+    assert_eq!(pad_meter.size, meter.size);
+    assert_eq!(pad_meter.left(), meter.left());
+    let button = w.debug_bounds("go-power").unwrap();
+    w.update(|window, _| assert_eq!(window.find_by_label("电量 100%，已充满，查看电量").bounds(), button));
+    click(w, "go-power");
+    assert_eq!(w.debug_bounds("battery"), Some(power));
+    assert!(w.debug_bounds("无线休眠").is_none());
+    assert!(w.debug_bounds("充满提醒").is_none());
+    click(w, "device-switcher");
+    click(w, "gamepad-device-2");
+    assert!(w.debug_bounds("battery").is_none());
+    click(w, "设备概览");
+    assert!(w.debug_bounds("已连接").is_some());
+    assert!(w.debug_bounds("go-power").is_none());
+    click(w, "电量");
+    click(w, "device-switcher");
+    click(w, "gamepad-device-3");
+    assert!(w.debug_bounds("Xbox Wireless Controller").is_some());
+    assert!(w.debug_bounds("电量").is_none());
+    side_button(w, Back, "设备概览");
+    assert!(w.debug_bounds("电量").is_some());
+    click(w, "device-switcher");
+    click(w, "gamepad-device-1");
+    assert_eq!(w.debug_bounds("battery"), Some(power));
+    snapshot.devices[0].connection = Connection::Missing;
+    tx.try_send(Update::Gamepads(snapshot)).unwrap();
+    w.run_until_parked();
+    assert!(w.debug_bounds("battery").is_none());
+    assert!(mouse_commands.try_recv().is_err());
 }
 
 #[gpui::test]

@@ -65,6 +65,11 @@ fn editions_follow_the_controller_across_transports_and_never_the_model() {
     let mut list = devices();
     let mut one = pad("usb1", Some("AABBCC000001"), Transport::Usb, Some("ZE"));
     one.pad.firmware = Some("0630".into());
+    one.pad.battery = Some(device_core::gamepad::Battery {
+        level:   100,
+        status:  device_core::gamepad::ChargeStatus::Full,
+        updated: 123,
+    });
     let two = pad("usb2", Some("AABBCC000002"), Transport::Usb, Some("01"));
     let three = pad("bt3", Some("AABBCC000003"), Transport::Bluetooth, None);
     list.update(vec![one.clone(), two.clone(), three.clone()], list.book.clone());
@@ -72,6 +77,7 @@ fn editions_follow_the_controller_across_transports_and_never_the_model() {
     assert_eq!(before.len(), 3);
     assert!(before.iter().all(|p| p.model == Model::DualSense && !p.temporary));
     assert_eq!(before[0].name, "DualSense 无线控制器 《原神》限定版");
+    assert_eq!(before[0].battery.unwrap().level, 100);
     assert_eq!(before[1].edition.as_deref(), Some("午夜黑"));
     assert_eq!(before[2].edition, None);
     let config = serde_json::to_string(&list.book).unwrap();
@@ -87,6 +93,7 @@ fn editions_follow_the_controller_across_transports_and_never_the_model() {
     assert_ne!(after[0].generation, before[0].generation);
     assert_eq!(after[0].transport, Transport::Bluetooth);
     assert_eq!(after[0].firmware.as_deref(), Some("0630"));
+    assert!(after.iter().all(|pad| pad.battery.is_none()));
     assert!(after[1..].iter().all(|pad| pad.firmware.is_none()));
     assert_eq!(after[1..], before[1..]);
     assert!(

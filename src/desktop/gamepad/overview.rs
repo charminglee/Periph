@@ -69,7 +69,7 @@ pub(in crate::desktop) fn thumbnail(pad: &Gamepad) -> Img {
     img(picture(pad).0).object_fit(ObjectFit::Contain)
 }
 
-pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &App) -> ProductCard {
+pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &Context<Periph>) -> ProductCard {
     let wordmark = if pad.model.is_sony() {
         svg()
             .data(include_bytes!("../../../assets/ps5-wordmark.svg"))
@@ -101,7 +101,10 @@ pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &App) -> Produc
         wordmark,
         name: pad.default_name().into(),
         info: ProductCard::info(info, pad.firmware.as_deref()),
-        status: ProductCard::connection(&pad.connection, cx),
+        status: match BatteryView::gamepad(pad) {
+            Some(battery) => battery.shortcut(BATTERY_PAGE, cx),
+            None => ProductCard::connection(&pad.connection, cx),
+        },
         image: img(image).object_fit(ObjectFit::Contain),
         image_share: 0.39,
         image_max: size(px(304.), px(212.)),
