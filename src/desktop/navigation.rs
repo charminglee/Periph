@@ -79,6 +79,11 @@ impl Periph {
                 "手柄测试说明",
                 "仅在本页且窗口位于前台时读取输入。摇杆不做死区修正，灰色虚线表示当前连接无法读取该键。",
             ))
+        } else if matches!(self.device, Device::Gamepad(_)) && self.gamepads.page == gamepad::LINK_PAGE {
+            Some((
+                "关联手柄说明",
+                "只关联同一只手柄的 USB 和蓝牙记录。关联时一条记录在线，另一条已断开。关联后，切换连接方式时只显示一项。随时可以解除关联。",
+            ))
         } else if self.device == Device::Keyboard && keyboard.page == keyboard::TEST_PAGE {
             Some((
                 "键盘测试说明",
@@ -356,6 +361,7 @@ impl Periph {
                 (Device::Keyboard, keyboard::TEST_PAGE) => IconName::Keyboard,
                 (Device::Gamepad(_), gamepad::TEST_PAGE) => IconName::Gamepad2,
                 (Device::Gamepad(_), gamepad::BATTERY_PAGE) => IconName::Battery,
+                (Device::Gamepad(_), gamepad::LINK_PAGE) => IconName::Link,
                 _ => icons[i],
             };
             gpui::base::Button::new(label)

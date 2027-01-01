@@ -648,7 +648,7 @@ impl Render for Periph {
         let fullscreen = mouse_test && window.is_fullscreen();
         let mut actions = None;
         let content = if let Device::Gamepad(id) = self.device {
-            self.gamepad_page(id, &mut actions, compact, window, cx)
+            self.gamepad_page(id, compact, window, cx)
         } else if self.device == Device::Keyboard {
             self.keyboard_content(&mut actions, compact, window, cx)
         } else if mouse_test {

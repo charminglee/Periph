@@ -9,9 +9,10 @@ use periph::platform::gamepad::{Monitor, Reading};
 
 use super::*;
 
-pub(super) const PAGES: [&str; 3] = ["设备概览", BATTERY_TITLE, "手柄测试"];
+pub(super) const PAGES: [&str; 4] = ["设备概览", BATTERY_TITLE, "关联手柄", "手柄测试"];
 pub(super) const BATTERY_PAGE: usize = 1;
-pub(super) const TEST_PAGE: usize = 2;
+pub(super) const LINK_PAGE: usize = 2;
+pub(super) const TEST_PAGE: usize = 3;
 
 pub(super) struct Gamepads {
     pub(super) page: usize,
@@ -49,6 +50,9 @@ impl Gamepads {
     }
 
     pub(super) fn has_page(&self, id: u64, page: usize) -> bool {
+        if page == LINK_PAGE {
+            return self.get(id).is_some_and(|pad| !pad.model.is_sony());
+        }
         if page == BATTERY_PAGE {
             return self.get(id).is_some_and(|pad| {
                 pad.model.is_sony() || (pad.connection == Connection::Online && pad.battery.is_some())
@@ -149,69 +153,87 @@ impl Periph {
         }
     }
 
-    fn gamepad_link_action(&self, pad: &Gamepad, cx: &Context<Self>) -> Option<AnyElement> {
-        if pad.temporary {
-            return Some(hint("临时设备 · 身份待确认", cx).into_any_element());
-        }
-        let pads = &self.gamepads;
-        let busy = pads.pending.is_some();
-        let id = pad.id;
-        let generation = pad.generation;
+    fn gamepad_links(&self, pad: &Gamepad, cx: &Context<Self>) -> Div {
+        let busy = self.gamepads.pending.is_some();
+        let device_row = |device: &Gamepad| {
+            let connection = if device.connection == Connection::Online {
+                "已连接"
+            } else {
+                status(device)
+            };
+            let detail = format!("{} · {connection}", device.transport.label());
+            row()
+                .gap(CARD_GAP)
+                .child(thumbnail(device).w(px(66.)).h(px(46.)).flex_shrink_0())
+                .child(
+                    column()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(4.))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(device.name.clone()))
+                        .child(hint(detail, cx)),
+                )
+        };
         if pad.linked {
-            return Some(
-                action_button("gamepad-unlink", "解除关联")
-                    .disabled(busy)
-                    .on_click(cx.listener(move |ui, _, _, cx| {
-                        ui.gamepads.submit(generation, GamepadCommand::Unlink { id }, cx)
-                    }))
-                    .into_any_element(),
-            );
+            let id = pad.id;
+            let generation = pad.generation;
+            return column().child(section("USB 与蓝牙已关联").child(device_row(pad).child(
+                action_button("gamepad-unlink", "解除关联").disabled(busy).on_click(
+                    cx.listener(move |ui, _, _, cx| ui.gamepads.submit(generation, GamepadCommand::Unlink { id }, cx)),
+                ),
+            )));
         }
-        if pad.model.is_sony() || pad.connection != Connection::Online {
-            return None;
+
+        let page = column().gap(CARD_GAP).child(section("当前手柄").child(device_row(pad)));
+        let records = section("可关联的记录");
+        if pad.temporary || pad.transport == Transport::Unknown || pad.connection == Connection::Unresponsive {
+            return page.child(records.child(hint("暂时无法确认手柄身份，请重新连接后再试。", cx)));
         }
-        let mut targets = pads
+        let mut candidates = self
+            .gamepads
             .snapshot
             .devices
             .iter()
-            .filter(|target| {
-                target.model == pad.model
-                    && !target.temporary
-                    && !target.linked
-                    && target.connection == Connection::Missing
-                    && matches!(
-                        (pad.transport, target.transport),
-                        (Transport::Usb, Transport::Bluetooth) | (Transport::Bluetooth, Transport::Usb)
-                    )
+            .filter_map(|other| {
+                if other.model != pad.model
+                    || other.temporary
+                    || other.linked
+                    || other.transport == pad.transport
+                    || other.transport == Transport::Unknown
+                {
+                    return None;
+                }
+                let (online, offline) = match (&pad.connection, &other.connection) {
+                    (Connection::Online, Connection::Missing) => (pad, other),
+                    (Connection::Missing, Connection::Online) => (other, pad),
+                    _ => return None,
+                };
+                let id = online.id;
+                let generation = online.generation;
+                let target = offline.id;
+                Some(
+                    device_row(other).child(
+                        primary_button(format!("gamepad-link-{}", other.id), "关联")
+                            .disabled(busy)
+                            .on_click(cx.listener(move |ui, _, _, cx| {
+                                ui.gamepads.submit(generation, GamepadCommand::Link { id, target }, cx)
+                            })),
+                    ),
+                )
             })
             .peekable();
-        targets.peek()?;
-        let mut menu = SelectMenu::single(
-            "gamepad-link-menu",
-            id,
-            cx.listener(move |ui, &target, _, cx| {
-                ui.gamepads.submit(generation, GamepadCommand::Link { id, target }, cx)
-            }),
-        )
-        .title("关联到同一只手柄的离线记录");
-        for target in targets {
-            menu = menu.option(format!("gamepad-link-{}", target.id), target.name.clone(), target.id);
+        if candidates.peek().is_none() {
+            let message = if pad.transport == Transport::Usb {
+                "暂无可关联的蓝牙记录。请用蓝牙连接同一只手柄。"
+            } else {
+                "暂无可关联的 USB 记录。请用 USB 数据线连接同一只手柄。"
+            };
+            return page.child(records.child(hint(message, cx)));
         }
-        Some(
-            Select::new(action_button("gamepad-link", "关联手柄").disabled(busy), "关联手柄")
-                .menu(menu)
-                .into_any_element(),
-        )
+        page.child(records.children(candidates))
     }
 
-    pub(super) fn gamepad_page(
-        &self,
-        id: u64,
-        actions: &mut Option<AnyElement>,
-        compact: bool,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> Div {
+    pub(super) fn gamepad_page(&self, id: u64, compact: bool, window: &Window, cx: &Context<Self>) -> Div {
         let pads = &self.gamepads;
         let page = column()
             .gap(CARD_GAP)
@@ -242,7 +264,9 @@ impl Periph {
             };
             return page.child(section("电量").child(hint(message, cx)));
         }
-        *actions = self.gamepad_link_action(pad, cx);
+        if pads.page == LINK_PAGE {
+            return page.child(self.gamepad_links(pad, cx));
+        }
         let active = window.is_window_active();
         let reading = pads.readings.get(&id).filter(|_| active);
         let error = if pad.connection != Connection::Online {

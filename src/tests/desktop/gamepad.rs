@@ -223,7 +223,8 @@ fn dualsense_battery_uses_the_mouse_layout_and_never_follows_another_device(cx: 
     click(w, "gamepad-device-3");
     assert!(w.debug_bounds("Xbox Wireless Controller").is_some());
     assert!(w.debug_bounds("电池").is_none());
-    assert_eq!(w.debug_bounds("手柄测试").unwrap().origin, battery_page.origin);
+    assert_eq!(w.debug_bounds("关联手柄").unwrap().origin, battery_page.origin);
+    assert!(w.debug_bounds("关联手柄").unwrap().bottom() <= w.debug_bounds("手柄测试").unwrap().top());
     side_button(w, Back, "设备概览");
     assert!(w.debug_bounds("电池").is_some());
     click(w, "device-switcher");
@@ -665,25 +666,45 @@ fn readings_are_isolated_and_cleared_on_disconnect_focus_loss_and_exit(cx: &mut 
 fn xbox_links_only_compatible_offline_records_and_keeps_the_target_selected(cx: &mut TestAppContext) {
     let (tx, rx) = async_channel::unbounded();
     let (view, w, _) = setup_with_updates(cx, rx);
+    w.simulate_resize(size(px(870.), px(610.)));
     let (send, mut commands) = mpsc::channel(8);
     w.update(|_, cx| view.update(cx, |ui, _| ui.gamepads.send = send));
     let mut snapshot = devices();
     snapshot.devices[1].connection = Connection::Missing;
     snapshot.devices[3].connection = Connection::Missing;
+    snapshot.devices[3].name = "Xbox Wireless Controller".into();
+    snapshot.devices.push(Gamepad {
+        id: 5,
+        generation: 15,
+        name: "Xbox Wireless Controller 2".into(),
+        ..snapshot.devices[3].clone()
+    });
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
     click(w, "device-switcher");
     click(w, "gamepad-device-1");
     click(w, "手柄测试");
-    assert!(w.debug_bounds("gamepad-link").is_none());
+    assert!(w.debug_bounds("关联手柄").is_none());
     click(w, "device-switcher");
     click(w, "gamepad-device-3");
-    click(w, "gamepad-link");
+    assert!(w.debug_bounds("gamepad-link-4").is_none());
+    assert!(w.debug_bounds("手柄测试说明").is_some());
+    click(w, "关联手柄");
+    assert!(w.debug_bounds("关联手柄说明").is_some());
+    assert!(w.debug_bounds("手柄测试说明").is_none());
+    assert!(w.debug_bounds("gamepad-key-East").is_none());
     assert!(w.debug_bounds("gamepad-link-2").is_none());
+    let first = w.debug_bounds("gamepad-link-4").unwrap();
+    let second = w.debug_bounds("gamepad-link-5").unwrap();
+    assert!(first.bottom() < second.top());
+    assert_eq!(first.right(), second.right());
+    assert!(second.right() < px(870.) && second.bottom() < px(610.));
     click(w, "gamepad-link-4");
     assert!(matches!(
         commands.try_recv(),
         Ok((13, GamepadCommand::Link { id: 3, target: 4 }))
     ));
+    click(w, "gamepad-link-5");
+    assert!(commands.try_recv().is_err());
     snapshot.devices.remove(2);
     let target = &mut snapshot.devices[2];
     target.linked = true;
@@ -694,9 +715,45 @@ fn xbox_links_only_compatible_offline_records_and_keeps_the_target_selected(cx: 
         .unwrap();
     w.run_until_parked();
     w.update(|_, cx| assert_eq!(view.read(cx).device, Device::Gamepad(4)));
+    assert!(w.debug_bounds("gamepad-link-4").is_none());
+    assert!(w.debug_bounds("gamepad-link-5").is_none());
+    click(w, "手柄测试");
+    assert!(w.debug_bounds("gamepad-unlink").is_none());
+    click(w, "关联手柄");
     click(w, "gamepad-unlink");
     assert!(matches!(
         commands.try_recv(),
         Ok((15, GamepadCommand::Unlink { id: 4 }))
     ));
+}
+
+#[gpui::test]
+fn xbox_link_page_follows_live_candidates_from_an_offline_record(cx: &mut TestAppContext) {
+    let (tx, rx) = async_channel::unbounded();
+    let (view, w, _) = setup_with_updates(cx, rx);
+    let (send, mut commands) = mpsc::channel(8);
+    w.update(|_, cx| view.update(cx, |ui, _| ui.gamepads.send = send));
+    let mut snapshot = devices();
+    tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
+    click(w, "device-switcher");
+    click(w, "gamepad-device-4");
+    click(w, "关联手柄");
+    assert!(w.debug_bounds("gamepad-link-3").is_none());
+    snapshot.devices[3].connection = Connection::Missing;
+    for (temporary, linked, eligible) in [(true, false, false), (false, true, false), (false, false, true)] {
+        snapshot.devices[2].temporary = temporary;
+        snapshot.devices[2].linked = linked;
+        tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
+        w.run_until_parked();
+        assert_eq!(w.debug_bounds("gamepad-link-3").is_some(), eligible);
+    }
+    click(w, "gamepad-link-3");
+    assert!(matches!(
+        commands.try_recv(),
+        Ok((13, GamepadCommand::Link { id: 3, target: 4 }))
+    ));
+    click(w, "device-switcher");
+    click(w, "gamepad-device-1");
+    assert!(w.debug_bounds("关联手柄").is_none());
+    assert!(w.debug_bounds(GENSHIN).is_some());
 }
