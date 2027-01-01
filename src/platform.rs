@@ -26,6 +26,7 @@ use windows_sys::core::w;
 use winreg::RegKey;
 use winreg::enums::*;
 
+pub mod custom;
 pub mod gamepad;
 #[cfg(feature = "desktop")]
 pub mod programs;

@@ -119,6 +119,7 @@ impl RenderOnce for ProductCard {
             .child(
                 div()
                     .relative()
+                    .overflow_hidden()
                     .w_full()
                     .min_h_0()
                     .aspect_ratio(self.image_max.width / self.image_max.height)
@@ -175,7 +176,7 @@ impl Periph {
                         .size_full(),
                 )
                 .into_any_element(),
-            name: self.device_name().into(),
+            name: self.display_name(Device::Mouse, cx).into(),
             info: ProductCard::info(
                 if self.state.idle {
                     "HyperSpeed · 等待唤醒"
@@ -185,7 +186,7 @@ impl Periph {
                 v.firmware.as_deref(),
             ),
             status: BatteryView::mouse(v).shortcut(7, cx),
-            image: img(self.mouse.clone()).object_fit(ObjectFit::Cover),
+            image: self.device_photo(Device::Mouse, false),
             image_share: 0.31,
             image_max: size(px(216.), px(248.)),
             illustration: false,

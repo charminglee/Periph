@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use device_core::gamepad::{Button as Key, Gamepad, GamepadSnapshot, Transport};
-pub(super) use overview::thumbnail;
+pub(super) use overview::picture;
 use periph::platform::gamepad::{Monitor, Reading};
 
 use super::*;
 
-pub(super) const PAGES: [&str; 4] = ["设备概览", BATTERY_TITLE, "关联手柄", "手柄测试"];
+pub(super) const PAGES: [&str; 5] = ["设备概览", BATTERY_TITLE, "关联手柄", "手柄测试", CUSTOM_TITLE];
 pub(super) const BATTERY_PAGE: usize = 1;
 pub(super) const LINK_PAGE: usize = 2;
 pub(super) const TEST_PAGE: usize = 3;
@@ -142,6 +142,9 @@ impl Periph {
                 (GamepadCommand::Link { id, target }, Ok(_)) if self.device == Device::Gamepad(id) => {
                     self.device = Device::Gamepad(target);
                 },
+                (GamepadCommand::Customize { id, .. }, Ok(message)) => {
+                    self.custom.finish(Device::Gamepad(id), message, window, cx);
+                },
                 _ => {},
             }
         }
@@ -169,7 +172,12 @@ impl Periph {
             let detail = format!("{} · {connection}", device.transport.label());
             row()
                 .gap(CARD_GAP)
-                .child(thumbnail(device).w(px(66.)).h(px(46.)).flex_shrink_0())
+                .child(
+                    self.device_photo(Device::Gamepad(device.id), true)
+                        .w(px(66.))
+                        .h(px(46.))
+                        .flex_shrink_0(),
+                )
                 .child(
                     column()
                         .flex_1()
@@ -254,7 +262,7 @@ impl Periph {
             el.child(InlineNotice::new("gamepad-notice", error.clone()))
         });
         if pads.page == 0 {
-            return page.child(overview::gamepad_overview(pad, compact, cx));
+            return page.child(overview::gamepad_overview(self, pad, compact, cx));
         }
         if pads.page == BATTERY_PAGE {
             if let Some(battery) = BatteryView::gamepad(pad) {

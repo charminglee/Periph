@@ -18,7 +18,7 @@ default-run = "periph"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:nyui", "dep:async-channel", "dep:jiff", "windows/Win32_UI_Shell_Common"]
+desktop = ["dep:nyui", "dep:async-channel", "dep:jiff", "dep:image", "windows/Win32_UI_Shell_Common"]
 
 [[bin]]
 name = "periph"
@@ -42,6 +42,7 @@ tracing-subscriber = "0.3"
 muda = { version = "0.22", default-features = false }
 async-channel = { version = "2", optional = true }
 jiff = { version = "1.1", optional = true }
+image = { version = "0.25", optional = true, default-features = false, features = ["png", "webp", "jpeg"] }
 nyui = { path = "../NyUI/crates/nyui", optional = true, features = ["windows-shell", "serde"] }
 nyui-lite = { path = "../NyUI/crates/nyui-lite" }
 nyui-win32 = { path = "../NyUI/crates/nyui-win32" }

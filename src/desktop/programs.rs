@@ -2,7 +2,7 @@ mod view;
 
 use device_core::profiles::{MAX_PROGRAMS, Profile, program_key, versioned_program};
 use nyui::windows_shell::tray::window_hwnd;
-use periph::platform::programs::{RunningProgram, pick, running};
+use periph::platform::programs::{FileKind, RunningProgram, pick, running};
 
 use super::*;
 
@@ -320,7 +320,7 @@ impl Periph {
         self.programs.picking = true;
         let (sender, receiver) = async_channel::bounded(1);
         std::thread::spawn(move || {
-            let _ = sender.send_blocking(pick(owner));
+            let _ = sender.send_blocking(pick(owner, FileKind::Programs));
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = receiver.recv().await;

@@ -5,7 +5,7 @@ use device_core::gamepad::Model;
 use super::*;
 use crate::desktop::overview::ProductCard;
 
-pub(super) fn picture(pad: &Gamepad) -> (Arc<Image>, bool) {
+pub(in crate::desktop) fn picture(pad: &Gamepad) -> (Arc<Image>, bool) {
     macro_rules! photo {
         ($format:ident, $file:literal) => {{
             static IMAGE: LazyLock<Arc<Image>> = LazyLock::new(|| {
@@ -65,11 +65,7 @@ pub(super) fn picture(pad: &Gamepad) -> (Arc<Image>, bool) {
     (image, true)
 }
 
-pub(in crate::desktop) fn thumbnail(pad: &Gamepad) -> Img {
-    img(picture(pad).0).object_fit(ObjectFit::Contain)
-}
-
-pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &Context<Periph>) -> ProductCard {
+pub(super) fn gamepad_overview(ui: &Periph, pad: &Gamepad, compact: bool, cx: &Context<Periph>) -> ProductCard {
     let (id, brand, logo, ratio, color) = if pad.model.is_sony() {
         (
             "ps5-wordmark",
@@ -102,19 +98,18 @@ pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &Context<Periph
         (_, Transport::Bluetooth) => "蓝牙 · 无线连接",
         (_, Transport::Unknown) => pad.transport.label(),
     };
-    let (image, exact) = picture(pad);
     ProductCard {
         compact,
         wordmark,
-        name: pad.default_name().into(),
+        name: pad.alias.clone().unwrap_or_else(|| pad.default_name()).into(),
         info: ProductCard::info(info, pad.firmware.as_deref()),
         status: match BatteryView::gamepad(pad) {
             Some(battery) => battery.shortcut(BATTERY_PAGE, cx),
             None => ProductCard::connection(&pad.connection, cx),
         },
-        image: img(image).object_fit(ObjectFit::Contain),
+        image: ui.device_photo(Device::Gamepad(pad.id), false),
         image_share: 0.39,
         image_max: size(px(304.), px(212.)),
-        illustration: !exact,
+        illustration: pad.image.is_none() && !picture(pad).1,
     }
 }

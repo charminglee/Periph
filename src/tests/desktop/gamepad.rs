@@ -37,8 +37,7 @@ fn devices() -> GamepadSnapshot {
             Gamepad {
                 edition: Some("《原神》限定版".into()),
                 color_code: Some("ZE".into()),
-                alias: Some("一号".into()),
-                name: "一号".into(),
+                name: GENSHIN.into(),
                 ..pad(1, Model::DualSense, Transport::Usb)
             },
             pad(2, Model::DualSense, Transport::Bluetooth),
@@ -138,6 +137,8 @@ fn device_rows_show_a_connection_dot_only_when_there_is_no_battery(cx: &mut Test
     let (tx, rx) = async_channel::unbounded();
     let (_, w, _) = setup_with_updates(cx, rx);
     let mut snapshot = devices();
+    snapshot.devices[0].alias = Some("一号".into());
+    snapshot.devices[0].name = "一号".into();
     snapshot.devices[0].battery = Some(Battery {
         level:   65,
         status:  ChargeStatus::Charging,
@@ -339,6 +340,10 @@ fn an_oversized_product_name_keeps_the_logo_and_status_in_view(cx: &mut TestAppC
         w.debug_bounds("蓝牙 · 无线连接").unwrap().bottom(),
         status.top() - px(24.)
     );
+    click(w, "自定义");
+    assert!(w.debug_bounds("copy-default-name").unwrap().right() <= w.debug_bounds("custom-name").unwrap().right());
+    click(w, "copy-default-name");
+    w.update(|_, cx| assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some(name)));
 }
 
 #[gpui::test]
@@ -558,19 +563,79 @@ fn gamepad_history_tracks_instances_and_skips_removed_devices(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn customization_follows_each_gamepad_and_waits_for_its_save_reply(cx: &mut TestAppContext) {
+    let (tx, rx) = async_channel::unbounded();
+    let (view, w, _) = setup_with_updates(cx, rx);
+    let (send, mut commands) = mpsc::channel(8);
+    w.update(|window, cx| {
+        window.activate_window();
+        view.update(cx, |ui, _| ui.gamepads.send = send);
+    });
+    let mut snapshot = devices();
+    snapshot.devices[2].connection = Connection::Missing;
+    tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
+    click(w, "device-switcher");
+    click(w, "gamepad-device-3");
+    click(w, "自定义");
+    click(w, "custom-name");
+    w.simulate_input("客厅");
+    let copy = w.debug_bounds("copy-default-name").unwrap();
+    let label = w.debug_bounds("custom-default-name").unwrap();
+    assert_eq!(copy.size.height, label.size.height);
+    assert_eq!(copy.center().y, label.center().y);
+    assert!(copy.right() < w.debug_bounds("custom-name").unwrap().center().x);
+    click(w, "copy-default-name");
+    w.update(|_, cx| assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some(XBOX)));
+    assert!(commands.try_recv().is_err());
+    click(w, "device-switcher");
+    click(w, "gamepad-device-1");
+    click(w, "copy-default-name");
+    w.update(|_, cx| assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some(GENSHIN)));
+    click(w, "custom-save");
+    assert!(commands.try_recv().is_err());
+    click(w, "device-switcher");
+    click(w, "gamepad-device-3");
+    click(w, "custom-save");
+    let (13, GamepadCommand::Customize { id: 3, appearance }) = commands.try_recv().unwrap() else {
+        panic!("应当保存离线的 Xbox 记录")
+    };
+    assert_eq!(appearance.alias.as_deref(), Some("客厅"));
+    tx.try_send(Update::GamepadResult(snapshot.clone(), Err("写入失败".into())))
+        .unwrap();
+    click(w, "custom-save");
+    assert!(matches!(
+        commands.try_recv(),
+        Ok((13, GamepadCommand::Customize { id: 3, .. }))
+    ));
+    snapshot.devices[2].name = "客厅".into();
+    snapshot.devices[2].alias = appearance.alias;
+    tx.try_send(Update::GamepadResult(snapshot, Ok("已保存".into())))
+        .unwrap();
+    click(w, "设备概览");
+    assert!(w.debug_bounds("客厅").is_some());
+    assert!(w.debug_bounds("已断开").is_some());
+    click(w, "自定义");
+    click(w, "custom-save");
+    assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
 fn gamepad_pages_leave_refresh_in_the_device_menu_and_omit_the_name_editor(cx: &mut TestAppContext) {
     let (tx, rx) = async_channel::unbounded();
     let (view, w, _mouse) = setup_with_updates(cx, rx);
     let (send, mut commands) = mpsc::channel(8);
     w.update(|_, cx| view.update(cx, |ui, _| ui.gamepads.send = send));
-    tx.try_send(Update::Gamepads(devices())).unwrap();
+    let mut snapshot = devices();
+    snapshot.devices[0].alias = Some("一号".into());
+    snapshot.devices[0].name = "一号".into();
+    tx.try_send(Update::Gamepads(snapshot)).unwrap();
     click(w, "device-switcher");
     click(w, "gamepad-device-1");
     for page in ["设备概览", "手柄测试"] {
         click(w, page);
         assert!(w.debug_bounds("gamepad-refresh").is_none());
         assert!(w.debug_bounds("gamepad-rename").is_none());
-        assert!(w.debug_bounds("一号").is_none());
+        assert_eq!(w.debug_bounds("一号").is_some(), page == "设备概览");
         assert_eq!(w.debug_bounds("titlebar-drag").unwrap().right(), px(1280. - 26.));
     }
     click(w, "device-switcher");

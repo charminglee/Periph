@@ -13,7 +13,7 @@ use vendor_atk::layout::KEYS;
 
 use super::*;
 
-pub(super) const PAGES: [&str; 8] = [
+pub(super) const PAGES: [&str; 9] = [
     "设备概览",
     "参数",
     "触发",
@@ -22,6 +22,7 @@ pub(super) const PAGES: [&str; 8] = [
     "宏",
     "配置文件",
     "键盘测试",
+    CUSTOM_TITLE,
 ];
 pub(super) const TEST_PAGE: usize = 7;
 
@@ -31,7 +32,7 @@ pub(super) struct Keyboard {
     pub(super) pending: Option<KeyboardCommand>,
     send: mpsc::Sender<(u64, KeyboardCommand)>,
     pub(super) thumbnail: Arc<Image>,
-    hero: Arc<Image>,
+    pub(super) hero: Arc<Image>,
     trigger: Option<Actuation>,
     selected: BTreeSet<&'static str>,
     sliders: [Entity<SliderState>; 5],
@@ -284,7 +285,7 @@ impl Periph {
             return column().mt(px(60.)).child(
                 EmptyState::new(keyboard.subtitle())
                     .image(
-                        img(keyboard.thumbnail.clone())
+                        self.device_photo(Device::Keyboard, true)
                             .size(px(180.))
                             .object_fit(ObjectFit::Contain),
                     )

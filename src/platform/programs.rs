@@ -59,16 +59,33 @@ pub fn running() -> Result<Vec<RunningProgram>> {
     Ok(programs)
 }
 
-pub fn pick(owner: isize) -> Result<Vec<String>> {
+pub enum FileKind {
+    Programs,
+    Image,
+}
+
+pub fn pick(owner: isize, kind: FileKind) -> Result<Vec<String>> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let result = (|| {
             let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-            dialog.SetOptions(dialog.GetOptions()? | FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM)?;
-            dialog.SetTitle(w!("选择要关联的程序"))?;
+            let mut options = dialog.GetOptions()? | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM;
+            let (title, label, pattern) = match kind {
+                FileKind::Programs => {
+                    options |= FOS_ALLOWMULTISELECT;
+                    (w!("选择要关联的程序"), w!("可执行文件 (*.exe)"), w!("*.exe"))
+                },
+                FileKind::Image => (
+                    w!("选择设备外观图"),
+                    w!("图片文件 (PNG、JPEG、WebP)"),
+                    w!("*.png;*.jpg;*.jpeg;*.webp"),
+                ),
+            };
+            dialog.SetOptions(options)?;
+            dialog.SetTitle(title)?;
             dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
-                pszName: w!("可执行文件 (*.exe)"),
-                pszSpec: w!("*.exe"),
+                pszName: label,
+                pszSpec: pattern,
             }])?;
             if let Err(error) = dialog.Show(Some(HWND(owner as _))) {
                 if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {

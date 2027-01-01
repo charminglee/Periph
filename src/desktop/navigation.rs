@@ -74,7 +74,12 @@ impl Periph {
             ),
             Device::Gamepad(_) => (None, gamepad::PAGES[self.gamepads.page], None, false),
         };
-        let help = if matches!(self.device, Device::Gamepad(_)) && self.gamepads.page == gamepad::TEST_PAGE {
+        let help = if self.customizing() {
+            Some((
+                "自定义说明",
+                "仅保存在本机，不改动硬件设置和设备标识。保存后，名称和外观图会显示在设备概览、设备列表和托盘浮窗中。",
+            ))
+        } else if matches!(self.device, Device::Gamepad(_)) && self.gamepads.page == gamepad::TEST_PAGE {
             Some((
                 "手柄测试说明",
                 "仅在本页且窗口位于前台时读取输入。摇杆不做死区修正，灰色虚线表示当前连接无法读取该键。",
@@ -165,54 +170,33 @@ impl Periph {
         let c = ThemeManager::current(cx).colors;
         let mouse_online = self.state.connection == Connection::Online;
         let selected = self.device == device;
-        let (name, subtitle, image, online, level) = match device {
-            Device::Keyboard => (
-                vendor_atk::MODEL.to_owned(),
-                self.keyboard.subtitle(),
-                img(self.keyboard.thumbnail.clone())
-                    .size_full()
-                    .object_fit(ObjectFit::Contain)
-                    .into_any_element(),
-                self.keyboard.online(),
-                None,
-            ),
+        let (subtitle, online, level) = match device {
+            Device::Keyboard => (self.keyboard.subtitle(), self.keyboard.online(), None),
             Device::Mouse => (
-                if self.state.model.is_empty() {
-                    "Basilisk V3 Pro 35K".to_owned()
-                } else {
-                    self.device_name()
-                },
                 if mouse_online {
                     self.state.profile_label()
                 } else {
                     self.status()
                 },
-                img(self.thumbnail.clone())
-                    .size_full()
-                    .object_fit(ObjectFit::Contain)
-                    .into_any_element(),
                 mouse_online,
                 self.state.values.battery,
             ),
             Device::Gamepad(id) => {
                 let pad = self.gamepads.get(id);
                 (
-                    pad.map_or_else(|| "手柄".to_owned(), |pad| pad.name.clone()),
                     pad.map_or("已断开", gamepad::status),
-                    pad.map_or_else(
-                        || {
-                            IconSource::from(IconName::Gamepad2)
-                                .render(px(17.), c.text_muted)
-                                .into_any_element()
-                        },
-                        |pad| gamepad::thumbnail(pad).size_full().into_any_element(),
-                    ),
                     pad.is_some_and(|p| p.connection == Connection::Online),
                     pad.and_then(|p| p.battery).map(|b| b.level),
                 )
             },
         };
-        let name = SharedString::from(name);
+        let image = match device {
+            Device::Gamepad(id) if self.gamepads.get(id).is_none() => IconSource::from(IconName::Gamepad2)
+                .render(px(17.), c.text_muted)
+                .into_any_element(),
+            _ => self.device_photo(device, true).size_full().into_any_element(),
+        };
+        let name = SharedString::from(self.display_name(device, cx));
         let id = match (popup, device) {
             (false, _) => "device-switcher".to_owned(),
             (true, Device::Mouse) => "current-device".to_owned(),
@@ -344,11 +328,7 @@ impl Periph {
             IconName::Battery,
             IconName::MousePointer,
         ];
-        let (pages, current): (&[&str], _) = match self.device {
-            Device::Keyboard => (&keyboard::PAGES, self.keyboard.page),
-            Device::Mouse => (&PAGES, self.page),
-            Device::Gamepad(_) => (&gamepad::PAGES, self.gamepads.page),
-        };
+        let (pages, current) = self.pages();
         let visible = pages.iter().enumerate().filter(|(i, _)| match self.device {
             Device::Gamepad(id) => self.gamepads.has_page(id, *i),
             _ => true,
@@ -356,6 +336,7 @@ impl Periph {
         let items = visible.map(|(i, &label)| {
             let active = i == current;
             let icon = match (self.device, i) {
+                _ if label == CUSTOM_TITLE => IconName::Palette,
                 (Device::Keyboard, 1) => IconName::SlidersHorizontal,
                 (Device::Keyboard, 2) => IconName::ArrowUpDown,
                 (Device::Keyboard, keyboard::TEST_PAGE) => IconName::Keyboard,

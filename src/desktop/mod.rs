@@ -1,5 +1,6 @@
 mod buttons;
 mod controls;
+mod customize;
 mod gamepad;
 mod key_input;
 mod key_tester;
@@ -32,7 +33,8 @@ use widgets::*;
 use crate::{RequestKind, Update};
 
 const BATTERY_TITLE: &str = "电池";
-const PAGES: [&str; 9] = [
+const CUSTOM_TITLE: &str = "自定义";
+const PAGES: [&str; 10] = [
     "设备概览",
     "性能",
     "滚轮",
@@ -42,10 +44,11 @@ const PAGES: [&str; 9] = [
     "配置文件",
     BATTERY_TITLE,
     "鼠标测试",
+    CUSTOM_TITLE,
 ];
 const TRAJECTORY_PAGE: usize = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Device {
     Mouse,
     Keyboard,
@@ -81,6 +84,7 @@ fn title(text: impl Into<SharedString>, cx: &App) -> Div {
 
 pub struct Periph {
     device:        Device,
+    custom:        customize::Editor,
     gamepads:      gamepad::Gamepads,
     keyboard:      keyboard::Keyboard,
     key_tester:    key_tester::KeyTester,
@@ -269,6 +273,7 @@ impl Periph {
         .detach();
         Self {
             device: Device::Mouse,
+            custom: customize::Editor::new(),
             gamepads: gamepad::Gamepads::new(gamepad_send),
             keyboard: keyboard::Keyboard::new(keyboard_send, window, cx),
             key_tester: Default::default(),
@@ -479,12 +484,17 @@ impl Periph {
         cx.notify();
     }
 
-    fn device_name(&self) -> String {
-        if self.state.model.is_empty() {
-            "暂无设备".into()
-        } else {
-            format!("{} 幻影白", self.state.model)
+    fn pages(&self) -> (&'static [&'static str], usize) {
+        match self.device {
+            Device::Keyboard => (&keyboard::PAGES, self.keyboard.page),
+            Device::Mouse => (&PAGES, self.page),
+            Device::Gamepad(_) => (&gamepad::PAGES, self.gamepads.page),
         }
+    }
+
+    fn customizing(&self) -> bool {
+        let (pages, current) = self.pages();
+        pages[current] == CUSTOM_TITLE
     }
 
     fn status(&self) -> &'static str {
@@ -631,7 +641,9 @@ impl Render for Periph {
         let mouse_test = self.device == Device::Mouse && self.page == TRAJECTORY_PAGE;
         let fullscreen = mouse_test && window.is_fullscreen();
         let mut actions = None;
-        let content = if let Device::Gamepad(id) = self.device {
+        let content = if self.customizing() {
+            self.customize_page(&mut actions, compact, window, cx)
+        } else if let Device::Gamepad(id) = self.device {
             self.gamepad_page(id, compact, window, cx)
         } else if self.device == Device::Keyboard {
             self.keyboard_content(&mut actions, compact, window, cx)
@@ -641,7 +653,7 @@ impl Render for Periph {
             column().mt(px(60.)).child(
                 EmptyState::new(self.status())
                     .image(
-                        img(self.thumbnail.clone())
+                        self.device_photo(Device::Mouse, true)
                             .size(px(152.))
                             .object_fit(ObjectFit::Contain),
                     )
@@ -686,6 +698,7 @@ impl Render for Periph {
         };
         let notice = self.message.as_ref().ok().filter(|text| {
             self.device == Device::Mouse
+                && !self.customizing()
                 && !text.is_empty()
                 && self.connected
                 && !self.pending
