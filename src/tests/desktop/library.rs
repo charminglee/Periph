@@ -397,7 +397,7 @@ fn local_macro_delete_requires_confirmation_even_after_escape(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn multiline_editors_accept_keyboard_input_and_preserve_drafts_across_pages(cx: &mut TestAppContext) {
+fn macro_and_program_drafts_survive_navigation_and_long_paths_expand_in_place(cx: &mut TestAppContext) {
     let (view, w, mut commands) = setup(cx);
     click(w, "宏");
     click(w, "new-macro");
@@ -408,29 +408,25 @@ fn multiline_editors_accept_keyboard_input_and_preserve_drafts_across_pages(cx: 
     click(w, "配置文件");
     assert!(w.debug_bounds("auto-profile").is_none());
     assert!(w.debug_bounds("前台程序关联说明").is_some());
-    click(w, "关联程序");
+    click(w, "program-source-segment-2");
+    click(w, "program-input");
     let path = format!(r"C:\Program Files\{}game.exe", r"Long Directory Name\".repeat(9));
     w.simulate_input(&path);
-    w.update(|window, cx| {
-        window.render_frame(cx);
-        assert!(view.read(cx).programs.read(cx).scroll_offset().x < px(0.));
-    });
     w.simulate_keystrokes("enter");
     w.simulate_input("edit.exe");
-    w.update(|window, cx| {
-        window.render_frame(cx);
-        let programs = view.read(cx).programs.read(cx);
-        assert_eq!(
-            programs.row_bounds(0).unwrap().size.height,
-            programs.row_bounds(1).unwrap().size.height
-        );
-    });
+    click(w, "add-manual");
+    let first = w.debug_bounds("program-row-0").unwrap();
+    assert_eq!(first.size.height, w.debug_bounds("program-row-1").unwrap().size.height);
+    click(w, "program-detail-0");
+    assert!(w.debug_bounds("program-row-0").unwrap().size.height > first.size.height);
+    click(w, "program-detail-0");
+    assert_eq!(first, w.debug_bounds("program-row-0").unwrap());
     click(w, "宏");
     assert!(w.debug_bounds("宏步骤输入框").is_some());
     w.update(|_, cx| {
         let ui = view.read(cx);
         assert_eq!(ui.sequence.read(cx).value(), "Ctrl+C\nCtrl+V");
-        assert_eq!(ui.programs.read(cx).value().as_str(), format!("{path}\nedit.exe"));
+        assert_eq!(ui.programs.rules, [path.as_str(), "edit.exe"]);
     });
     assert!(commands.try_recv().is_err());
 }
@@ -454,8 +450,10 @@ fn inline_rename_targets_its_row_and_keeps_the_program_draft(cx: &mut TestAppCon
             ui.load_profile(Some(1), window, cx);
         });
     });
-    click(w, "关联程序");
+    click(w, "program-source-segment-2");
+    click(w, "program-input");
     w.simulate_input("edit.exe");
+    w.simulate_keystrokes("enter");
     assert!(w.debug_bounds("rename").is_none());
     click(w, "rename-profile-2");
     click(w, "cancel-rename");
@@ -471,7 +469,7 @@ fn inline_rename_targets_its_row_and_keeps_the_program_draft(cx: &mut TestAppCon
     w.update(|_, cx| {
         let ui = view.read(cx);
         assert_eq!(ui.profile_id, Some(1));
-        assert_eq!(ui.programs.read(cx).value(), "edit.exe");
+        assert_eq!(ui.programs.rules, ["edit.exe"]);
     });
 }
 

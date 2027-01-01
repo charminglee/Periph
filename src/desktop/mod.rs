@@ -9,6 +9,7 @@ mod macros;
 mod navigation;
 mod overview;
 mod profiles;
+mod programs;
 mod theme;
 mod trajectory;
 mod widgets;
@@ -18,7 +19,6 @@ use std::sync::Arc;
 use controls::*;
 use device_core::gamepad::GamepadCommand;
 use device_core::lighting::{Effect, Lighting, Zone};
-use device_core::profiles::parse_programs;
 use device_core::{Command, Connection, Setting, Snapshot};
 use nyui::components::{InputEvent, Surface, *};
 use nyui::gpui::assets::IconName;
@@ -121,7 +121,7 @@ pub struct Periph {
     profile_id:    Option<u32>,
     renaming:      Option<u32>,
     profile_name:  Entity<InputState>,
-    programs:      Entity<TextareaState>,
+    programs:      programs::Programs,
 }
 
 impl Periph {
@@ -318,11 +318,7 @@ impl Periph {
             profile_id: None,
             renaming: None,
             profile_name,
-            programs: cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .soft_wrap(false)
-                    .placeholder("每行一个 .exe 文件名、完整路径或 re: 正则表达式")
-            }),
+            programs: programs::Programs::new(window, cx),
         }
     }
 
@@ -349,15 +345,15 @@ impl Periph {
             {
                 self.renaming = None;
             }
-            let profile = if !reset && library.profiles.len() > prev.library.profiles.len() {
+            let editing = self.profile_id.is_some_and(|id| {
+                prev.library
+                    .profile(id)
+                    .or_else(|_| library.profile(id))
+                    .is_ok_and(|p| self.programs.has_draft(p, cx))
+            });
+            let profile = if !editing && !reset && library.profiles.len() > prev.library.profiles.len() {
                 library.profiles.last().map(|p| p.id)
-            } else if switched
-                && current.is_some()
-                && let Some(id) = self.profile_id
-                && let Ok(p) = prev.library.profile(id)
-                && self.renaming.is_none()
-                && parse_programs(&self.programs.read(cx).value()).is_ok_and(|entries| entries == p.programs)
-            {
+            } else if switched && current.is_some() && self.renaming.is_none() && !editing {
                 current
             } else {
                 self.profile_id
@@ -365,8 +361,15 @@ impl Periph {
                     .or(current)
                     .or(library.manual)
             };
-            if profile != self.profile_id {
+            if profile != self.profile_id
+                || (!editing
+                    && profile
+                        .and_then(|id| library.profile(id).ok())
+                        .is_some_and(|p| p.programs != self.programs.rules))
+            {
                 self.load_profile(profile, window, cx);
+            } else if library_changed {
+                self.match_programs();
             }
         }
         if library_changed
@@ -472,6 +475,7 @@ impl Periph {
         if gamepad != was_gamepad || gamepad_page_changed {
             self.gamepads.monitor(gamepad && window.is_window_active(), cx);
         }
+        self.refresh_running(cx);
         cx.notify();
     }
 
@@ -689,7 +693,7 @@ impl Render for Periph {
                 },
                 6 => {
                     actions = Some(self.profile_actions(cx).into_any_element());
-                    self.profiles(cx)
+                    self.profiles(compact, cx)
                 },
                 _ => self.power(cx),
             }

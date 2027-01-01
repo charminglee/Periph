@@ -13,15 +13,6 @@ impl Periph {
         )
     }
 
-    pub(super) fn load_profile(&mut self, id: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
-        self.profile_id = id;
-        let p = id.and_then(|id| self.state.library.profile(id).ok());
-        self.programs.update(cx, |s, cx| {
-            s.set_value(p.map(|p| p.programs.join("\n")).unwrap_or_default(), window, cx)
-        });
-        cx.notify();
-    }
-
     fn available_profile_name(&self, base: &str, mut n: usize) -> String {
         loop {
             let name = if n == 0 { base.to_owned() } else { format!("{base} {n}") };
@@ -167,7 +158,7 @@ impl Periph {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(p.name.clone()),
                 )
-                .on_click(cx.listener(move |ui, _, w, cx| ui.load_profile(Some(id), w, cx)));
+                .on_click(cx.listener(move |ui, _, window, cx| ui.select_profile(id, window, cx)));
             let rename = Button::new(("rename-profile", id as usize))
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Small)
@@ -373,41 +364,7 @@ impl Periph {
         card
     }
 
-    pub(super) fn profiles(&self, cx: &mut Context<Self>) -> Div {
-        let library = &self.state.library;
-        let header = library_header(
-            "前台程序关联",
-            "前台程序关联说明",
-            concat!(
-                "前台程序变化时，自动切换到与它关联的配置。未匹配时保持当前配置。\n",
-                "每行填写文件名、完整路径或以 re: 开头的正则表达式。留空保存可解除关联。\n",
-                r"正则示例  re:\\Games\\v\d+\\game\.exe$"
-            ),
-            cx,
-        );
-        let mut automatic = card().child(header);
-        if let Some(p) = self.profile_id.and_then(|id| library.profile(id).ok()) {
-            let id = p.id;
-            automatic = automatic
-                .child(library_editor(&self.programs, "关联程序", self.pending, cx))
-                .child(
-                    row()
-                        .justify_end()
-                        .child(
-                            primary_button("save-programs", "保存关联")
-                                .disabled(self.pending)
-                                .on_click(cx.listener(move |ui, _, _, cx| {
-                                    match parse_programs(&ui.programs.read(cx).value()) {
-                                        Ok(programs) => ui.edit(Edit::Programs { id, programs }, cx),
-                                        Err(e) => {
-                                            ui.message = Err(e.to_string());
-                                            cx.notify();
-                                        },
-                                    }
-                                })),
-                        ),
-                );
-        }
+    pub(super) fn profiles(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         column()
             .gap(CARD_GAP)
             .child(
@@ -417,7 +374,7 @@ impl Periph {
                     .child(self.local_profiles(cx))
                     .child(self.onboard_profiles(cx)),
             )
-            .child(automatic)
+            .child(self.program_card(compact, cx))
     }
 }
 
