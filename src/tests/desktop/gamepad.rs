@@ -116,6 +116,58 @@ fn controller_card_matches_the_mouse_and_keeps_its_layout_when_disconnected(cx: 
 }
 
 #[gpui::test]
+fn device_rows_show_a_connection_dot_only_when_there_is_no_battery(cx: &mut TestAppContext) {
+    let (tx, rx) = async_channel::unbounded();
+    let (_, w, _) = setup_with_updates(cx, rx);
+    let mut snapshot = devices();
+    snapshot.devices[0].battery = Some(Battery {
+        level:   65,
+        status:  ChargeStatus::Charging,
+        updated: 123,
+    });
+    snapshot.devices[3].connection = Connection::Missing;
+    tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
+    click(w, "device-switcher");
+    assert!(w.debug_bounds("current-device-status-dot").is_none());
+    assert!(w.debug_bounds("gamepad-device-1-status-dot").is_none());
+    let menu = w.debug_bounds("gamepad-device-1").unwrap();
+    w.update(|window, _| assert_eq!(window.find_by_label("一号 · USB 有线 · 电量 65%").bounds(), menu));
+    for (id, online) in [
+        ("keyboard-device-status-dot", false),
+        ("gamepad-device-2-status-dot", true),
+        ("gamepad-device-3-status-dot", true),
+        ("gamepad-device-4-status-dot", false),
+    ] {
+        let dot = w.debug_bounds(id).unwrap();
+        assert_eq!(dot.size, size(px(6.), px(6.)));
+        w.update(|window, cx| {
+            let colors = nyui::theme::ThemeManager::current(cx).colors;
+            let color = if online {
+                colors.success
+            } else {
+                colors.on_inverse_muted
+            };
+            let bounds = dot.scale(window.scale_factor());
+            assert!(
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|q| q.bounds == bounds && q.background.as_solid() == Some(color)),
+                "{id}"
+            );
+        });
+    }
+    click(w, "gamepad-device-1");
+    assert!(w.debug_bounds("device-switcher-status-dot").is_none());
+    snapshot.devices[0].connection = Connection::Missing;
+    tx.try_send(Update::Gamepads(snapshot)).unwrap();
+    w.run_until_parked();
+    assert!(w.debug_bounds("device-switcher-status-dot").is_some());
+    click(w, "device-switcher");
+    assert!(w.debug_bounds("gamepad-device-1-status-dot").is_some());
+}
+
+#[gpui::test]
 fn dualsense_battery_uses_the_mouse_layout_and_never_follows_another_device(cx: &mut TestAppContext) {
     let (tx, rx) = async_channel::unbounded();
     let (_, w, mut mouse_commands) = setup_with_updates(cx, rx);

@@ -159,17 +159,8 @@ impl Periph {
     fn device_row(&self, popup: bool, device: Device, cx: &Context<Self>) -> impl IntoElement {
         let c = ThemeManager::current(cx).colors;
         let mouse_online = self.state.connection == Connection::Online;
-        let level = match device {
-            Device::Mouse if mouse_online => self.state.values.battery,
-            Device::Gamepad(id) => self
-                .gamepads
-                .get(id)
-                .and_then(BatteryView::gamepad)
-                .and_then(|b| b.level),
-            _ => None,
-        };
         let selected = self.device == device;
-        let (name, subtitle, image) = match device {
+        let (name, subtitle, image, online, level) = match device {
             Device::Keyboard => (
                 vendor_atk::MODEL.to_owned(),
                 self.keyboard.subtitle(),
@@ -177,6 +168,8 @@ impl Periph {
                     .size_full()
                     .object_fit(ObjectFit::Contain)
                     .into_any_element(),
+                self.keyboard.online(),
+                None,
             ),
             Device::Mouse => (
                 if self.state.model.is_empty() {
@@ -193,6 +186,8 @@ impl Periph {
                     .size_full()
                     .object_fit(ObjectFit::Contain)
                     .into_any_element(),
+                mouse_online,
+                self.state.values.battery,
             ),
             Device::Gamepad(id) => {
                 let pad = self.gamepads.get(id);
@@ -207,6 +202,8 @@ impl Periph {
                         },
                         |pad| gamepad::thumbnail(pad).size_full().into_any_element(),
                     ),
+                    pad.is_some_and(|p| p.connection == Connection::Online),
+                    pad.and_then(|p| p.battery).map(|b| b.level),
                 )
             },
         };
@@ -216,6 +213,17 @@ impl Periph {
             (true, Device::Mouse) => "current-device".to_owned(),
             (true, Device::Keyboard) => "keyboard-device".to_owned(),
             (true, Device::Gamepad(id)) => format!("gamepad-device-{id}"),
+        };
+        let level = level.filter(|_| online);
+        let indicator = match level {
+            Some(level) => BatteryView::icon(level, px(20.), c.success).into_any_element(),
+            None => div()
+                .debug_selector(|| format!("{id}-status-dot"))
+                .size(px(6.))
+                .flex_shrink_0()
+                .rounded_full()
+                .bg(if online { c.success } else { c.on_inverse_muted })
+                .into_any_element(),
         };
         let battery = level.map_or_else(String::new, |level| format!(" · 电量 {level}%"));
         gpui::base::Button::new(id.clone())
@@ -286,19 +294,14 @@ impl Periph {
                             .child(name),
                     )
                     .child(
-                        row()
-                            .gap(px(6.))
-                            .when_some(level, |el, level| {
-                                el.child(BatteryView::icon(level, px(20.), c.success))
-                            })
-                            .child(
-                                hint(subtitle.to_owned(), cx)
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_color(c.on_inverse_muted)
-                                    .text_size(px(11.))
-                                    .line_height(px(14.)),
-                            ),
+                        row().gap(px(6.)).child(indicator).child(
+                            hint(subtitle.to_owned(), cx)
+                                .min_w_0()
+                                .truncate()
+                                .text_color(c.on_inverse_muted)
+                                .text_size(px(11.))
+                                .line_height(px(14.)),
+                        ),
                     ),
             )
             .when(!popup || selected, |el| {
