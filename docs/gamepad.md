@@ -13,7 +13,7 @@
 | 层次 | 如何区分 | 保存什么 |
 | --- | --- | --- |
 | 型号 | 每款一个固定的 `model_id` | 只读的型号定义，包含各连接方式的匹配规则、身份读取方法、输入解析方式和按键标记。所有同款手柄共享 |
-| 实体 | 每只一个 `device_id`，身份未确认时用临时 ID | 名称、已确认的身份关联和已知的配色码。即使 `model_id` 完全相同，也分别列出 |
+| 实体 | 每只一个 `device_id`，身份未确认时用临时 ID | 设备上报的产品名、本机别名、已确认的身份关联和已知的配色码。即使 `model_id` 完全相同，也分别列出 |
 | 连接 | 当前接口路径和连接代次 | 独立的读取句柄、可用按键、上一帧按键状态、摇杆与扳机值、错误。换线时只替换这一只的读取状态 |
 
 例如两只标准 DualSense 共用一份 `dualsense` 定义。一只通过 USB 收到 `0x01`，另一只通过蓝牙收到 `0x01`，同一个解析器根据各自的连接选择布局。若后者改收 `0x31`，只有它的可用按键随之变化。Xbox Series 的 USB `0B12` 和蓝牙 `0B13` 也归入同一份 `xbox_series` 定义。
@@ -70,22 +70,74 @@
 
 | 场景 | 处理 |
 | --- | --- |
-| 两只同款同时连接 | 同名时从第二只起加数字后缀，允许改名。临时设备标注「待确认」 |
+| 两只同款同时连接 | 同名时从第二只起加数字后缀。临时设备标注「待确认」 |
 | 同一只从蓝牙改插数据线，两条连接短暂重叠 | 已可靠关联时保持同一个 `device_id`，优先有效 USB。拔线后只在蓝牙确实在线时切回。只接充电线时保持原连接 |
 | 同一型号一只下线、另一只随即上线 | 不按先后、剩余数量或名称推断。没有可靠证据时保留独立记录，不继承另一只的名字 |
 | 同一传输下两只手柄报告相同地址或序列号 | 保留两个可区分的临时实例，提示身份冲突，暂停自动绑定。用户可解除错误关联 |
 
 ### DualSense 的配色与联动款
 
-款式是每只手柄的显示信息，所有标准配色和联动款都用同一个 `dualsense` 型号与输入解析器。设备列表、测试页、托盘和 CLI 使用同一份款式名。保留自定义名称，详情仍能查看出厂款式。
+款式是每只手柄的显示信息，所有标准配色和联动款都用同一个 `dualsense` 型号与输入解析器。设备概览、设备菜单、托盘和 CLI 共用同一份款式信息。已有本机别名不影响概览中显示的产品名和限定款名称。
 
 只对确认来自 USB 的标准 DualSense 查询。按 [DualShock Tools 的色码表](https://github.com/dualshock-tools/dualshock-tools.github.io/blob/main/js/controllers/ds5-controller.js#L365-L409) 和 [dualsense-ts 的出厂信息查询](https://github.com/nsfm/dualsense-ts/blob/main/src/hid/factory_info.ts)核对固件支持后，通过 Feature `80 01 13` 请求读取出厂序列号，在限时内读取 `81` 并核对回显和完成状态。只取 17 位序号的第 5、6 位，完整序列号不进入配置、IPC 或日志。本机已通过独立查询和 Periph USB 识别读到 `ZE`，对应《原神》限定版。色码反映出厂信息，无法核实换壳情况。
 
 蓝牙和总线不明时跳过出厂查询。能用可靠的同一实体标识关联时，沿用该只在 USB 下读到的款式。未匹配、未知色码、超时或不支持时显示通用型号，仍可立即测试输入。不得把同型号另一只的配色套过来，不为获取配色开启增强报告。
 
+## 设备概览
+
+首次选择手柄时进入「设备概览」。标题优先使用 HID 产品字符串。Xbox 有线接口没有该字段时，读取同一 USB 设备的总线产品描述。没有新读数时沿用同一只手柄上次读到的产品名，仍然没有时显示识别出的型号。`pad inspect` 中的 `product_name` 与本机显示名 `name` 分开。改名、同名编号和关联记录都不会改写设备上报的文字。
+
+DualSense 限定款和纪念款在产品名末尾追加款式名，例如 `DualSense Wireless Controller 《原神》限定版`。概览和左下角设备菜单共用[内置正视图](../assets/gamepads/)。图片按型号和配色码选取，首次使用时加载，运行时无需联网。Xbox 和配色未知的 DualSense 在概览中标注「型号示意图」。从侧栏进入「手柄测试」且窗口位于前台时才读取按键和摇杆。
+
+### 产品图来源
+
+DualSense 文件以 `dualsense-` 加小写配色码命名。下表记录图片出处，配色判定仍以手柄读取结果为准。
+
+| 配色码或型号 | 款式 | 正视图文件 | 图片来源 |
+| --- | --- | --- |
+| 00 | 白色 | [dualsense-00.webp](../assets/gamepads/dualsense-00.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 01 | 午夜黑 | [dualsense-01.webp](../assets/gamepads/dualsense-01.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 02 | 星辰红 | [dualsense-02.webp](../assets/gamepads/dualsense-02.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 03 | 新星粉 | [dualsense-03.webp](../assets/gamepads/dualsense-03.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 04 | 银河紫 | [dualsense-04.webp](../assets/gamepads/dualsense-04.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 05 | 星光蓝 | [dualsense-05.webp](../assets/gamepads/dualsense-05.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 06 | 深灰迷彩 | [dualsense-06.webp](../assets/gamepads/dualsense-06.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 07 | 火山红 | [dualsense-07.webp](../assets/gamepads/dualsense-07.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 08 | 亮灰银 | [dualsense-08.webp](../assets/gamepads/dualsense-08.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 09 | 钴晶蓝 | [dualsense-09.webp](../assets/gamepads/dualsense-09.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 10 | 净彩凫绿 | [dualsense-10.webp](../assets/gamepads/dualsense-10.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 11 | 净彩靛青 | [dualsense-11.webp](../assets/gamepads/dualsense-11.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 12 | 净彩珠白 | [dualsense-12.webp](../assets/gamepads/dualsense-12.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 13 | 泰克诺红 | [dualsense-13.webp](../assets/gamepads/dualsense-13.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 14 | 混音绿 | [dualsense-14.webp](../assets/gamepads/dualsense-14.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 15 | 节奏蓝 | [dualsense-15.webp](../assets/gamepads/dualsense-15.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| 30 | PlayStation 30 周年纪念版 | [dualsense-30.png](../assets/gamepads/dualsense-30.png) | [Croma](https://www.croma.com/sony-dualsense-30th-anniversary-limited-edition-wireless-gaming-controller-for-playstation-5-built-in-microphone-cfi-zct1w30x-silver-/p/311879) |
+| Z1 | 《战神 诸神黄昏》限定版 | [dualsense-z1.png](../assets/gamepads/dualsense-z1.png) | [Mimi Game](https://mimigame.vn/products/tay-cam-dualsense-wireless-controller-god-of-war-ragnarok-edition) |
+| Z2 | 《漫威蜘蛛侠 2》限定版 | [dualsense-z2.png](../assets/gamepads/dualsense-z2.png) | [MediaMarkt](https://mediamarkt.lu/products/playstation-playstation-5-dualsense-manette-sans-fil-marvel-s-spider-man-2-limited-edition) |
+| Z3 | 《宇宙机器人》限定版 | [dualsense-z3.webp](../assets/gamepads/dualsense-z3.webp) | [RetroMagaz](https://retromagaz.com/ru/product/geimpad-bezdrotovii-sony-playstation-5-dualsense-astro-bot-limited-edition-white-blue-novii) |
+| Z4 | 《堡垒之夜》限定版 | [dualsense-z4.png](../assets/gamepads/dualsense-z4.png) | [MediaMarkt](https://www.mediamarkt.es/es/product/_reacondicionado-seminuevo-excelente-mando-ps5-sony-dualsenseredicion-limitada-fortniter-inalambrico-gatillos-adaptativosretroalimentacion-haptica-1590232.html) |
+| Z5 | 《怪物猎人 荒野》限定版 | [dualsense-z5.webp](../assets/gamepads/dualsense-z5.webp) | [PlayStation](https://www.playstation.com/ja-jp/accessories/dualsense-wireless-controller/) |
+| Z6 | 《最后生还者》限定版 | [dualsense-z6.webp](../assets/gamepads/dualsense-z6.webp) | [PlayStation](https://www.playstation.com/en-us/games/the-last-of-us-part-ii-remastered/) |
+| Z7 | 《羊蹄山之魂》黄金限定版 | [dualsense-z7.webp](../assets/gamepads/dualsense-z7.webp) | [PlayStation Direct](https://direct.playstation.com/en-gb/accessories/controllers-and-remotes) |
+| Z8 | 《羊蹄山之魂》黑色限定版 | [dualsense-z8.webp](../assets/gamepads/dualsense-z8.webp) | [PlayStation Direct](https://direct.playstation.com/en-gb/accessories/controllers-and-remotes) |
+| ZA | 《战神》20 周年纪念版 | [dualsense-za.webp](../assets/gamepads/dualsense-za.webp) | [PlayStation Direct](https://direct.playstation.com/en-gb/accessories/controllers-and-remotes) |
+| ZB | Icon Blue 限定版 | [dualsense-zb.webp](../assets/gamepads/dualsense-zb.webp) | [PlayStation Direct](https://direct.playstation.com/en-gb/accessories/controllers-and-remotes) |
+| ZC | 《宇宙机器人》欢欣限定版 | [dualsense-zc.png](../assets/gamepads/dualsense-zc.png) | [MediaMarkt](https://www.mediamarkt.at/de/product/_sony-dualsenser-wireless-controller-astro-bottm-joyful-limited-edition-fur-playstation-5-mac-android-ios-pc-2047024.html) |
+| ZD | 《失落星船：马拉松》限定版 | [dualsense-zd.webp](../assets/gamepads/dualsense-zd.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| ZE | 《原神》限定版 | [dualsense-ze.png](../assets/gamepads/dualsense-ze.png) | [PlayStation](https://www.playstation.com/en-us/games/genshin-impact/) |
+| ZF | 《007 初露锋芒》限定版 | [dualsense-zf.webp](../assets/gamepads/dualsense-zf.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| ZH | 《侠盗猎车手 VI》黑色限定版 | [dualsense-zh.webp](../assets/gamepads/dualsense-zh.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| ZI | 《侠盗猎车手 VI》白色限定版 | [dualsense-zi.webp](../assets/gamepads/dualsense-zi.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| ZJ | 《漫威金刚狼》战斗黄限定版 | [dualsense-zj.webp](../assets/gamepads/dualsense-zj.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| ZK | 《漫威金刚狼》艾德曼合金限定版 | [dualsense-zk.webp](../assets/gamepads/dualsense-zk.webp) | [PlayStation](https://www.playstation.com/en-us/accessories/dualsense-wireless-controller/) |
+| ZM | 《跑车浪漫旅》限定版 | [dualsense-zm.webp](../assets/gamepads/dualsense-zm.webp) | [PlayStation Direct](https://direct.playstation.com/en-gb/accessories/controllers-and-remotes) |
+| Xbox Series X\|S | 型号示意图 | [xbox-series.webp](../assets/gamepads/xbox-series.webp) | [Microsoft](https://www.microsoft.com/en-us/d/xbox-wireless-controller/8xn59crbsqgz) |
+| Xbox One S | 型号示意图 | [xbox-one-s.webp](../assets/gamepads/xbox-one-s.webp) | [RetroMagaz](https://retromagaz.com/product/dzhoystik-besprovodnoy-xbox-one-s-35mm-siniy-blue-bu-kh) |
+| Xbox Elite Series 2 | 型号示意图 | [xbox-elite-2.webp](../assets/gamepads/xbox-elite-2.webp) | [Microsoft](https://www.microsoft.com/en-us/d/xbox-elite-wireless-controller-series-2/8rsn7j6375gg) |
+
 ## 只读输入检测
 
-「手柄测试」页为每只在线手柄保留独立状态。按 A 或 × 时高亮对应的手柄行，方便辨认同款。点选一只看详细读数，操作另一只不会抢走当前选择。输入检测无需先完成跨连接关联。
+「手柄测试」页为每只在线手柄保留独立状态。在左下角的设备菜单中切换手柄或刷新设备状态。测试页仅在有可关联的记录或已有关联时显示关联操作。按键只更新测试读数，设备名称和图标保持不变。操作另一只手柄不会切换当前选择。输入检测无需先完成跨连接关联。
 
 | 检测项 | 显示和判定 |
 | --- | --- |
@@ -136,7 +188,7 @@
 | `src/worker/gamepad.rs` | 按 `device_id` 管理动态列表和关联，禁止用 `model_id` 去重。每只手柄切换连接时独立递增代次，丢弃旧连接迟到的结果。单只读取失败只更新该项。整轮枚举失败时报告列表过期，保留上次快照 |
 | [IPC](../src/ipc.rs) 和 [Agent](../src/bin/periph-agent.rs) | 增加独立的 `\\.\pipe\Periph.Gamepad.v4`，复用 `DeviceClient`、首帧和 `watch` 变更推送，保持原键鼠报文。通过同用户管道提供本次连接的接口路径和容器，供桌面匹配输入源。改名、关联和解除关联校验目标 ID 和代次 |
 | [CLI](../src/bin/periph-cli.rs) | 在鼠标初始化前分流 `pad inspect`、`pad list` 和限时读取输入的 `pad test [秒数]`，总 `list` 追加手柄。优先复用后台，无后台时只读直查，不写本机绑定 |
-| [桌面同步](../src/main.rs)与[设备菜单](../src/desktop/navigation.rs) | 选择和前进后退历史改为 `Mouse / Keyboard / Gamepad(id)` 加页码。手柄按只列出，选中后显示型号、连接和身份状态。断线时留在原手柄的离线页，不跳到另一只 |
+| [桌面同步](../src/main.rs)与[设备菜单](../src/desktop/navigation.rs) | 选择和前进后退历史改为 `Mouse / Keyboard / Gamepad(id)` 加页码。手柄按只列出，选中后可查看产品名和连接状态。断线时留在原手柄的离线页，不跳到另一只 |
 | [托盘浮窗](../src/bin/periph-agent/flyout.rs) | 按实体显示已登记的手柄和当前临时手柄，在线数和总数从列表计算。沿用鼠标电量图标，刷新覆盖三类设备 |
 
 持久数据放在 `%LOCALAPPDATA%\Periph\gamepads.json`，由后台复用[现有保存流程](../src/platform.rs)，记录本机编号、型号、上次连接方式、名称、配色码和已验证的标识对应关系。只需判等的标识存本机加盐摘要。诊断输出用代号，隐藏地址、序列号和完整路径。配置损坏时保留原文件，仍可临时识别。
