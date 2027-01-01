@@ -93,6 +93,8 @@
 
 DualSense 概览使用 [PS5 官方快速入门指南](https://www.playstation.com/content/dam/global_pdc/en/corporate/support/manuals/ps5-docs/1200a/CFI-12XXA_PS5_Quick_Start_Guide%24en-gb.pdf#page=1) 封面的 [PS5 字标](../assets/ps5-wordmark.svg)，仅取 P、S、5 三个字符的矢量路径。托盘卡片的品牌显示为 PS5。
 
+Xbox 概览使用 [Microsoft Xbox 标志](https://commons.wikimedia.org/wiki/File:Xbox_logo_(2019).svg)中的 [XBOX 文字路径](../assets/xbox-wordmark.svg)，颜色为 `#107B10`。两个字标的高度都由概览卡片的品牌区控制。
+
 DualSense 文件以 `dualsense-` 加小写配色码命名。下表记录图片出处，配色判定仍以手柄读取结果为准。
 
 | 配色码或型号 | 款式 | 正视图文件 | 图片来源 |

@@ -394,7 +394,7 @@ fn gamepad_card(theme: &ThemeTokens, pad: &Gamepad) -> Node {
     let (brand, color) = if pad.model.is_sony() {
         ("PS5", Color::rgb(0x88B9FF))
     } else {
-        ("XBOX", Color::rgb(0x79C745))
+        ("XBOX", Color::rgb(0x107B10))
     };
     let connection = match (&pad.connection, pad.transport) {
         (Connection::Missing, _) => "离线",

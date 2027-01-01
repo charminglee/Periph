@@ -395,6 +395,10 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
         w.simulate_resize(size(px(width), px(610.)));
         w.run_until_parked();
         let area = w.debug_bounds("product-wordmark").unwrap();
+        let logo = w.debug_bounds("xbox-wordmark").unwrap();
+        assert_eq!(logo.origin, area.origin);
+        assert_eq!(logo.size.height, area.size.height);
+        assert!((logo.size.width - area.size.height * (713.6 / 201.2)).abs() < px(1.));
         assert_eq!(area.size.height, px(14.));
         assert_eq!(
             w.debug_bounds("Xbox Wireless Controller").unwrap().top(),

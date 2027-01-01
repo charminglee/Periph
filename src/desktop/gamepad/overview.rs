@@ -70,25 +70,32 @@ pub(in crate::desktop) fn thumbnail(pad: &Gamepad) -> Img {
 }
 
 pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &Context<Periph>) -> ProductCard {
-    let wordmark = if pad.model.is_sony() {
-        svg()
-            .data(include_bytes!("../../../assets/ps5-wordmark.svg"))
-            .id("ps5-wordmark")
-            .debug_selector(|| "ps5-wordmark".to_owned())
-            .role(Role::Image)
-            .aria_label("PS5")
-            .aspect_ratio(127.332 / 27.212)
-            .text_color(rgb(0x88B9FF))
-            .into_any_element()
+    let (id, brand, logo, ratio, color) = if pad.model.is_sony() {
+        (
+            "ps5-wordmark",
+            "PS5",
+            include_bytes!("../../../assets/ps5-wordmark.svg").as_slice(),
+            127.332 / 27.212,
+            0x88B9FF,
+        )
     } else {
-        div()
-            .font_family(theme::DISPLAY)
-            .font_weight(FontWeight::BOLD)
-            .text_color(rgb(0x79C745))
-            .text_size(px(19.))
-            .child("XBOX")
-            .into_any_element()
+        (
+            "xbox-wordmark",
+            "Xbox",
+            include_bytes!("../../../assets/xbox-wordmark.svg").as_slice(),
+            713.6 / 201.2,
+            0x107B10,
+        )
     };
+    let wordmark = svg()
+        .data(logo)
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .role(Role::Image)
+        .aria_label(brand)
+        .aspect_ratio(ratio)
+        .text_color(rgb(color))
+        .into_any_element();
     let info = match (&pad.connection, pad.transport) {
         (Connection::Missing, _) => "—",
         (_, Transport::Usb) => "USB · 有线连接",
