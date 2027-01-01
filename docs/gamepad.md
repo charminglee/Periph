@@ -66,7 +66,11 @@
 
 蓝牙或总线未知时不读 `0x09` 和 `0x20`。即便只读也可能开启[增强报告模式](https://wiki.libsdl.org/SDL3/SDL_HINT_JOYSTICK_ENHANCED_REPORTS)，导致其他程序无法通过 DirectInput 使用手柄。USB 和蓝牙都可能有 `0x01` 输入报告，不能靠报告 ID 判断连接方式。
 
-**Xbox 先分别确认两条连接。** 蓝牙地址和 USB 设备序列号分开记录。用两只实物交叉换口、重启、重连，确认哪些标识跟着手柄走。只有两端存在已验证的共同唯一标识才自动关联。若两端标识各自稳定但不同，允许用户把这次接入的 USB 手柄关联到一只已离线的 Xbox，以后按已保存的对应关系恢复。若 USB 只能识别插口，重新插入时再次确认，防止交换插口后名字跟着插口走。
+**Xbox Series X/S 按序列号自动关联。** 蓝牙在线时按该手柄的地址直接读取设备信息服务的 `180A/2A25`。只接受 14 个 ASCII 字母或数字，排除整串为相同字符的占位值。逐字节转换为大写十六进制，按原有 USB 实例标识的格式计算本机加盐摘要。保留原蓝牙地址摘要，序列号只用于比对，读取失败时仍可检测输入。
+
+USB 和蓝牙都出现过、两端唯一匹配时合并，保留较早的设备编号和已有别名。切换顺序不限，既有的独立记录在首次取得匹配读数时也会合并。两个不同别名、重复序列号或已有手动绑定均阻止自动合并。后续读到冲突的序列号时，拆开受影响的自动关联。手动解除后不再自动合并这两条记录。其他 Xbox 型号保留手动关联。
+
+启动时若有 Xbox Series 通过 USB 在线，后台会尝试为旧版已登记、未关联且缺少序列号的蓝牙记录补全身份。仅查询本机已有地址对应的 Windows 蓝牙缓存，核对离线设备的 PnP ID 为 `045E:0B13`，并要求序列号与在线 USB 设备完全匹配。缓存不可用时等待蓝牙上线，不创建新设备，也不把离线记录当成在线手柄。
 
 | 场景 | 处理 |
 | --- | --- |
@@ -89,7 +93,7 @@
 
 按微软 [USBView](https://github.com/microsoft/Windows-driver-samples/blob/main/usb/usbview/enum.c) 的方法只读检查本机有线手柄 `045E:0B12`。USB 只声明了厂商 `Microsoft`、产品 `Controller` 和序列号，配置和 6 个接口描述符都没有额外名称。Windows 报告的硬件版本为 `8.4.0.0`，固件为 `5.23.6.0`。两只蓝牙手柄的 Windows 缓存中，`Appearance`（`0x2A01`）均为 `0x03C4`，按[蓝牙规范](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Assigned_Numbers/out/en/index-en.html)只表示游戏手柄。[Xbox 官方公告](https://news.xbox.com/en-us/2026/05/29/xbox-insiders-july-2026-console-features/)展示了主机端的款式识别功能，未说明 Windows 应用如何取得该信息。概览继续使用型号示意图。
 
-**跨连接比对实测。** 参照 [SDL 的 14 字节序列号格式](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_xboxone.c#L1879-L1889)，将两条 USB 记录（当前一条、历史一条）的 28 位十六进制序列号分别解码，与两条 Windows 蓝牙缓存中[设备信息服务](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/DIS_v1.2/out/en/index-en.html)的序列号（`0x2A25`）逐字节比对。两只各自唯一匹配，交叉比对均不匹配。缓存中的固件版本可能过时。此结果只验证了两只样本的身份对应关系，当前程序仍使用手动关联。后续可在同型号、有效序列号唯一匹配且与已有绑定无冲突时建议关联，缺失或冲突时保留独立记录。
+**跨连接比对实测。** 参照 [SDL 的 14 字节序列号格式](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_xboxone.c#L1879-L1889)，将两条 USB 记录的 28 位十六进制序列号分别解码，与[蓝牙设备信息服务](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/DIS_v1.2/out/en/index-en.html)的序列号（`0x2A25`）逐字节比对。Windows 缓存和两只手柄在线时的直接读取结果均为各自唯一匹配，交叉比对均不匹配。Windows 缓存中的固件版本可能过时，不用于固件显示。
 
 ## 设备概览
 
@@ -149,7 +153,7 @@ DualSense 文件以 `dualsense-` 加小写配色码命名。下表记录图片�
 
 ## 只读输入检测
 
-Xbox 的「关联手柄」页显示当前手柄和可关联的记录。从 USB 或蓝牙任意一条记录进入，都能选择同型号、另一种连接方式的记录。两条记录中需要一条在线、一条已断开。确认是同一只手柄后点「关联」，之后可在同一页解除关联。DualSense 按设备标识自动关联，不显示此页。
+Xbox 的「关联手柄」页显示当前关联状态。未自动匹配时，从 USB 或蓝牙任意一条记录进入，都能选择同型号、另一种连接方式的记录。两条记录中需要一条在线、一条已断开。确认是同一只手柄后点「关联」，之后可在同一页解除关联。DualSense 按设备标识自动关联，不显示此页。
 
 「手柄测试」页为每只在线手柄保留独立状态。在左下角的设备菜单中切换手柄或刷新设备状态。按键只更新测试读数，设备名称和图标保持不变。操作另一只手柄不会切换当前选择。输入检测无需先完成跨连接关联。
 
@@ -190,6 +194,8 @@ Xbox 的「关联手柄」页显示当前手柄和可关联的记录。从 USB �
 蓝牙按当前手柄的地址查找在线 BLE 设备，参考 [XBatteryStatus](https://github.com/tommaier123/XBatteryStatus) 使用电池服务。直接读取电量特征 `180F/2A19` 和固件版本特征 `180A/2A26`，不采用已配对设备的离线缓存。电量只接受 0～100 的单字节值。蓝牙没有上报充电状态时，满格显示「电量已满」，其他读数显示「充电状态未知」。
 
 USB 从 [Windows.Gaming.Input 电池报告](https://learn.microsoft.com/en-us/uwp/api/windows.gaming.input.rawgamecontroller.trygetbatteryreport) 获取充电状态及剩余容量与满电容量之比，从 [IGameControllerProvider](https://learn.microsoft.com/en-us/uwp/api/windows.gaming.input.custom.igamecontrollerprovider) 获取四段固件号。只读取设备信息，不创建自定义控制器。全零固件号、驱动版本和 USB 修订号均不作为固件版本显示。
+
+实测换线后 Windows 有时暂不返回固件号。仅当 USB 序列号与自动关联的记录完全匹配时，允许沿用 Periph 上次从该手柄在线读到的固件号。读到新值后立即更新。电量和输入不会从上一条连接继承。
 
 同型号有线设备和 Windows 数据源都唯一时才使用该来源。电池报告不可用或同款有线手柄无法区分时，按每只手柄的 HID 实例查询 XUSB 的 `GET_BATTERY_INFORMATION`。仅接受标准电池或可充电电池，四档电量按 [SDL 的换算](https://github.com/libsdl-org/SDL/blob/main/src/joystick/windows/SDL_xinputjoystick.c#L188-L207) 显示为约 10%、40%、70%、100%。USB 两种来源均标明估算，插线本身不代表正在充电。无法确认归属时不显示固件号。
 
@@ -243,7 +249,8 @@ USB 身份查询复用 Feature `0x20`。[Linux 驱动](https://github.com/torval
 | 第二只 Xbox 蓝牙接入 | `045E:0B13`，同样复用 `xbox_series`。SDL 和 Periph 均收到 14 个常规按键的按下与松开，摇杆四轴正负方向的峰值绝对值在 91%～100% 之间，LT、RT 单压和同时压满均可到 100% 并归零 |
 | 第二只 Xbox 蓝牙系统键 | Periph 读到 Guide 和 Share 的按下与松开，首只未收到相应输入。本次 SDL 对照只读到 Guide。一次 Guide 短按在两边都出现两段按下状态，中间间隔约 20 毫秒。Periph 读取模块保留了这两段状态 |
 | 两只 Xbox 同时使用蓝牙 | 两只均为 `045E:0B13`。第二只断开时首只保持在线，第二只重连后沿用原编号。SDL 与 Periph 同步观察到首只 A 和第二只 B 重叠约 2.2 秒，松开 A 后 B 保持约 1.3 秒。首只只有 LT、第二只只有 RT 受压。首只左摇杆向左达 −100%，第二只右摇杆向右达 +99%。两只分别回中，未观察到串台 |
-| Xbox 的跨连接关联 | 在隔离配置副本中，分别把两只在线手柄的蓝牙记录关联至各自已离线的 USB 记录。重载后 Release 版 `pad inspect` 只列出两只在线手柄，各自沿用对应的 USB 编号。`pad test` 仍能区分两只的按键、摇杆和扳机。未修改正式配置 |
+| Xbox 手动关联 | 在隔离配置副本中，分别把两只在线手柄的蓝牙记录关联至各自已离线的 USB 记录。重载后 Release 版 `pad inspect` 只列出两只在线手柄，各自沿用对应的 USB 编号。`pad test` 仍能区分两只的按键、摇杆和扳机。未修改正式配置 |
+| Xbox Series 自动关联 | 第一只 USB 切蓝牙时，原有两条记录合为一条。第二只蓝牙切 USB 后沿用原编号。换线恢复最初的连接方式后，仍只有两个 Xbox 编号，两只均已关联。双蓝牙分别收到 A 和 B 并按顺序释放。混接分别收到 LT 和 RT，均达到 100% 并回零。换线后两只摇杆方向相反，单独操作第二只的右摇杆与 RS 只改变第二只的读数。用合并前的配置副本冷启动和重载，也只列出两只 Xbox |
 | 本机 USB 连接差异 | 首只手柄前三次接入时，USB 实体仍在，游戏手柄子接口却在约 2 秒内被移除。GameInput 和 Windows.Gaming.Input 同时检测到离线。退出 Periph 手柄读取模块后，仅用 XInput 复测，约 1.75 秒后同样离线。后置直连未复现，尚不能确定原因 |
 | 离线回放 | 验证蓝牙简报、增强报告及错误校验、无色码仍有输入、跨连接恢复款式、两只同型号 Xbox 和两只同型号 DualSense 混接、独立断开，以及桌面菜单、焦点和托盘计数 |
 | 仍需实机验证 | 两只 Xbox 双 USB 和有线蓝牙混接、Xbox 有线系统键、首只 Xbox 更新后的蓝牙系统键、第二只 DualSense 的两种连接、四只同时操作，以及实际桌面与托盘显示 |
