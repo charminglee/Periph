@@ -53,6 +53,7 @@ pub struct Gamepad {
     pub generation:   u64,
     pub model:        Model,
     pub product_name: Option<String>,
+    pub firmware:     Option<String>,
     pub name:         String,
     pub alias:        Option<String>,
     pub edition:      Option<String>,

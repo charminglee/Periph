@@ -9,6 +9,13 @@ fn firmware_gate_and_color_codes() {
     firmware[0] = 0x20;
     firmware[24..28].copy_from_slice(&0x1108u32.to_le_bytes());
     firmware[28..32].copy_from_slice(&0x0110002Au32.to_le_bytes());
+    assert_eq!(firmware_version(&firmware), None);
+    firmware[44..46].copy_from_slice(&[0x30, 0x06]);
+    assert_eq!(firmware_version(&firmware).as_deref(), Some("0630"));
+    assert_eq!(firmware_version(&firmware[..45]), None);
+    firmware[0] = 0x09;
+    assert_eq!(firmware_version(&firmware), None);
+    firmware[0] = 0x20;
     assert!(supports_serial(&firmware));
     assert!(!supports_serial(&firmware[..31]));
     firmware[28..32].copy_from_slice(&65654u32.to_le_bytes());

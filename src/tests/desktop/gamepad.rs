@@ -79,16 +79,25 @@ fn device_switcher_and_menu_keep_the_full_controller_name_at_minimum_width(cx: &
 #[gpui::test]
 fn controller_card_matches_the_mouse_and_keeps_its_layout_when_disconnected(cx: &mut TestAppContext) {
     let (tx, rx) = async_channel::unbounded();
-    let (_, w, _) = setup_with_updates(cx, rx);
+    let (view, w, _) = setup_with_updates(cx, rx);
+    w.update(|_, cx| {
+        view.update(cx, |ui, cx| {
+            ui.state.values.firmware = Some("2.51".into());
+            cx.notify();
+        })
+    });
     w.simulate_resize(size(px(1044.), px(764.)));
     w.run_until_parked();
     let logo = w.debug_bounds("razer-wordmark").unwrap();
     let title = w.debug_bounds("Basilisk V3 Pro 35K 幻影白").unwrap();
+    assert!(w.debug_bounds("HyperSpeed · 2.4 GHz · 固件 v2.51").is_some());
     let mut snapshot = devices();
+    snapshot.devices[0].firmware = Some("0630".into());
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
     click(w, "device-switcher");
     click(w, "gamepad-device-1");
     let name = w.debug_bounds(GENSHIN).unwrap();
+    assert!(w.debug_bounds("USB · 有线连接 · 固件 v0630").is_some());
     let photo = w.debug_bounds("product-photo").unwrap();
     let status = w.debug_bounds("已连接").unwrap();
     let ps5 = w.debug_bounds("ps5-wordmark").unwrap();

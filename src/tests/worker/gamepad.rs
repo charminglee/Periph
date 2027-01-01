@@ -63,7 +63,8 @@ fn two_of_each_model_can_mix_transports_and_disconnect_independently() {
 #[test]
 fn editions_follow_the_controller_across_transports_and_never_the_model() {
     let mut list = devices();
-    let one = pad("usb1", Some("AABBCC000001"), Transport::Usb, Some("ZE"));
+    let mut one = pad("usb1", Some("AABBCC000001"), Transport::Usb, Some("ZE"));
+    one.pad.firmware = Some("0630".into());
     let two = pad("usb2", Some("AABBCC000002"), Transport::Usb, Some("01"));
     let three = pad("bt3", Some("AABBCC000003"), Transport::Bluetooth, None);
     list.update(vec![one.clone(), two.clone(), three.clone()], list.book.clone());
@@ -85,6 +86,8 @@ fn editions_follow_the_controller_across_transports_and_never_the_model() {
     assert_eq!(after[0].name, before[0].name);
     assert_ne!(after[0].generation, before[0].generation);
     assert_eq!(after[0].transport, Transport::Bluetooth);
+    assert_eq!(after[0].firmware.as_deref(), Some("0630"));
+    assert!(after[1..].iter().all(|pad| pad.firmware.is_none()));
     assert_eq!(after[1..], before[1..]);
     assert!(
         list.command(

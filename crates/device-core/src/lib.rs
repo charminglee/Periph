@@ -46,6 +46,7 @@ pub struct Stages {
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Readings {
+    pub firmware: Option<String>,
     pub battery: Option<u8>,
     pub charging: Option<bool>,
     pub updated: Option<u64>,

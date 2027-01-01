@@ -19,6 +19,7 @@ struct Record {
     id:           u64,
     model:        Model,
     product_name: Option<String>,
+    firmware:     Option<String>,
     transport:    Transport,
     key:          String,
     other:        Option<String>,
@@ -91,6 +92,9 @@ impl Book {
             if pad.product_name.is_some() {
                 record.product_name.clone_from(&pad.product_name);
             }
+            if pad.firmware.is_some() {
+                record.firmware.clone_from(&pad.firmware);
+            }
             record.transport = pad.transport;
             return record.id;
         }
@@ -100,6 +104,7 @@ impl Book {
             id,
             model: pad.model,
             product_name: pad.product_name.clone(),
+            firmware: pad.firmware.clone(),
             transport: pad.transport,
             key,
             other: None,
@@ -277,6 +282,9 @@ impl Devices {
             });
             pad.color_code.clone_from(&record.color_code);
             pad.product_name.clone_from(&record.product_name);
+            if pad.connection == Connection::Online && pad.transport == Transport::Bluetooth {
+                pad.firmware.clone_from(&record.firmware);
+            }
             pad.alias.clone_from(&record.alias);
             pad.linked = record.other.is_some();
         }

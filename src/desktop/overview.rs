@@ -16,6 +16,13 @@ pub(super) struct ProductCard {
 }
 
 impl ProductCard {
+    pub(super) fn info(connection: &'static str, firmware: Option<&str>) -> SharedString {
+        match firmware {
+            Some(version) => format!("{connection} · 固件 v{version}").into(),
+            None => connection.into(),
+        }
+    }
+
     pub(super) fn connection(connection: &Connection, cx: &App) -> AnyElement {
         let c = ThemeManager::current(cx).colors;
         let (state, tone, color) = match connection {
@@ -169,12 +176,14 @@ impl Periph {
                 )
                 .into_any_element(),
             name: self.device_name().into(),
-            info: if self.state.idle {
-                "HyperSpeed · 等待唤醒"
-            } else {
-                "HyperSpeed · 2.4 GHz"
-            }
-            .into(),
+            info: ProductCard::info(
+                if self.state.idle {
+                    "HyperSpeed · 等待唤醒"
+                } else {
+                    "HyperSpeed · 2.4 GHz"
+                },
+                v.firmware.as_deref(),
+            ),
             status: gpui::base::Button::new("go-power")
                 .accessibility_label(format!(
                     "电量 {}，{}，查看电源设置",

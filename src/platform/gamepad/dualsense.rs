@@ -31,6 +31,7 @@ use windows_sys::Win32::System::Threading::CreateEventW;
 pub(super) struct Identity {
     pub(super) address:    Option<[u8; 6]>,
     pub(super) color_code: Option<String>,
+    pub(super) firmware:   Option<String>,
 }
 
 pub(super) fn edition(code: &str) -> Option<&'static str> {
@@ -200,10 +201,6 @@ impl Hid {
     }
 
     fn color_code(&mut self) -> Option<String> {
-        let firmware = self.report(Request::Firmware).ok()?;
-        if !supports_serial(firmware) {
-            return None;
-        }
         self.report(Request::SerialQuery).ok()?;
         let start = Instant::now();
         while start.elapsed() < Duration::from_millis(500) {
@@ -214,6 +211,17 @@ impl Hid {
             }
         }
         None
+    }
+}
+
+fn firmware_version(report: &[u8]) -> Option<String> {
+    if report.len() != 64 || report[0] != 0x20 {
+        return None;
+    }
+    // 44..46 是手柄对外的更新版本，28..32 是不同主板的内部构建号。
+    match u16::from_le_bytes([report[44], report[45]]) {
+        0 | 0xFFFF => None,
+        version => Some(format!("{version:04X}")),
     }
 }
 
@@ -252,9 +260,18 @@ pub(super) fn identify(path: &str) -> Result<Identity> {
         device.caps.InputReportByteLength == 64 && device.caps.FeatureReportByteLength == 64,
         "DualSense USB 报告长度不匹配"
     );
+    let address = device.report(Request::Pairing).ok().and_then(pairing_address);
+    let report = device.report(Request::Firmware).unwrap_or_default();
+    let firmware = firmware_version(report);
+    let color_code = if supports_serial(report) {
+        device.color_code()
+    } else {
+        None
+    };
     Ok(Identity {
-        address:    device.report(Request::Pairing).ok().and_then(pairing_address),
-        color_code: device.color_code(),
+        address,
+        color_code,
+        firmware,
     })
 }
 

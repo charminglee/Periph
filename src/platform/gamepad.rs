@@ -310,7 +310,11 @@ fn detect(hid: &DeviceInfo, previous: &[Endpoint], retry: bool) -> Option<Endpoi
                 && d.pad.pid == pid
         });
         if let Some(known) = previous
-            && (!retry || (loc.arrival != 0 && known.identity.is_some() && known.pad.color_code.is_some()))
+            && (!retry
+                || (loc.arrival != 0
+                    && known.identity.is_some()
+                    && known.pad.color_code.is_some()
+                    && known.pad.firmware.is_some()))
         {
             let mut cached = known.clone();
             if pad.product_name.is_some() {
@@ -322,6 +326,7 @@ fn detect(hid: &DeviceInfo, previous: &[Endpoint], retry: bool) -> Option<Endpoi
         if let Ok(info) = dualsense::identify(path) {
             identity = info.address.map(|a| a.map(|v| format!("{v:02X}")).concat());
             pad.color_code = info.color_code;
+            pad.firmware = info.firmware;
         }
         if let Some(known) = previous
             && loc.arrival != 0
@@ -329,6 +334,7 @@ fn detect(hid: &DeviceInfo, previous: &[Endpoint], retry: bool) -> Option<Endpoi
         {
             identity = identity.or_else(|| known.identity.clone());
             pad.color_code = pad.color_code.or_else(|| known.pad.color_code.clone());
+            pad.firmware = pad.firmware.or_else(|| known.pad.firmware.clone());
         }
     }
     Some(Endpoint {

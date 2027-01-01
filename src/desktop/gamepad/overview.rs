@@ -100,7 +100,7 @@ pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &App) -> Produc
         compact,
         wordmark,
         name: pad.default_name().into(),
-        info: info.into(),
+        info: ProductCard::info(info, pad.firmware.as_deref()),
         status: ProductCard::connection(&pad.connection, cx),
         image: img(image).object_fit(ObjectFit::Contain),
         image_share: 0.39,

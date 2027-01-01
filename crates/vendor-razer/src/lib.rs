@@ -80,6 +80,11 @@ impl Mouse {
     pub fn battery(&self) -> Result<u8> {
         Ok(percent(self.0.read(7, 0x80, &[0; 2])?[1]))
     }
+    fn firmware(&self) -> Result<String> {
+        let version = self.0.read(0, 0x81, &[0; 2])?;
+        ensure!(version != [0, 0] && version != [0xFF, 0xFF], "无效的鼠标固件版本");
+        Ok(format!("{}.{}", version[0], version[1]))
+    }
     pub fn charging(&self) -> Result<bool> {
         Ok(self.0.read(7, 0x84, &[0; 2])?[1] != 0)
     }
@@ -151,6 +156,7 @@ impl Mouse {
     pub fn refresh(&self) -> Result<Readings> {
         let battery = self.battery()?;
         Ok(Readings {
+            firmware: self.firmware().ok(),
             battery: Some(battery),
             charging: self.charging().ok(),
             updated: Some(timestamp()),
