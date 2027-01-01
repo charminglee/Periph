@@ -1,7 +1,7 @@
 use device_core::keyboard::{Params, Rollover};
 
 use super::*;
-use crate::desktop::overview::{connection_label, device_info, metric, product_card};
+use crate::desktop::overview::{ProductCard, metric};
 use crate::desktop::profiles::{library_header, library_row};
 
 const RATES: [u16; 4] = [1000, 2000, 4000, 8000];
@@ -29,45 +29,26 @@ impl Periph {
         let disabled = keyboard.pending.is_some();
         let params = state.params;
         let firmware = keyboard.snapshot.firmware.as_deref().unwrap_or("—");
-        let hero = product_card(compact)
-            .min_h(px(230.))
-            .child(
-                device_info(
-                    compact,
-                    svg()
-                        .data(include_bytes!("../../../assets/atk-wordmark.svg"))
-                        .id("atk-wordmark")
-                        .debug_selector(|| "atk-wordmark".to_owned())
-                        .role(Role::Image)
-                        .aria_label("ATK")
-                        .w(px(42.))
-                        .text_color(rgb(ATK_ORANGE)),
-                )
-                .child(
-                    div()
-                        .mt(px(10.))
-                        .mb(px(8.))
-                        .font_family(theme::DISPLAY)
-                        .text_size(px(if compact { 24. } else { 30. }))
-                        .line_height(relative(1.2))
-                        .font_weight(FontWeight::BOLD)
-                        .child(vendor_atk::MODEL),
-                )
-                .child(connection_label(format!("USB · 有线连接 · 固件 v{firmware}"), cx))
-                .child(
-                    row()
-                        .mt(px(24.))
-                        .gap(px(8.))
-                        .child(StatusDot::new("atk-connected", "已连接").tone(StatusTone::Success))
-                        .child(hint("已连接", cx).text_color(c.success)),
-                ),
-            )
-            .child(
-                img(keyboard.hero.clone())
-                    .w(relative(0.49))
-                    .h(px(178.))
-                    .object_fit(ObjectFit::Contain),
-            );
+        let hero = ProductCard {
+            compact,
+            wordmark: svg()
+                .data(include_bytes!("../../../assets/atk-wordmark.svg"))
+                .id("atk-wordmark")
+                .debug_selector(|| "atk-wordmark".to_owned())
+                .role(Role::Image)
+                .aria_label("ATK")
+                .w(px(42.))
+                .h(px(14.))
+                .text_color(rgb(ATK_ORANGE))
+                .into_any_element(),
+            name: vendor_atk::MODEL.into(),
+            info: format!("USB · 有线连接 · 固件 v{firmware}").into(),
+            status: ProductCard::connection(&keyboard.snapshot.connection, cx),
+            image: img(keyboard.hero.clone()).object_fit(ObjectFit::Contain),
+            image_share: 0.46,
+            image_max: size(px(450.), px(174.)),
+            illustration: false,
+        };
 
         let rates = RATES.map(|rate| {
             let active = rate == params.polling_hz;

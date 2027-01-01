@@ -778,11 +778,24 @@ fn key_grid_tracks_physical_rows_and_fits_at_minimum_width(cx: &mut TestAppConte
 #[gpui::test]
 fn overview_wordmarks_align_to_the_top_of_each_card(cx: &mut TestAppContext) {
     let (_, w, _) = keyboard(cx);
-    let measure = |w: &mut VisualTestContext, name| {
+    let measure = |w: &mut VisualTestContext, name, model, info| {
         w.run_until_parked();
         let bounds = w.debug_bounds(name).unwrap();
+        let title = w.debug_bounds(model).unwrap();
+        let info = w.debug_bounds(info).unwrap();
+        let photo = w.debug_bounds("product-photo").unwrap();
+        let state = w.debug_bounds("product-status").unwrap();
+        assert_eq!(bounds.left(), title.left());
+        assert_eq!(title.left(), info.left());
+        assert_eq!(info.left(), state.left());
+        assert_eq!(title.top(), bounds.top() + px(26.));
+        assert_eq!(info.top(), title.bottom() + px(8.));
+        assert_eq!(state.top(), info.bottom() + px(24.));
+        assert!((photo.left() - title.right() - px(24.)).abs() <= px(0.5));
+        assert!(title.size.height <= px(39.), "{model} {title:?}");
         w.update(|window, _| {
-            let logo = bounds.scale(window.scale_factor());
+            let scale = window.scale_factor();
+            let logo = bounds.scale(scale);
             let card = window
                 .painted_quads()
                 .into_iter()
@@ -790,27 +803,70 @@ fn overview_wordmarks_align_to_the_top_of_each_card(cx: &mut TestAppContext) {
                     q.bounds.contains(&logo.center()) && q.background.as_solid() == Some(gpui::rgb(0x111111).into())
                 })
                 .unwrap();
-            (logo.origin - card.bounds.origin, logo.size.height)
-        })
+            let inset = logo.origin - card.bounds.origin;
+            let expected = if window.viewport_size().width < px(980.) {
+                gpui::point(px(25.), px(54.))
+            } else {
+                gpui::point(px(35.), px(50.5))
+            };
+            assert_eq!(inset, expected.scale(scale));
+            assert_eq!(logo.size.height, px(14.).scale(scale));
+            let bottom = card.bounds.bottom() - state.bottom().scale(scale);
+            assert!((inset.y - bottom).0.abs() <= scale);
+            assert!((card.bounds.center().y - photo.center().y.scale(scale)).0.abs() <= scale);
+            assert!((card.bounds.right() - photo.right().scale(scale) - inset.x).0.abs() <= scale);
+        });
+        (title, photo)
     };
-    for width in [870., 980., 1044., 1280.] {
+    for width in [870., 980., 1040., 1044., 1280., 1600.] {
         w.simulate_resize(size(px(width), px(800.)));
-        let atk = measure(w, "atk-wordmark");
+        let (atk_name, atk) = measure(w, "atk-wordmark", vendor_atk::MODEL, "USB · 有线连接 · 固件 v2.12");
         click(w, "device-switcher");
         click(w, "current-device");
-        let razer = measure(w, "razer-wordmark");
-        let scale = w.update(|window, _| window.scale_factor());
-        let inset = if width < 980. {
-            gpui::point(px(25.), px(54.))
-        } else {
-            gpui::point(px(35.), px(50.5))
-        }
-        .scale(scale);
-        assert_eq!(atk, (inset, px(14.).scale(scale)), "width={width}");
-        assert_eq!(razer, atk, "width={width}");
+        let (razer_name, razer) = measure(
+            w,
+            "razer-wordmark",
+            "Basilisk V3 Pro 35K 幻影白",
+            "HyperSpeed · 2.4 GHz",
+        );
+        assert_eq!(atk_name.origin, razer_name.origin);
+        assert_eq!(atk.right(), razer.right());
+        assert!((razer_name.size.width - atk_name.size.width - (atk.size.width - razer.size.width)).abs() <= px(1.));
+        assert!(atk.size.width >= px(270.) && atk.size.width <= px(450.));
+        assert!(razer.size.height >= px(208.) && razer.size.height <= px(248.));
+        assert!(atk.size.width > atk.size.height * 2.5);
+        assert!(razer.size.height > razer.size.width);
         click(w, "device-switcher");
         click(w, "keyboard-device");
     }
+}
+
+#[gpui::test]
+fn wrapping_device_details_keep_the_photo_size_and_row_gaps(cx: &mut TestAppContext) {
+    let (view, w, _) = keyboard(cx);
+    w.simulate_resize(size(px(870.), px(610.)));
+    w.run_until_parked();
+    let first = w.debug_bounds("product-photo").unwrap();
+    let mut next = snapshot();
+    next.firmware = Some("2.12 · build 20261231 · USB Keyboard Firmware · Release Candidate 12".into());
+    w.update(|window, cx| view.update(cx, |ui, cx| ui.sync_keyboard(next, None, None, window, cx)));
+    w.run_until_parked();
+    let info = w
+        .debug_bounds("USB · 有线连接 · 固件 v2.12 · build 20261231 · USB Keyboard Firmware · Release Candidate 12")
+        .unwrap();
+    let photo = w.debug_bounds("product-photo").unwrap();
+    let status = w.debug_bounds("已连接").unwrap();
+    assert!(info.size.height >= px(42.));
+    assert_eq!(info.top(), w.debug_bounds(vendor_atk::MODEL).unwrap().bottom() + px(8.));
+    assert_eq!(status.top(), info.bottom() + px(24.));
+    assert_eq!(photo.size, first.size);
+    assert_eq!(photo.right(), first.right());
+    assert!(photo.top() > first.top());
+    assert_eq!(
+        photo.center().y,
+        (w.debug_bounds("atk-wordmark").unwrap().top() + status.bottom()) / 2.
+    );
+    assert_eq!(photo.left(), info.right() + px(24.));
 }
 
 #[gpui::test]

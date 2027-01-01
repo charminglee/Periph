@@ -2,32 +2,139 @@ use device_core::profiles::Edit;
 
 use super::*;
 
-pub(super) fn product_card(compact: bool) -> Card {
-    Card::new()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(px(24.))
-        .bg(rgb(0x111111))
-        .px(px(if compact { 24. } else { 34. }))
-        .py(px(26.))
+#[derive(IntoElement)]
+pub(super) struct ProductCard {
+    pub(super) compact:      bool,
+    pub(super) wordmark:     AnyElement,
+    pub(super) name:         SharedString,
+    pub(super) info:         SharedString,
+    pub(super) status:       AnyElement,
+    pub(super) image:        Img,
+    pub(super) image_share:  f32,
+    pub(super) image_max:    Size<Pixels>,
+    pub(super) illustration: bool,
 }
 
-pub(super) fn device_info(compact: bool, wordmark: impl IntoElement+Styled) -> Div {
-    column()
-        .flex_1()
-        .min_w_0()
-        .self_start()
-        .items_start()
-        .pt(px(if compact { 27. } else { 23.5 }))
-        .child(wordmark.h(px(14.)).mb(px(2.)))
+impl ProductCard {
+    pub(super) fn connection(connection: &Connection, cx: &App) -> AnyElement {
+        let c = ThemeManager::current(cx).colors;
+        let (state, tone, color) = match connection {
+            Connection::Online => ("已连接", StatusTone::Success, c.success),
+            Connection::Missing => ("已断开", StatusTone::Info, c.text_muted),
+            Connection::Unresponsive => ("暂不可用", StatusTone::Warning, c.warning),
+        };
+        row()
+            .gap(px(8.))
+            .child(StatusDot::new("product-status-dot", state).tone(tone))
+            .child(hint(state, cx).text_color(color).debug_selector(|| state.to_owned()))
+            .into_any_element()
+    }
 }
 
-pub(super) fn connection_label(text: impl Into<SharedString>, cx: &App) -> Div {
-    hint(text, cx)
-        .font_family(ThemeManager::current(cx).typography.mono_family.clone())
-        .text_size(px(14.))
-        .line_height(px(21.))
+impl RenderOnce for ProductCard {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = ThemeManager::current(cx);
+        let compact = self.compact;
+        let viewport = window.viewport_size();
+        let padding_x = px(if compact { 24. } else { 34. });
+        let padding_y = px(if compact { 53. } else { 49.5 });
+        let model_size = if compact {
+            24.
+        } else if viewport.width < px(1040.) {
+            27.
+        } else {
+            32.
+        };
+        let caption = if self.illustration {
+            format!("{} 型号示意图", self.name).into()
+        } else {
+            self.name.clone()
+        };
+        let description = column()
+            .id("product-description")
+            .w_full()
+            .max_h(viewport.height / 2.)
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .debug_selector(|| self.name.to_string())
+                    .flex_shrink_0()
+                    .w_full()
+                    .whitespace_normal()
+                    .font_family(theme::DISPLAY)
+                    .text_size(px(model_size))
+                    .line_height(relative(1.2))
+                    .font_weight(FontWeight::BOLD)
+                    .child(self.name),
+            )
+            .child(
+                hint(self.info.clone(), cx)
+                    .debug_selector(|| self.info.to_string())
+                    .flex_shrink_0()
+                    .w_full()
+                    .whitespace_normal()
+                    .mt(px(8.))
+                    .font_family(theme.typography.mono_family.clone())
+                    .text_size(px(14.))
+                    .line_height(px(21.)),
+            );
+        let details = column()
+            .flex_1()
+            .min_w_0()
+            .py(padding_y)
+            .items_start()
+            .child(div().w_full().h(px(26.)).flex_shrink_0().child(self.wordmark))
+            .child(description)
+            .child(
+                div()
+                    .debug_selector(|| "product-status".to_owned())
+                    .flex_shrink_0()
+                    .mt(px(24.))
+                    .w_full()
+                    .child(self.status),
+            );
+        let photo = column()
+            .flex_shrink_0()
+            .w(relative(self.image_share))
+            .max_w(self.image_max.width)
+            .max_h(self.image_max.height)
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .min_h_0()
+                    .aspect_ratio(self.image_max.width / self.image_max.height)
+                    .child(
+                        self.image
+                            .id("product-image")
+                            .debug_selector(|| "product-photo".to_owned())
+                            .role(Role::Image)
+                            .aria_label(caption)
+                            .absolute()
+                            .inset_0()
+                            .size_full(),
+                    ),
+            )
+            .when(self.illustration, |el| {
+                el.child(
+                    hint("型号示意图", cx)
+                        .debug_selector(|| "gamepad-model-image".to_owned())
+                        .flex_shrink_0()
+                        .w_full()
+                        .text_center()
+                        .text_size(px(11.)),
+                )
+            });
+        Card::new()
+            .flex_row()
+            .items_center()
+            .gap(px(24.))
+            .bg(rgb(0x111111))
+            .px(padding_x)
+            .py_0()
+            .child(details)
+            .child(photo)
+    }
 }
 
 impl Periph {
@@ -36,72 +143,47 @@ impl Periph {
         let c = theme.colors;
         let mono = theme.typography.mono_family.clone();
         let v = &self.state.values;
-        let model_size = if compact {
-            24.
-        } else if window.viewport_size().width < px(1040.) {
-            27.
-        } else {
-            32.
-        };
-        let hero = product_card(compact)
-            .min_h(px(256.))
-            .child(
-                device_info(
-                    compact,
-                    img(self.razer_logo.clone())
-                        .object_fit(ObjectFit::Contain)
-                        .id("razer-wordmark")
-                        .debug_selector(|| "razer-wordmark".to_owned())
-                        .role(Role::Image)
-                        .aria_label("RAZER")
-                        .w(px(89.)),
-                )
-                .child(
-                    div()
-                        .mt(px(10.))
-                        .mb(px(8.))
-                        .font_family(theme::DISPLAY)
-                        .text_size(px(model_size))
-                        .line_height(relative(1.2))
-                        .font_weight(FontWeight::BOLD)
-                        .child(self.device_name()),
-                )
-                .child(connection_label(
-                    if self.state.idle {
-                        "HyperSpeed · 等待唤醒"
-                    } else {
-                        "HyperSpeed · 2.4 GHz"
-                    },
-                    cx,
+        let hero = ProductCard {
+            compact,
+            wordmark: img(self.razer_logo.clone())
+                .object_fit(ObjectFit::Contain)
+                .id("razer-wordmark")
+                .debug_selector(|| "razer-wordmark".to_owned())
+                .role(Role::Image)
+                .aria_label("RAZER")
+                .w(px(89.))
+                .h(px(14.))
+                .into_any_element(),
+            name: self.device_name().into(),
+            info: if self.state.idle {
+                "HyperSpeed · 等待唤醒"
+            } else {
+                "HyperSpeed · 2.4 GHz"
+            }
+            .into(),
+            status: gpui::base::Button::new("go-power")
+                .accessibility_label(format!(
+                    "电量 {}，{}，查看电源设置",
+                    self.battery(),
+                    self.charging_status()
                 ))
-                .child(
-                    gpui::base::Button::new("go-power")
-                        .accessibility_label(format!(
-                            "电量 {}，{}，查看电源设置",
-                            self.battery(),
-                            self.charging_status()
-                        ))
-                        .debug_selector(|| "go-power".to_string())
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .w_full()
-                        .max_w(px(280.))
-                        .mt(px(28.))
-                        .cursor_pointer()
-                        .rounded(px(8.))
-                        .focus_visible(|el| el.shadow(theme.metrics.focus_ring(c.focus)))
-                        .on_click(cx.listener(|ui, _, window, cx| ui.navigate(7, window, cx)))
-                        .child(self.battery_meter(cx)),
-                ),
-            )
-            .child(
-                img(self.mouse.clone())
-                    .flex_shrink_0()
-                    .mx(px(10.))
-                    .size(px(if compact { 194. } else { 240. }))
-                    .object_fit(ObjectFit::Cover),
-            );
+                .debug_selector(|| "go-power".to_string())
+                .flex()
+                .flex_col()
+                .items_start()
+                .w_full()
+                .max_w(px(280.))
+                .cursor_pointer()
+                .rounded(px(8.))
+                .focus_visible(|el| el.shadow(theme.metrics.focus_ring(c.focus)))
+                .on_click(cx.listener(|ui, _, window, cx| ui.navigate(7, window, cx)))
+                .child(self.battery_meter(cx))
+                .into_any_element(),
+            image: img(self.mouse.clone()).object_fit(ObjectFit::Cover),
+            image_share: 0.31,
+            image_max: size(px(216.), px(248.)),
+            illustration: false,
+        };
 
         let mut polling = row().id("polling");
         if let Some(hz) = v.polling {

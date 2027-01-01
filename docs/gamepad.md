@@ -91,6 +91,8 @@ DualSense 限定款和纪念款在产品名末尾追加款式名，例如 `DualS
 
 ### 产品图来源
 
+DualSense 概览使用 [PlayStation 官方图标库](https://www.playstation.com/etc.clientlibs/global_pdc/clientlibs/auto-clientlibs/pdc.designkit/resources/ps-icons-map__dig__brand.svg#ps-icon_brand_playstation-family_logo) 中的 [PlayStation 文字商标](../assets/playstation-wordmark.svg)，仅保留字母的原始矢量路径。
+
 DualSense 文件以 `dualsense-` 加小写配色码命名。下表记录图片出处，配色判定仍以手柄读取结果为准。
 
 | 配色码或型号 | 款式 | 正视图文件 | 图片来源 |

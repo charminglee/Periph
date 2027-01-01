@@ -45,6 +45,77 @@ fn devices() -> GamepadSnapshot {
 }
 
 #[gpui::test]
+fn controller_card_matches_the_mouse_and_keeps_its_layout_when_disconnected(cx: &mut TestAppContext) {
+    let (tx, rx) = async_channel::unbounded();
+    let (_, w, _) = setup_with_updates(cx, rx);
+    w.simulate_resize(size(px(1044.), px(764.)));
+    w.run_until_parked();
+    let logo = w.debug_bounds("razer-wordmark").unwrap();
+    let title = w.debug_bounds("Basilisk V3 Pro 35K 幻影白").unwrap();
+    let mut snapshot = devices();
+    tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
+    click(w, "device-switcher");
+    click(w, "gamepad-device-1");
+    let name = w.debug_bounds(GENSHIN).unwrap();
+    let photo = w.debug_bounds("product-photo").unwrap();
+    let status = w.debug_bounds("已连接").unwrap();
+    assert_eq!(w.debug_bounds("playstation-wordmark").unwrap().origin, logo.origin);
+    assert_eq!(name.origin, title.origin);
+    assert!(name.size.height <= title.size.height * 2. + px(0.5));
+    snapshot.devices[0].connection = Connection::Missing;
+    tx.try_send(Update::Gamepads(snapshot)).unwrap();
+    w.run_until_parked();
+    assert_eq!(w.debug_bounds("playstation-wordmark").unwrap().origin, logo.origin);
+    assert_eq!(w.debug_bounds(GENSHIN), Some(name));
+    assert_eq!(w.debug_bounds("product-photo"), Some(photo));
+    assert_eq!(w.debug_bounds("已断开").unwrap().origin, status.origin);
+    assert!(w.debug_bounds("USB · 有线连接").is_none());
+}
+
+#[gpui::test]
+fn an_oversized_product_name_keeps_the_logo_and_status_in_view(cx: &mut TestAppContext) {
+    let (tx, rx) = async_channel::unbounded();
+    let (_, w, _) = setup_with_updates(cx, rx);
+    w.simulate_resize(size(px(870.), px(610.)));
+    let mut snapshot = devices();
+    let name = "DualSense Wireless Controller 超长产品名称测试 \
+                DualSense Wireless Controller 超长产品名称测试 \
+                DualSense Wireless Controller 超长产品名称测试 \
+                DualSense Wireless Controller 超长产品名称测试 \
+                DualSense Wireless Controller 超长产品名称测试 \
+                DualSense Wireless Controller 超长产品名称测试";
+    snapshot.devices[1].product_name = Some(name.into());
+    tx.try_send(Update::Gamepads(snapshot)).unwrap();
+    click(w, "device-switcher");
+    click(w, "gamepad-device-2");
+    let title = w.debug_bounds(name).unwrap();
+    let photo = w.debug_bounds("product-photo").unwrap();
+    let status = w.debug_bounds("已连接").unwrap();
+    assert!(photo.size.width > photo.size.height);
+    assert_eq!(photo.left(), title.right() + px(24.));
+    assert!(photo.top() > w.debug_bounds("playstation-wordmark").unwrap().top());
+    assert!(photo.bottom() < status.bottom());
+    assert!(status.bottom() < px(610.));
+    assert!(title.bottom() > status.top());
+    let position = title.origin + gpui::point(px(10.), px(10.));
+    w.simulate_mouse_move(position, None, Default::default());
+    w.simulate_event(gpui::ScrollEvent {
+        position,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), -title.size.height)),
+        modifiers: Default::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    w.run_until_parked();
+    assert_eq!(w.debug_bounds("已连接"), Some(status));
+    assert_eq!(w.debug_bounds("product-photo"), Some(photo));
+    assert_eq!(
+        w.debug_bounds("蓝牙 · 无线连接").unwrap().bottom(),
+        status.top() - px(24.)
+    );
+}
+
+#[gpui::test]
 fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overview(cx: &mut TestAppContext) {
     let (tx, rx) = async_channel::unbounded();
     let (view, w, _) = setup_with_updates(cx, rx);
@@ -53,11 +124,11 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
     click(w, "device-switcher");
     click(w, "gamepad-device-1");
-    for (width, height) in [(1200., 780.), (980., 700.), (870., 610.)] {
+    for (width, height) in [(1200., 780.), (1044., 764.), (1040., 732.), (980., 700.), (870., 610.)] {
         w.simulate_resize(size(px(width), px(height)));
         w.run_until_parked();
-        let photo = w.debug_bounds("gamepad-photo").unwrap();
-        let brand = w.debug_bounds("gamepad-wordmark").unwrap();
+        let photo = w.debug_bounds("product-photo").unwrap();
+        let brand = w.debug_bounds("playstation-wordmark").unwrap();
         let name = w.debug_bounds(GENSHIN).unwrap();
         let transport = w.debug_bounds("USB · 有线连接").unwrap();
         let state = w.debug_bounds("已连接").unwrap();
@@ -73,14 +144,22 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
                 .unwrap();
             let top = brand.top().scale(scale) - card.bounds.top();
             let bottom = card.bounds.bottom() - state.bottom().scale(scale);
+            let inset = if width < 980. { 54. } else { 50.5 };
+            assert_eq!(top, px(inset).scale(scale), "width={width}");
+            assert!((card.bounds.center().y - photo.center().y.scale(scale)).0.abs() <= scale);
             assert!((top - bottom).0.abs() <= scale, "width={width}, {top:?} != {bottom:?}");
         });
-        assert!(photo.size.width > px(200.) && photo.size.height > px(150.));
-        assert!(name.right() <= photo.left());
+        assert!(photo.size.width >= px(229.) && photo.size.width <= px(304.));
+        assert!((photo.size.width / photo.size.height - 304. / 212.).abs() < 0.01);
+        assert_eq!(brand.size, size(px(97.5), px(19.5)));
+        assert_eq!(name.top(), brand.top() + px(26.));
+        assert!(name.size.height <= px(77.), "width={width} name={name:?}");
+        assert_eq!(brand.left(), name.left());
+        assert!((photo.left() - name.right() - px(24.)).abs() <= px(0.5));
         assert_eq!(transport.left(), name.left());
         assert_eq!(transport.top(), name.bottom() + px(8.));
         assert_eq!(transport.size.height, px(21.));
-        assert!(state.top() >= transport.bottom() + px(24.));
+        assert_eq!(state.top(), transport.bottom() + px(24.));
         assert!(photo.bottom() <= px(height));
         assert!(w.debug_bounds("go-gamepad-test").is_none());
         assert!(w.debug_bounds("gamepad-rename").is_none());
@@ -90,7 +169,7 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
     }
     click(w, "手柄测试");
     assert!(w.debug_bounds("手柄测试说明").is_some());
-    assert!(w.debug_bounds("gamepad-photo").is_none());
+    assert!(w.debug_bounds("product-photo").is_none());
     w.update(|_, cx| {
         view.update(cx, |ui, _| {
             ui.gamepads.readings.insert(1, Reading::default());
@@ -108,6 +187,7 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
     w.run_until_parked();
     assert!(w.debug_bounds("Wireless Controller 《原神》限定版").is_some());
+    assert!(w.debug_bounds("playstation-wordmark").is_some());
     assert!(w.debug_bounds("蓝牙 · 无线连接").is_some());
     assert!(w.debug_bounds("USB · 有线连接").is_none());
     assert!(w.debug_bounds("gamepad-model-image").is_none());
@@ -121,6 +201,7 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
     w.run_until_parked();
     assert!(w.debug_bounds("DualSense Wireless Controller").is_some());
     assert!(w.debug_bounds("gamepad-model-image").is_none());
+    let standard = w.debug_bounds("product-photo").unwrap();
     snapshot.devices[1].color_code = Some("ZK".into());
     snapshot.devices[1].edition = Some("《漫威金刚狼》艾德曼合金限定版".into());
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
@@ -128,7 +209,14 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
     let long_title = w
         .debug_bounds("DualSense Wireless Controller 《漫威金刚狼》艾德曼合金限定版")
         .unwrap();
-    assert!(long_title.right() <= w.debug_bounds("gamepad-photo").unwrap().left());
+    let photo = w.debug_bounds("product-photo").unwrap();
+    let transport = w.debug_bounds("蓝牙 · 无线连接").unwrap();
+    assert!(long_title.size.height > px(29.));
+    assert_eq!(photo.left(), long_title.right() + px(24.));
+    assert_eq!(transport.top(), long_title.bottom() + px(8.));
+    assert_eq!(w.debug_bounds("已连接").unwrap().top(), transport.bottom() + px(24.));
+    assert_eq!(photo.size, standard.size);
+    assert_eq!(photo.left(), standard.left());
     assert!(w.debug_bounds("已连接").unwrap().bottom() <= px(610.));
     snapshot.devices[1].product_name = None;
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
@@ -137,7 +225,20 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
     click(w, "device-switcher");
     click(w, "gamepad-device-4");
     assert!(w.debug_bounds("Xbox Wireless Controller").is_some());
-    assert!(w.debug_bounds("gamepad-model-image").is_some());
+    assert!(w.debug_bounds("playstation-wordmark").is_none());
+    for width in [870., 1280.] {
+        w.simulate_resize(size(px(width), px(610.)));
+        w.run_until_parked();
+        let photo = w.debug_bounds("product-photo").unwrap();
+        let label = w.debug_bounds("gamepad-model-image").unwrap();
+        assert!(photo.size.width >= px(229.) && photo.size.height >= px(159.));
+        assert!(label.top() >= photo.bottom());
+        assert!(label.bottom() - photo.top() <= px(212.5));
+    }
+    assert_eq!(
+        w.debug_bounds("已连接").unwrap().top(),
+        w.debug_bounds("蓝牙 · 无线连接").unwrap().bottom() + px(24.)
+    );
     snapshot.devices[3].connection = Connection::Missing;
     snapshot.devices[3].pid = 0;
     tx.try_send(Update::Gamepads(snapshot)).unwrap();

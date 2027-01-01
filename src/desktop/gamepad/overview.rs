@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use device_core::gamepad::Model;
 
 use super::*;
-use crate::desktop::overview::{connection_label, device_info, product_card};
+use crate::desktop::overview::ProductCard;
 
 pub(super) fn picture(pad: &Gamepad) -> (Arc<Image>, bool) {
     macro_rules! photo {
@@ -69,8 +69,7 @@ pub(in crate::desktop) fn thumbnail(pad: &Gamepad) -> Img {
     img(picture(pad).0).object_fit(ObjectFit::Contain)
 }
 
-pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &App) -> Card {
-    let c = ThemeManager::current(cx).colors;
+pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &App) -> ProductCard {
     let limited = pad
         .color_code
         .as_deref()
@@ -87,91 +86,43 @@ pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &App) -> Card {
         product.push(' ');
         product.push_str(edition);
     }
-    let (brand, color) = if pad.model.is_sony() {
-        ("PlayStation", 0x88B9FF)
+    let wordmark = if pad.model.is_sony() {
+        svg()
+            .data(include_bytes!("../../../assets/playstation-wordmark.svg"))
+            .id("playstation-wordmark")
+            .debug_selector(|| "playstation-wordmark".to_owned())
+            .role(Role::Image)
+            .aria_label("PlayStation")
+            .w(px(97.5))
+            .h(px(19.5))
+            .text_color(rgb(0x88B9FF))
+            .into_any_element()
     } else {
-        ("XBOX", 0x79C745)
+        div()
+            .font_family(theme::DISPLAY)
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(0x79C745))
+            .text_size(px(19.))
+            .line_height(px(14.))
+            .child("XBOX")
+            .into_any_element()
     };
-    let (state, tone, status_color) = match pad.connection {
-        Connection::Online => ("已连接", StatusTone::Success, c.success),
-        Connection::Missing => ("已断开", StatusTone::Info, c.text_muted),
-        Connection::Unresponsive => ("暂不可用", StatusTone::Warning, c.warning),
+    let info = match (&pad.connection, pad.transport) {
+        (Connection::Missing, _) => "—",
+        (_, Transport::Usb) => "USB · 有线连接",
+        (_, Transport::Bluetooth) => "蓝牙 · 无线连接",
+        (_, Transport::Unknown) => pad.transport.label(),
     };
     let (image, exact) = picture(pad);
-    let caption = if exact {
-        product.clone()
-    } else {
-        format!("{} 型号示意图", pad.model.label())
-    };
-    product_card(compact)
-        .min_h(px(if compact { 222. } else { 252. }))
-        .child(
-            device_info(
-                compact,
-                div()
-                    .debug_selector(|| "gamepad-wordmark".to_owned())
-                    .font_family(theme::DISPLAY)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(color))
-                    .text_size(px(15.))
-                    .line_height(px(14.))
-                    .child(brand),
-            )
-            .self_center()
-            .pt(px(0.))
-            .child(
-                div()
-                    .debug_selector(|| product.clone())
-                    .max_w_full()
-                    .mt(px(10.))
-                    .mb(px(8.))
-                    .font_family(theme::DISPLAY)
-                    .text_size(px(if compact { 24. } else { 30. }))
-                    .line_height(relative(1.2))
-                    .font_weight(FontWeight::BOLD)
-                    .child(product),
-            )
-            .when(pad.connection != Connection::Missing, |el| {
-                let transport = match pad.transport {
-                    Transport::Usb => "USB · 有线连接",
-                    Transport::Bluetooth => "蓝牙 · 无线连接",
-                    Transport::Unknown => pad.transport.label(),
-                };
-                el.child(connection_label(transport, cx).debug_selector(|| transport.to_owned()))
-            })
-            .child(
-                row()
-                    .mt(px(24.))
-                    .gap(px(8.))
-                    .child(StatusDot::new("gamepad-status", state).tone(tone))
-                    .child(
-                        hint(state, cx)
-                            .text_color(status_color)
-                            .debug_selector(|| state.to_owned()),
-                    ),
-            ),
-        )
-        .child(
-            column()
-                .flex_shrink_0()
-                .items_center()
-                .w(relative(0.44))
-                .child(
-                    img(image)
-                        .object_fit(ObjectFit::Contain)
-                        .id("gamepad-photo")
-                        .debug_selector(|| "gamepad-photo".to_owned())
-                        .role(Role::Image)
-                        .aria_label(caption)
-                        .w_full()
-                        .h(px(if compact { 164. } else { 196. })),
-                )
-                .when(!exact, |el| {
-                    el.child(
-                        hint("型号示意图", cx)
-                            .debug_selector(|| "gamepad-model-image".to_owned())
-                            .text_size(px(11.)),
-                    )
-                }),
-        )
+    ProductCard {
+        compact,
+        wordmark,
+        name: product.into(),
+        info: info.into(),
+        status: ProductCard::connection(&pad.connection, cx),
+        image: img(image).object_fit(ObjectFit::Contain),
+        image_share: 0.39,
+        image_max: size(px(304.), px(212.)),
+        illustration: !exact,
+    }
 }
