@@ -35,14 +35,19 @@ impl Render for DeviceNameTip {
 }
 
 impl Periph {
-    pub(super) fn titlebar() -> Div {
+    pub(super) fn close_handler(cx: &Context<Self>) -> impl Fn(&mut Window, &mut App) -> bool+use<> {
+        let view = cx.weak_entity();
+        move |window, cx| {
+            placement::save(window, cx);
+            view.update(cx, |ui, cx| ui.request_close(window, cx)).unwrap_or(true)
+        }
+    }
+
+    pub(super) fn titlebar(cx: &Context<Self>) -> Div {
         div().absolute().top_0().right_0().left_0().child(
             TitleBar::new("window")
                 .height(CAPTION_HEIGHT)
-                .standard_controls(|window, cx| {
-                    placement::save(window, cx);
-                    true
-                }),
+                .standard_controls(Self::close_handler(cx)),
         )
     }
 
@@ -77,7 +82,7 @@ impl Periph {
         let help = if self.customizing() {
             Some((
                 "自定义说明",
-                "仅保存在本机，不改动硬件设置和设备标识。保存后，名称和外观图会显示在设备概览、设备列表和托盘浮窗中。",
+                "名称和外观图会自动保存在本机，并显示在设备概览、设备列表和托盘浮窗中。不会改动硬件设置和设备标识。",
             ))
         } else if matches!(self.device, Device::Gamepad(_)) && self.gamepads.page == gamepad::TEST_PAGE {
             Some((
@@ -196,7 +201,7 @@ impl Periph {
                 .into_any_element(),
             _ => self.device_photo(device, true).size_full().into_any_element(),
         };
-        let name = SharedString::from(self.display_name(device, cx));
+        let name = SharedString::from(self.display_name(device));
         let id = match (popup, device) {
             (false, _) => "device-switcher".to_owned(),
             (true, Device::Mouse) => "current-device".to_owned(),

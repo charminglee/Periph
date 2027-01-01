@@ -137,12 +137,14 @@ impl Periph {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        window.on_window_should_close(cx, Self::close_handler(cx));
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(event) = updates.recv().await {
                 if this
                     .update_in(cx, |ui, window, cx| {
                         match event {
                             Update::Quit => {
+                                ui.leave_custom_page(window, cx);
                                 crate::placement::save(window, cx);
                                 cx.quit();
                                 return;
@@ -439,6 +441,9 @@ impl Periph {
     }
 
     fn navigate_to(&mut self, &(device, page): &(Device, usize), window: &mut Window, cx: &mut Context<Self>) {
+        if self.customizing() && (device != self.device || page != self.pages().1) {
+            self.leave_custom_page(window, cx);
+        }
         let page = match device {
             Device::Gamepad(id) if !self.gamepads.has_page(id, page) => 0,
             _ => page,
@@ -642,7 +647,7 @@ impl Render for Periph {
         let fullscreen = mouse_test && window.is_fullscreen();
         let mut actions = None;
         let content = if self.customizing() {
-            self.customize_page(&mut actions, compact, window, cx)
+            self.customize_page(compact, window, cx)
         } else if let Device::Gamepad(id) = self.device {
             self.gamepad_page(id, compact, window, cx)
         } else if self.device == Device::Keyboard {
@@ -777,7 +782,7 @@ impl Render for Periph {
                     .child(self.page_header(actions, compact, fullscreen, cx))
                     .child(main),
             )
-            .when(!fullscreen, |el| el.child(Self::titlebar()))
+            .when(!fullscreen, |el| el.child(Self::titlebar(cx)))
             .when_some(notice, |el, message| {
                 let view = cx.weak_entity();
                 let text = message.clone();

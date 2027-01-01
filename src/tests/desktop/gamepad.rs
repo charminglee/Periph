@@ -563,7 +563,7 @@ fn gamepad_history_tracks_instances_and_skips_removed_devices(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn customization_follows_each_gamepad_and_waits_for_its_save_reply(cx: &mut TestAppContext) {
+fn customization_coalesces_edits_across_gamepads_and_retries_after_failure(cx: &mut TestAppContext) {
     let (tx, rx) = async_channel::unbounded();
     let (view, w, _) = setup_with_updates(cx, rx);
     let (send, mut commands) = mpsc::channel(8);
@@ -586,37 +586,101 @@ fn customization_follows_each_gamepad_and_waits_for_its_save_reply(cx: &mut Test
     assert!(copy.right() < w.debug_bounds("custom-name").unwrap().center().x);
     click(w, "copy-default-name");
     w.update(|_, cx| assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some(XBOX)));
-    assert!(commands.try_recv().is_err());
     click(w, "device-switcher");
     click(w, "gamepad-device-1");
-    click(w, "copy-default-name");
-    w.update(|_, cx| assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some(GENSHIN)));
-    click(w, "custom-save");
-    assert!(commands.try_recv().is_err());
-    click(w, "device-switcher");
-    click(w, "gamepad-device-3");
-    click(w, "custom-save");
     let (13, GamepadCommand::Customize { id: 3, appearance }) = commands.try_recv().unwrap() else {
-        panic!("应当保存离线的 Xbox 记录")
+        panic!("应当自动保存离线的 Xbox 记录")
     };
     assert_eq!(appearance.alias.as_deref(), Some("客厅"));
-    tx.try_send(Update::GamepadResult(snapshot.clone(), Err("写入失败".into())))
-        .unwrap();
-    click(w, "custom-save");
-    assert!(matches!(
-        commands.try_recv(),
-        Ok((13, GamepadCommand::Customize { id: 3, .. }))
-    ));
+    click(w, "copy-default-name");
+    w.update(|_, cx| assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some(GENSHIN)));
+    click(w, "custom-name");
+    w.simulate_input("书房");
+    w.simulate_keystrokes("enter");
+    assert!(commands.try_recv().is_err());
     snapshot.devices[2].name = "客厅".into();
     snapshot.devices[2].alias = appearance.alias;
+    tx.try_send(Update::GamepadResult(snapshot.clone(), Ok("已保存".into())))
+        .unwrap();
+    w.run_until_parked();
+    let (11, GamepadCommand::Customize { id: 1, appearance }) = commands.try_recv().unwrap() else {
+        panic!("应当继续保存 DualSense 名称")
+    };
+    assert_eq!(appearance.alias.as_deref(), Some("书房"));
+    w.simulate_input("手柄");
+    w.executor().advance_clock(std::time::Duration::from_millis(400));
+    w.run_until_parked();
+    assert!(commands.try_recv().is_err());
+    snapshot.devices[0].name = "书房".into();
+    snapshot.devices[0].alias = appearance.alias;
+    tx.try_send(Update::GamepadResult(snapshot.clone(), Ok("已保存".into())))
+        .unwrap();
+    w.run_until_parked();
+    let (11, GamepadCommand::Customize { id: 1, appearance }) = commands.try_recv().unwrap() else {
+        panic!("较早的保存回执不能丢掉后续输入")
+    };
+    assert_eq!(appearance.alias.as_deref(), Some("书房手柄"));
+    w.update(|window, cx| assert!(!view.update(cx, |ui, cx| ui.request_close(window, cx))));
+    tx.try_send(Update::GamepadResult(snapshot.clone(), Err("写入失败".into())))
+        .unwrap();
+    w.run_until_parked();
+    click(w, "custom-name");
+    w.simulate_keystrokes("enter");
+    assert!(matches!(
+        commands.try_recv(),
+        Ok((11, GamepadCommand::Customize { id: 1, appearance: retry })) if retry == appearance
+    ));
+    snapshot.devices[0].name = "书房手柄".into();
+    snapshot.devices[0].alias = appearance.alias;
     tx.try_send(Update::GamepadResult(snapshot, Ok("已保存".into())))
         .unwrap();
+    click(w, "device-switcher");
+    click(w, "gamepad-device-3");
     click(w, "设备概览");
     assert!(w.debug_bounds("客厅").is_some());
     assert!(w.debug_bounds("已断开").is_some());
     click(w, "自定义");
-    click(w, "custom-save");
+    assert!(w.debug_bounds("custom-save").is_none());
+    assert!(w.debug_bounds("custom-cancel").is_none());
     assert!(commands.try_recv().is_err());
+}
+
+#[gpui::test]
+fn closing_waits_for_the_last_gamepad_image_change(cx: &mut TestAppContext) {
+    let (tx, rx) = async_channel::unbounded();
+    let (view, w, _) = setup_with_updates(cx, rx);
+    let (send, mut commands) = mpsc::channel(8);
+    w.update(|_, cx| view.update(cx, |ui, _| ui.gamepads.send = send));
+    let mut snapshot = devices();
+    snapshot.devices[2].image = Some(device_core::DeviceImage {
+        file:  format!("{}.png", "b".repeat(64)),
+        cover: false,
+    });
+    tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
+    click(w, "device-switcher");
+    click(w, "gamepad-device-3");
+    click(w, "自定义");
+    click(w, "custom-fit-segment-1");
+    click(w, "custom-fit-segment-0");
+    let (13, GamepadCommand::Customize { id: 3, appearance }) = commands.try_recv().unwrap() else {
+        panic!("应当保存裁切模式")
+    };
+    assert!(appearance.image.as_ref().unwrap().cover);
+    assert!(commands.try_recv().is_err());
+    w.update(|window, cx| assert!(!view.update(cx, |ui, cx| ui.request_close(window, cx))));
+    let mut first = snapshot.clone();
+    first.devices[2].image = appearance.image;
+    tx.try_send(Update::GamepadResult(first, Ok("已保存".into()))).unwrap();
+    w.run_until_parked();
+    assert_eq!(w.windows().len(), 1);
+    let (13, GamepadCommand::Customize { id: 3, appearance }) = commands.try_recv().unwrap() else {
+        panic!("切回完整显示后应当继续保存")
+    };
+    assert_eq!(appearance.image, snapshot.devices[2].image);
+    tx.try_send(Update::GamepadResult(snapshot, Ok("已保存".into())))
+        .unwrap();
+    w.run_until_parked();
+    assert!(w.windows().is_empty());
 }
 
 #[gpui::test]

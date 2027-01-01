@@ -176,7 +176,7 @@ impl Periph {
                         .size_full(),
                 )
                 .into_any_element(),
-            name: self.display_name(Device::Mouse, cx).into(),
+            name: self.display_name(Device::Mouse).into(),
             info: ProductCard::info(
                 if self.state.idle {
                     "HyperSpeed · 等待唤醒"

@@ -98,10 +98,11 @@ pub(super) fn gamepad_overview(ui: &Periph, pad: &Gamepad, compact: bool, cx: &C
         (_, Transport::Bluetooth) => "蓝牙 · 无线连接",
         (_, Transport::Unknown) => pad.transport.label(),
     };
+    let appearance = ui.appearance(Device::Gamepad(pad.id));
     ProductCard {
         compact,
         wordmark,
-        name: pad.alias.clone().unwrap_or_else(|| pad.default_name()).into(),
+        name: appearance.alias.unwrap_or_else(|| pad.default_name()).into(),
         info: ProductCard::info(info, pad.firmware.as_deref()),
         status: match BatteryView::gamepad(pad) {
             Some(battery) => battery.shortcut(BATTERY_PAGE, cx),
@@ -110,6 +111,6 @@ pub(super) fn gamepad_overview(ui: &Periph, pad: &Gamepad, compact: bool, cx: &C
         image: ui.device_photo(Device::Gamepad(pad.id), false),
         image_share: 0.39,
         image_max: size(px(304.), px(212.)),
-        illustration: pad.image.is_none() && !picture(pad).1,
+        illustration: appearance.image.is_none() && !picture(pad).1,
     }
 }

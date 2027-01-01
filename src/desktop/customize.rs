@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use device_core::{Appearance, DeviceImage};
@@ -17,82 +18,57 @@ use super::*;
 #[path = "../tests/desktop/customize.rs"]
 mod tests;
 
-struct Photo {
-    file:      String,
-    original:  Arc<Image>,
-    thumbnail: Vec<u8>,
-}
-
-impl Photo {
-    fn read(path: &Path) -> Result<Self> {
-        const LIMIT: u64 = 32 * 1024 * 1024;
-        let mut bytes = Vec::new();
-        fs::File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() <= LIMIT as usize, "图片不能超过 32 MB");
-        let (format, ext, kind) = match image::guess_format(&bytes) {
-            Ok(Format::Png) => (Format::Png, "png", ImageFormat::Png),
-            Ok(Format::Jpeg) => (Format::Jpeg, "jpg", ImageFormat::Jpeg),
-            Ok(Format::WebP) => (Format::WebP, "webp", ImageFormat::Webp),
-            _ => bail!("请选择 PNG、JPEG 或 WebP 图片"),
-        };
-        let mut decoder = ImageReader::with_format(Cursor::new(&bytes), format).into_decoder()?;
-        let (w, h) = decoder.dimensions();
-        ensure!(
-            w.max(h) <= 16384 && decoder.total_bytes() <= 128 * 1024 * 1024,
-            "图片尺寸过大"
-        );
-        let orientation = decoder.orientation()?;
-        let mut image = DynamicImage::from_decoder(decoder)?;
-        image.apply_orientation(orientation);
-        let mut thumbnail = Vec::new();
-        image
-            .thumbnail(84, 84)
-            .write_to(&mut Cursor::new(&mut thumbnail), Format::Png)?;
-        Ok(Self {
-            file: format!("{:x}.{ext}", Sha256::digest(&bytes)),
-            original: Arc::new(Image::from_bytes(kind, bytes)),
-            thumbnail,
-        })
+fn import_photo(path: &Path, dir: &Path) -> Result<String> {
+    const LIMIT: u64 = 32 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    fs::File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= LIMIT as usize, "图片不能超过 32 MB");
+    let (format, ext) = match image::guess_format(&bytes) {
+        Ok(Format::Png) => (Format::Png, "png"),
+        Ok(Format::Jpeg) => (Format::Jpeg, "jpg"),
+        Ok(Format::WebP) => (Format::WebP, "webp"),
+        _ => bail!("请选择 PNG、JPEG 或 WebP 图片"),
+    };
+    let mut decoder = ImageReader::with_format(Cursor::new(&bytes), format).into_decoder()?;
+    let (w, h) = decoder.dimensions();
+    ensure!(
+        w.max(h) <= 16384 && decoder.total_bytes() <= 128 * 1024 * 1024,
+        "图片尺寸过大"
+    );
+    let orientation = decoder.orientation()?;
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    let mut thumbnail = Vec::new();
+    image
+        .thumbnail(84, 84)
+        .write_to(&mut Cursor::new(&mut thumbnail), Format::Png)?;
+    let file = format!("{:x}.{ext}", Sha256::digest(&bytes));
+    fs::create_dir_all(dir)?;
+    let path = dir.join(&file);
+    for (target, bytes) in [(path.with_extension("thumb.png"), thumbnail), (path, bytes)] {
+        let tmp = target.with_extension("new");
+        fs::write(&tmp, bytes)?;
+        fs::rename(tmp, target)?;
     }
-
-    fn save(&self, dir: &Path) -> Result<()> {
-        fs::create_dir_all(dir)?;
-        let path = dir.join(&self.file);
-        for (target, bytes) in [
-            (path.with_extension("thumb.png"), self.thumbnail.as_slice()),
-            (path, self.original.bytes()),
-        ] {
-            let tmp = target.with_extension("new");
-            fs::write(&tmp, bytes)?;
-            fs::rename(tmp, target)?;
-        }
-        Ok(())
-    }
+    Ok(file)
 }
 
-struct Draft {
-    name:    Entity<InputState>,
-    image:   Option<DeviceImage>,
-    picked:  Option<Photo>,
-    picking: bool,
+struct NameEdit {
+    device:   Device,
+    input:    Entity<InputState>,
+    alias:    Option<String>,
+    debounce: Option<Task<()>>,
 }
 
-impl Draft {
-    fn value(&self, cx: &App) -> Appearance {
-        let text = self.name.read(cx).value();
-        let name = text.trim();
-        Appearance {
-            alias: (!name.is_empty()).then(|| name.to_owned()),
-            image: self.image.clone(),
-        }
-    }
-}
-
+#[derive(Default)]
 pub(super) struct Editor {
-    dir:    Option<PathBuf>,
-    saved:  Customizations,
-    error:  Option<String>,
-    drafts: HashMap<Device, Draft>,
+    dir:      Option<PathBuf>,
+    saved:    Customizations,
+    error:    Option<String>,
+    name:     Option<NameEdit>,
+    picking:  bool,
+    gamepads: HashMap<u64, Appearance>,
+    closing:  bool,
 }
 
 impl Editor {
@@ -111,16 +87,12 @@ impl Editor {
             dir,
             saved: result.unwrap_or_default(),
             error,
-            drafts: HashMap::new(),
+            ..Default::default()
         }
     }
 
-    pub(super) fn finish(&mut self, device: Device, message: String, window: &mut Window, cx: &mut Context<Periph>) {
-        self.drafts.remove(&device);
-        nyui::show_toast(window, cx, move || {
-            Toast::new("custom-saved", ToastKind::Success, message.clone())
-        });
-        cx.notify();
+    fn ready_to_close(&self) -> bool {
+        self.closing && self.gamepads.is_empty() && !self.picking
     }
 }
 
@@ -143,40 +115,42 @@ impl Periph {
         }
     }
 
-    fn saved_appearance(&self, device: Device) -> Appearance {
+    pub(super) fn appearance(&self, device: Device) -> Appearance {
         match device {
             Device::Mouse => self.custom.saved.mouse.clone(),
             Device::Keyboard => self.custom.saved.keyboard.clone(),
-            Device::Gamepad(id) => self
-                .gamepads
-                .get(id)
-                .map_or_else(Appearance::default, |pad| Appearance {
-                    alias: pad.alias.clone(),
-                    image: pad.image.clone(),
-                }),
+            Device::Gamepad(id) => self.custom.gamepads.get(&id).cloned().unwrap_or_else(|| {
+                self.gamepads
+                    .get(id)
+                    .map_or_else(Appearance::default, |pad| Appearance {
+                        alias: pad.alias.clone(),
+                        image: pad.image.clone(),
+                    })
+            }),
         }
     }
 
-    fn preview(&self, device: Device) -> Option<&Draft> {
-        self.custom
-            .drafts
-            .get(&device)
-            .filter(|_| self.device == device && self.customizing())
-    }
-
-    pub(super) fn display_name(&self, device: Device, cx: &App) -> String {
-        if let Some(draft) = self.preview(device) {
-            let value = draft.value(cx);
+    pub(super) fn display_name(&self, device: Device) -> String {
+        if let Some(edit) = &self.custom.name
+            && edit.device == device
+            && self.device == device
+            && self.customizing()
+        {
+            let value = Appearance {
+                alias: edit.alias.clone(),
+                image: None,
+            };
             if value.validate().is_ok() {
                 return value.alias.unwrap_or_else(|| self.default_name(device));
             }
         }
         if let Device::Gamepad(id) = device
+            && !self.custom.gamepads.contains_key(&id)
             && let Some(pad) = self.gamepads.get(id)
         {
             return pad.name.clone();
         }
-        self.saved_appearance(device)
+        self.appearance(device)
             .alias
             .unwrap_or_else(|| self.default_name(device))
     }
@@ -189,12 +163,8 @@ impl Periph {
             Device::Keyboard => self.keyboard.hero.clone(),
             Device::Gamepad(id) => gamepad::picture(self.gamepads.get(id).unwrap()).0,
         };
-        let preview = self.preview(device);
-        let image = match preview {
-            Some(draft) => draft.image.clone(),
-            None => self.saved_appearance(device).image,
-        };
-        let crop_mouse = device == Device::Mouse && !thumbnail && preview.is_none();
+        let image = self.appearance(device).image;
+        let crop_mouse = device == Device::Mouse && !thumbnail && !self.customizing();
         let default_fit = move || {
             if crop_mouse {
                 ObjectFit::Cover
@@ -210,9 +180,6 @@ impl Periph {
         } else {
             ObjectFit::Contain
         };
-        if let Some(photo) = preview.and_then(|d| d.picked.as_ref()) {
-            return img(photo.original.clone()).object_fit(fit);
-        }
         let Some(path) = self.custom.dir.as_ref().and_then(|dir| custom::image_path(dir, &image)) else {
             return img(fallback).object_fit(default_fit());
         };
@@ -227,14 +194,16 @@ impl Periph {
     fn pick_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let device = self.device;
         let Some(owner) = window_hwnd(window) else { return };
-        let Some(draft) = self.custom.drafts.get_mut(&device) else {
-            return;
-        };
-        draft.picking = true;
+        let dir = self.custom.dir.clone();
+        self.custom.picking = true;
         let (sender, receiver) = async_channel::bounded(1);
         std::thread::spawn(move || {
-            let result = pick(owner, FileKind::Image)
-                .and_then(|paths| paths.first().map(|path| Photo::read(Path::new(path))).transpose());
+            let result = pick(owner, FileKind::Image).and_then(|paths| {
+                paths
+                    .first()
+                    .map(|path| import_photo(Path::new(path), dir.as_deref().context("无法获取用户主目录")?))
+                    .transpose()
+            });
             let _ = sender.send_blocking(result);
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -244,23 +213,23 @@ impl Periph {
                 .context("文件选择器已关闭")
                 .and_then(|result| result);
             let _ = this.update_in(cx, |ui, window, cx| {
-                let Some(draft) = ui.custom.drafts.get_mut(&device) else {
-                    return;
-                };
-                draft.picking = false;
+                ui.custom.picking = false;
                 match result {
-                    Ok(Some(photo)) => {
-                        draft.image = Some(DeviceImage {
-                            file:  photo.file.clone(),
-                            cover: draft.image.as_ref().is_some_and(|image| image.cover),
-                        });
-                        draft.picked = Some(photo);
+                    Ok(Some(file)) => {
+                        let mut value = ui.appearance(device);
+                        let cover = value.image.is_some_and(|image| image.cover);
+                        value.image = Some(DeviceImage { file, cover });
+                        ui.save_custom(device, value, window, cx);
                     },
                     Ok(None) => {},
-                    Err(e) => nyui::show_toast(window, cx, move || {
-                        Toast::new("custom-pick-error", ToastKind::Error, format!("无法载入图片。{e:#}"))
-                    }),
+                    Err(e) => {
+                        ui.custom.closing = false;
+                        nyui::show_toast(window, cx, move || {
+                            Toast::new("custom-pick-error", ToastKind::Error, format!("无法载入图片。{e:#}"))
+                        });
+                    },
                 }
+                ui.finish_custom_close(window);
                 cx.notify();
             });
         })
@@ -268,133 +237,189 @@ impl Periph {
         cx.notify();
     }
 
-    fn custom_busy(&self) -> bool {
-        if self.custom.drafts.get(&self.device).is_some_and(|d| d.picking) {
-            return true;
+    fn save_custom(&mut self, device: Device, value: Appearance, window: &mut Window, cx: &mut Context<Self>) {
+        if value.validate().is_err() || value == self.appearance(device) {
+            return;
         }
-        match self.device {
-            Device::Gamepad(id) => self.gamepads.pending.is_some() || self.gamepads.get(id).is_none_or(|p| p.temporary),
-            _ => self.custom.error.is_some(),
+        if let Device::Gamepad(id) = device {
+            self.custom.gamepads.insert(id, value);
+            self.send_custom_changes(window, cx);
+        } else if self.custom.error.is_none() {
+            let mut next = self.custom.saved.clone();
+            if device == Device::Mouse {
+                next.mouse = value;
+            } else {
+                next.keyboard = value;
+            }
+            match self
+                .custom
+                .dir
+                .as_deref()
+                .context("无法获取用户主目录")
+                .and_then(|dir| next.save(dir))
+            {
+                Ok(()) => self.custom.saved = next,
+                Err(e) => {
+                    self.custom.closing = false;
+                    nyui::show_toast(window, cx, move || {
+                        Toast::new("custom-error", ToastKind::Error, format!("保存失败。{e:#}"))
+                    });
+                },
+            }
         }
+        cx.notify();
     }
 
-    fn save_custom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let device = self.device;
-        if !self.customizing() {
-            return;
-        }
-        let Some(draft) = self.custom.drafts.get(&device) else {
-            return;
-        };
-        let appearance = draft.value(cx);
-        if self.custom_busy() || appearance.validate().is_err() || appearance == self.saved_appearance(device) {
-            return;
-        }
-        let save = || -> Result<()> {
-            let dir = self.custom.dir.as_deref();
-            if let Some(photo) = self.custom.drafts.get(&device).and_then(|d| d.picked.as_ref()) {
-                photo
-                    .save(dir.context("无法获取用户主目录")?)
-                    .context("无法保存设备图片")?;
+    fn send_custom_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while self.gamepads.pending.is_none()
+            && let Some((&id, value)) = self.custom.gamepads.iter().next()
+        {
+            if let Some(pad) = self.gamepads.get(id).filter(|p| !p.temporary) {
+                if pad.alias == value.alias && pad.image == value.image {
+                    self.custom.gamepads.remove(&id);
+                    continue;
+                }
+                let command = GamepadCommand::Customize {
+                    id,
+                    appearance: value.clone(),
+                };
+                self.gamepads.submit(pad.generation, command, cx);
+                if self.gamepads.pending.is_some() {
+                    break;
+                }
             }
-            match device {
-                Device::Gamepad(id) => {
-                    let pad = self.gamepads.get(id).context("手柄已断开")?;
-                    self.gamepads
-                        .submit(pad.generation, GamepadCommand::Customize { id, appearance }, cx);
-                },
-                Device::Keyboard | Device::Mouse => {
-                    let mut next = self.custom.saved.clone();
-                    if device == Device::Mouse {
-                        next.mouse = appearance;
-                    } else {
-                        next.keyboard = appearance;
-                    }
-                    next.save(dir.context("无法获取用户主目录")?)?;
-                    self.custom.saved = next;
-                    self.custom.finish(device, "自定义设置已保存".into(), window, cx);
-                },
-            }
-            Ok(())
-        };
-        if let Err(e) = save() {
-            nyui::show_toast(window, cx, move || {
-                Toast::new("custom-error", ToastKind::Error, format!("保存失败。{e:#}"))
+            self.custom.gamepads.remove(&id);
+            self.custom.closing = false;
+            nyui::show_toast(window, cx, || {
+                Toast::new("custom-error", ToastKind::Error, "手柄暂不可用，未能保存自定义设置")
             });
         }
     }
 
-    pub(super) fn customize_page(
+    pub(super) fn custom_reply(
         &mut self,
-        actions: &mut Option<AnyElement>,
-        compact: bool,
+        command: &GamepadCommand,
+        success: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) {
+        if let GamepadCommand::Customize { id, appearance } = command
+            && self.custom.gamepads.get(id) == Some(appearance)
+        {
+            self.custom.gamepads.remove(id);
+        }
+        if !success {
+            self.custom.closing = false;
+        }
+        self.send_custom_changes(window, cx);
+        self.finish_custom_close(window);
+    }
+
+    fn save_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(edit) = &mut self.custom.name {
+            edit.debounce = None;
+            let device = edit.device;
+            let alias = edit.alias.clone();
+            let mut value = self.appearance(device);
+            value.alias = alias;
+            self.save_custom(device, value, window, cx);
+        }
+    }
+
+    pub(super) fn leave_custom_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.custom.name.as_ref().is_some_and(|edit| edit.debounce.is_some()) {
+            self.save_name(window, cx);
+        }
+        self.custom.name = None;
+    }
+
+    pub(super) fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.custom.closing = true;
+        if self.custom.name.as_ref().is_some_and(|edit| edit.debounce.is_some()) {
+            self.save_name(window, cx);
+        }
+        self.custom.ready_to_close()
+    }
+
+    fn finish_custom_close(&mut self, window: &mut Window) {
+        if self.custom.ready_to_close() {
+            window.remove_window();
+        }
+    }
+
+    pub(super) fn customize_page(&mut self, compact: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let device = self.device;
         if let Device::Gamepad(id) = device
             && self.gamepads.get(id).is_none()
         {
             return column().mt(px(60.)).child(EmptyState::new("手柄已断开"));
         }
-        let saved = self.saved_appearance(device);
+        let mut value = self.appearance(device);
         let default = self.default_name(device);
-        let draft = self.custom.drafts.entry(device).or_insert_with(|| {
-            let name = cx.new(|cx| {
+        if self.custom.name.as_ref().is_some_and(|edit| edit.device != device) {
+            self.custom.name = None;
+        }
+        let edit = self.custom.name.get_or_insert_with(|| {
+            let input = cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder(default.clone())
-                    .default_value(saved.alias.clone().unwrap_or_default())
+                    .default_value(value.alias.clone().unwrap_or_default())
             });
-            cx.subscribe_in(
-                &name,
-                window,
-                move |ui, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => cx.notify(),
-                    InputEvent::PressEnter { .. } if ui.device == device => ui.save_custom(window, cx),
+            cx.subscribe_in(&input, window, |ui, input, event: &InputEvent, window, cx| {
+                let Some(edit) = ui.custom.name.as_mut().filter(|edit| edit.input == *input) else {
+                    return;
+                };
+                match event {
+                    InputEvent::Change => {
+                        // 只记录已提交的文字，定时保存时输入法可能正在组合下一个字。
+                        let text = input.read(cx).value();
+                        let name = text.trim();
+                        edit.alias = (!name.is_empty()).then(|| name.to_owned());
+                        edit.debounce = Some(cx.spawn_in(window, async move |this, cx| {
+                            cx.background_executor().timer(Duration::from_millis(350)).await;
+                            let _ = this.update_in(cx, |ui, window, cx| ui.save_name(window, cx));
+                        }));
+                        cx.notify();
+                    },
+                    InputEvent::PressEnter { .. } | InputEvent::Blur => ui.save_name(window, cx),
                     _ => {},
-                },
-            )
+                }
+            })
             .detach();
-            Draft {
-                name,
-                image: saved.image.clone(),
-                picked: None,
-                picking: false,
+            NameEdit {
+                device,
+                input,
+                alias: value.alias.clone(),
+                debounce: None,
             }
         });
-        let name = draft.name.clone();
-        let value = draft.value(cx);
-        let dirty = value != saved;
-        let busy = self.custom_busy();
+        value.alias.clone_from(&edit.alias);
+        let busy = self.custom.picking
+            || self.custom.closing
+            || match device {
+                Device::Gamepad(id) => {
+                    self.gamepads.get(id).is_none_or(|p| p.temporary)
+                        || matches!(
+                            self.gamepads.pending,
+                            Some(GamepadCommand::Link { .. } | GamepadCommand::Unlink { .. })
+                        )
+                },
+                _ => self.custom.error.is_some(),
+            };
         let error = value.validate().err();
         let custom = value.image.is_some();
         let cover = value.image.as_ref().is_some_and(|img| img.cover);
         let theme = ThemeManager::current(cx);
         let c = theme.colors;
-        *actions = Some(
-            row()
-                .gap(px(8.))
-                .child(
-                    action_button("custom-cancel", "取消")
-                        .disabled(!dirty || busy)
-                        .on_click(cx.listener(move |ui, _, _, cx| {
-                            ui.custom.drafts.remove(&device);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    primary_button("custom-save", "保存")
-                        .disabled(!dirty || busy || error.is_some())
-                        .on_click(cx.listener(|ui, _, window, cx| ui.save_custom(window, cx))),
-                )
-                .into_any_element(),
-        );
         let count = value.alias.as_deref().unwrap_or_default().chars().count();
-        let input = TextInput::new(&name).disabled(busy).invalid(error.is_some()).trailing(
-            hint(format!("{count}/32"), cx)
-                .font_family(theme.typography.mono_family.clone())
-                .when(error.is_some(), |el| el.text_color(c.danger)),
-        );
+        let input = TextInput::new(&edit.input)
+            .disabled(busy)
+            .invalid(error.is_some())
+            .trailing(
+                hint(format!("{count}/32"), cx)
+                    .font_family(theme.typography.mono_family.clone())
+                    .when(error.is_some(), |el| el.text_color(c.danger)),
+            );
         let help = match error {
             Some(error) => hint(error.to_string(), cx).text_color(c.danger),
             None => row()
@@ -431,10 +456,11 @@ impl Periph {
             .rounded(px(8.))
             .options([("完整显示", false), ("填充裁切", true)])
             .disabled(busy || !custom)
-            .on_change(cx.listener(move |ui, &cover, _, cx| {
-                if let Some(image) = ui.custom.drafts.get_mut(&device).and_then(|draft| draft.image.as_mut()) {
+            .on_change(cx.listener(move |ui, &cover, window, cx| {
+                let mut value = ui.appearance(device);
+                if let Some(image) = &mut value.image {
                     image.cover = cover;
-                    cx.notify();
+                    ui.save_custom(device, value, window, cx);
                 }
             }));
         let controls = row().justify_between().gap(px(12.)).flex_wrap().child(fit).child(
@@ -444,12 +470,10 @@ impl Periph {
                     action_button("custom-reset", "恢复默认")
                         .icon(IconName::RotateCcw)
                         .disabled(!custom || busy)
-                        .on_click(cx.listener(move |ui, _, _, cx| {
-                            if let Some(draft) = ui.custom.drafts.get_mut(&device) {
-                                draft.image = None;
-                                draft.picked = None;
-                                cx.notify();
-                            }
+                        .on_click(cx.listener(move |ui, _, window, cx| {
+                            let mut value = ui.appearance(device);
+                            value.image = None;
+                            ui.save_custom(device, value, window, cx);
                         })),
                 )
                 .child(

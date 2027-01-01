@@ -133,6 +133,7 @@ impl Periph {
         if let Some(result) = result
             && let Some(pending) = pads.pending.take()
         {
+            self.custom_reply(&pending, result.is_ok(), window, cx);
             match (pending, result) {
                 (_, Err(error)) => {
                     nyui::show_toast(window, cx, move || {
@@ -142,12 +143,10 @@ impl Periph {
                 (GamepadCommand::Link { id, target }, Ok(_)) if self.device == Device::Gamepad(id) => {
                     self.device = Device::Gamepad(target);
                 },
-                (GamepadCommand::Customize { id, .. }, Ok(message)) => {
-                    self.custom.finish(Device::Gamepad(id), message, window, cx);
-                },
                 _ => {},
             }
         }
+        let pads = &mut self.gamepads;
         if let Device::Gamepad(id) = self.device
             && let Some(merged) = pads.snapshot.devices.iter().find(|p| p.merged_from == Some(id))
         {

@@ -324,10 +324,6 @@ fn main() -> std::io::Result<()> {
             };
             nyui::open_window(options, cx, move |window, cx| {
                 apply_after_open(restored, window, cx);
-                window.on_window_should_close(cx, |window, cx| {
-                    placement::save(window, cx);
-                    true
-                });
                 let background = background();
                 cx.new(|cx| {
                     Periph::new(

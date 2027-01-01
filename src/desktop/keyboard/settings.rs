@@ -40,7 +40,7 @@ impl Periph {
                 .aspect_ratio(30.5937 / 10.3127)
                 .text_color(rgb(ATK_ORANGE))
                 .into_any_element(),
-            name: self.display_name(Device::Keyboard, cx).into(),
+            name: self.display_name(Device::Keyboard).into(),
             info: format!("USB · 有线连接 · 固件 v{firmware}").into(),
             status: ProductCard::connection(&keyboard.snapshot.connection, cx),
             image: self.device_photo(Device::Keyboard, false),
