@@ -430,10 +430,18 @@ impl Drop for Reader {
 
 #[derive(Default)]
 pub struct Monitor {
-    readers: BTreeMap<u64, Reader>,
+    readers:    BTreeMap<u64, Reader>,
+    background: bool,
 }
 
 impl Monitor {
+    pub fn for_cli() -> Self {
+        Self {
+            background: true,
+            ..Self::default()
+        }
+    }
+
     pub fn sync(&mut self, devices: &[Gamepad]) {
         self.readers.retain(|&id, reader| {
             reader.state.lock().unwrap().error.is_none()
@@ -441,6 +449,7 @@ impl Monitor {
                     .iter()
                     .any(|p| p.id == id && p.generation == reader.generation && p.connection == Connection::Online)
         });
+        let background = self.background;
         for pad in devices.iter().filter(|p| p.connection == Connection::Online) {
             self.readers.entry(pad.id).or_insert_with(|| {
                 let pad = pad.clone();
@@ -456,7 +465,7 @@ impl Monitor {
                     let result = if pad.model.is_sony() {
                         dualsense::monitor(&pad.path, pad.transport, &stop, emit)
                     } else {
-                        xbox::monitor(&pad, &stop, emit)
+                        xbox::monitor(&pad, &stop, background, emit)
                     };
                     if let Err(error) = result {
                         *state.lock().unwrap() = Reading {

@@ -56,6 +56,8 @@ struct GameInputTable {
     unregister:      unsafe extern "system" fn(Raw, u64) -> bool,
     dispatcher:      usize,
     find:            unsafe extern "system" fn(Raw, *const DeviceId, *mut Option<Device>) -> HRESULT,
+    find_path:       usize,
+    background:      unsafe extern "system" fn(Raw, bool),
 }
 
 #[derive(Clone)]
@@ -357,7 +359,7 @@ fn select(pad: &Gamepad, devices: &HashMap<DeviceId, Endpoint>) -> Result<Option
     Ok(id)
 }
 
-pub(super) fn monitor(pad: &Gamepad, stop: &AtomicBool, mut emit: impl FnMut(Input)) -> Result<()> {
+pub(super) fn monitor(pad: &Gamepad, stop: &AtomicBool, background: bool, mut emit: impl FnMut(Input)) -> Result<()> {
     let input = match GameInput::open() {
         Ok(input) => input,
         Err(error) => {
@@ -422,6 +424,10 @@ pub(super) fn monitor(pad: &Gamepad, stop: &AtomicBool, mut emit: impl FnMut(Inp
         .ok()
         .context("获取 Xbox 输入源失败")?;
     let device = device.context("Xbox 手柄已断开")?;
+    // 终端窗口属于宿主进程。枚举后再启用后台读取，让 CLI 首帧反映手柄当前状态。
+    if background {
+        unsafe { (api.background)(input.as_raw(), true) };
+    }
     let mut info = GamepadInfo::default();
     ensure!(
         unsafe { (device.vtable().gamepad_info)(device.as_raw(), &mut info) },

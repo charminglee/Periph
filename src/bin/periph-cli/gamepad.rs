@@ -46,7 +46,7 @@ pub(super) async fn run(args: &[&str]) -> Result<()> {
     }
     let Some(seconds) = duration else { return Ok(()) };
     ensure!(!devices.is_empty(), "没有在线手柄");
-    let mut monitor = Monitor::default();
+    let mut monitor = Monitor::for_cli();
     monitor.sync(&devices);
     let start = Instant::now();
     let mut previous = std::collections::BTreeMap::new();

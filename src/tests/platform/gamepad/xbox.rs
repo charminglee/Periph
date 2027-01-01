@@ -10,6 +10,7 @@ fn gameinput_v4_method_offsets_match_sdk() {
     assert_eq!(offset_of!(GameInputTable, register_device), 8 * slot);
     assert_eq!(offset_of!(GameInputTable, unregister), 9 * slot);
     assert_eq!(offset_of!(GameInputTable, find), 11 * slot);
+    assert_eq!(offset_of!(GameInputTable, background), 13 * slot);
     assert_eq!(offset_of!(DeviceTable, vendor), 3 * slot);
     assert_eq!(offset_of!(DeviceTable, product), 4 * slot);
     assert_eq!(offset_of!(DeviceTable, id), 9 * slot);
