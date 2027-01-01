@@ -84,25 +84,129 @@ fn labels_with_pads(devices: &[Snapshot], keyboard: &KeyboardSnapshot, pads: &[G
 }
 
 #[test]
-fn gamepad_rows_count_each_controller_and_keep_its_edition_when_disconnected() {
+fn gamepad_cards_count_each_controller_and_keep_its_edition_when_disconnected() {
     let mut pads = [
-        "DualSense 《原神》限定版",
-        "DualSense",
-        "Xbox Series X|S",
-        "Xbox Series X|S 2",
+        ("DualSense 《原神》限定版", Model::DualSense, Transport::Usb),
+        ("DualSense", Model::DualSense, Transport::Bluetooth),
+        ("Xbox Series X|S", Model::XboxSeries, Transport::Usb),
+        ("Xbox Series X|S 2", Model::XboxSeries, Transport::Bluetooth),
     ]
-    .map(|name| Gamepad {
+    .map(|(name, model, transport)| Gamepad {
+        model,
+        transport,
         name: name.into(),
         connection: Connection::Online,
         ..Default::default()
     });
+    pads[0].color_code = Some("ZE".into());
     let labels = labels_with_pads(&[mouse(80)], &keyboard::snapshot(), &pads);
     assert!(labels.iter().any(|t| t.content == "6/6 在线"));
+    let names: Vec<_> = labels.iter().map(|t| t.content.as_str()).collect();
+    assert!(names.ends_with(&[
+        "PlayStation",
+        "·",
+        "USB · 有线连接",
+        "DualSense 《原神》限定版",
+        "PlayStation",
+        "·",
+        "蓝牙 · 无线连接",
+        "DualSense",
+        "XBOX",
+        "·",
+        "USB · 有线连接",
+        "Xbox Series X|S",
+        "XBOX",
+        "·",
+        "蓝牙 · 无线连接",
+        "Xbox Series X|S 2",
+    ]));
     pads[0].connection = Connection::Missing;
     let labels = labels_with_pads(&[mouse(80)], &keyboard::snapshot(), &pads);
     assert!(labels.iter().any(|t| t.content == "5/6 在线"));
+    let brand = labels.iter().position(|t| t.content == "PlayStation").unwrap();
+    assert_eq!(labels[brand].color, theme_tokens().colors.control_thumb);
+    assert_eq!(labels[brand + 2].content, "离线");
+    let name = labels.iter().find(|t| t.content == vendor_atk::MODEL).unwrap();
     for pad in &pads {
-        assert!(labels.iter().any(|t| t.content == pad.name));
+        let label = labels.iter().find(|t| t.content == pad.name).unwrap();
+        assert_eq!(label.style, name.style);
+    }
+}
+
+#[test]
+fn gamepad_thumbnail_depends_on_model_and_color_even_when_offline() {
+    let theme = theme_tokens();
+    let mut pad = Gamepad {
+        name: "一号".into(),
+        connection: Connection::Missing,
+        ..Default::default()
+    };
+    let standard = gamepad_card(&theme, &pad);
+    pad.color_code = Some("ZZ".into());
+    assert_eq!(gamepad_card(&theme, &pad), standard);
+    pad.color_code = Some("ZE".into());
+    assert_ne!(gamepad_card(&theme, &pad), standard);
+    pad.model = Model::XboxSeries;
+    let series = gamepad_card(&theme, &pad);
+    pad.color_code = None;
+    assert_eq!(gamepad_card(&theme, &pad), series);
+    pad.model = Model::XboxElite2;
+    let elite = gamepad_card(&theme, &pad);
+    assert_ne!(elite, series);
+    pad.model = Model::XboxOneS;
+    let one = gamepad_card(&theme, &pad);
+    assert_ne!(one, series);
+    assert_ne!(one, elite);
+}
+
+#[test]
+fn gamepads_share_the_keyboard_header_and_render_their_own_thumbnails() {
+    let mut renderer = Renderer::new().unwrap();
+    for (id, bytes) in THUMBNAILS {
+        renderer.load_image(id, bytes).unwrap();
+    }
+    for (_, id, bytes) in gamepad_thumbnails() {
+        renderer.load_image(id, bytes).unwrap();
+    }
+    let pads = [
+        Gamepad {
+            name: "DualSense 《原神》限定版".into(),
+            color_code: Some("ZE".into()),
+            transport: Transport::Usb,
+            connection: Connection::Online,
+            ..Default::default()
+        },
+        Gamepad {
+            name: "Xbox Series X|S".into(),
+            model: Model::XboxSeries,
+            transport: Transport::Bluetooth,
+            connection: Connection::Online,
+            ..Default::default()
+        },
+    ];
+    let root = panel(&theme_tokens(), &[mouse(80)], &keyboard::snapshot(), &pads);
+    let size = Size::new(800., 800.);
+    let tree = layout(&root, size, |t, _| Ok(Size::new(40., t.style.line_height))).unwrap();
+    let icons: Vec<_> = tree
+        .layers
+        .iter()
+        .map(|layer| layer.bounds)
+        .filter(|r| r.width == 28. && r.height == 28.)
+        .collect();
+    assert_eq!(icons.len(), 4);
+    assert!(icons.iter().all(|r| r.x == icons[0].x));
+    assert_eq!(icons[3].y - icons[2].y, 70.);
+    for dpi in [96, 120, 144] {
+        let frame = renderer.render(&root, size, dpi, Default::default()).unwrap();
+        let scale = |dip: f32| (dip * dpi as f32 / 96.).round() as i32 + frame.shadow_pad_px;
+        let pixel = |x, y| {
+            let i = ((scale(y) * frame.width_px + scale(x)) * 4) as usize;
+            &frame.bgra[i..i + 4]
+        };
+        let sample = |r: Rect| pixel(r.x + 14., r.y + 9.);
+        assert_ne!(sample(icons[2]), &[17, 17, 17, 255]);
+        assert_ne!(sample(icons[3]), &[17, 17, 17, 255]);
+        assert_ne!(sample(icons[2]), sample(icons[3]));
     }
 }
 

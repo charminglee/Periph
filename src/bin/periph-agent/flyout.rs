@@ -1,7 +1,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use device_core::gamepad::{Gamepad, GamepadSnapshot};
+use device_core::gamepad::{Gamepad, GamepadSnapshot, Model, Transport};
 use device_core::keyboard::KeyboardSnapshot;
 use device_core::{Connection, Snapshot};
 use nyui_lite::presets::TrayFlyout;
@@ -19,6 +19,7 @@ const MOUSE: ImageId = ImageId(1);
 const MOUSE_OFFLINE: ImageId = ImageId(2);
 const KEYBOARD: ImageId = ImageId(3);
 const KEYBOARD_OFFLINE: ImageId = ImageId(4);
+const GAMEPAD_THUMBNAILS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/gamepad-thumbnails.rs"));
 const THUMBNAILS: [(ImageId, &[u8]); 4] = [
     (MOUSE, include_bytes!("../../../assets/phantom-w-tray.png")),
     (
@@ -33,6 +34,13 @@ const THUMBNAILS: [(ImageId, &[u8]); 4] = [
 ];
 const FILL: Length = Length::Fill(1.);
 
+fn gamepad_thumbnails() -> impl Iterator<Item=(&'static str, ImageId, &'static [u8])> {
+    GAMEPAD_THUMBNAILS
+        .iter()
+        .enumerate()
+        .map(|(i, &(name, data))| (name, ImageId((THUMBNAILS.len() + 1 + i) as u64), data))
+}
+
 pub(super) struct Flyout {
     window:   TrayFlyout,
     theme:    ThemeTokens,
@@ -43,6 +51,9 @@ impl Flyout {
     pub(super) fn new() -> io::Result<Self> {
         let mut window = TrayFlyout::new()?;
         for (id, bytes) in THUMBNAILS {
+            window.load_image(id, bytes)?;
+        }
+        for (_, id, bytes) in gamepad_thumbnails() {
             window.load_image(id, bytes)?;
         }
         Ok(Self {
@@ -190,25 +201,7 @@ fn panel(theme: &ThemeTokens, devices: &[Snapshot], keyboard: &KeyboardSnapshot,
                 .gap(8.)
                 .children(sorted.into_iter().map(|s| mouse_card(theme, s)))
                 .child(keyboard_card(theme, keyboard))
-                .children(pads.iter().map(|pad| {
-                    let connected = pad.connection == Connection::Online;
-                    let label = if connected { pad.transport.label() } else { "离线" };
-                    let color = if connected { c.text } else { c.control_thumb };
-                    card(theme).width(FILL).padding(13., 9.).child(
-                        Node::row()
-                            .width(FILL)
-                            .align(Align::Start, Align::Center)
-                            .gap(6.)
-                            .child(
-                                Text::new(theme, &pad.name)
-                                    .style(theme.typography.caption)
-                                    .color(color)
-                                    .node()
-                                    .width(FILL),
-                            )
-                            .child(mono(theme, label).color(c.control_thumb).node()),
-                    )
-                })),
+                .children(pads.iter().map(|pad| gamepad_card(theme, pad))),
         )
 }
 
@@ -385,6 +378,44 @@ fn keyboard_card(theme: &ThemeTokens, state: &KeyboardSnapshot) -> Node {
         tags = tags.child(tag);
     }
     device_card(theme).child(title).child(tags)
+}
+
+fn gamepad_card(theme: &ThemeTokens, pad: &Gamepad) -> Node {
+    let image = match pad.model {
+        Model::DualSense => &format!("dualsense-{}", pad.color_code.as_deref().unwrap_or("00")),
+        Model::XboxSeries => "xbox-series",
+        Model::XboxOneS => "xbox-one-s",
+        Model::XboxElite2 => "xbox-elite-2",
+    };
+    let (_, thumbnail, _) = gamepad_thumbnails()
+        .find(|(name, _, _)| name.eq_ignore_ascii_case(image))
+        .or_else(|| gamepad_thumbnails().find(|(name, _, _)| *name == "dualsense-00"))
+        .expect("缺少手柄默认缩略图");
+    let (brand, color) = if pad.model.is_sony() {
+        ("PlayStation", Color::rgb(0x88B9FF))
+    } else {
+        ("XBOX", Color::rgb(0x79C745))
+    };
+    let connection = match (&pad.connection, pad.transport) {
+        (Connection::Missing, _) => "离线",
+        (Connection::Unresponsive, _) => "暂不可用",
+        (_, Transport::Usb) => "USB · 有线连接",
+        (_, Transport::Bluetooth) => "蓝牙 · 无线连接",
+        (_, Transport::Unknown) => pad.transport.label(),
+    };
+    let (color, opacity) = if pad.connection == Connection::Online {
+        (color, 1.)
+    } else {
+        (theme.colors.control_thumb, 0.3)
+    };
+    device_card(theme).child(device_title(
+        theme,
+        brand,
+        color,
+        connection,
+        &pad.name,
+        (thumbnail, opacity),
+    ))
 }
 
 fn pill(theme: &ThemeTokens, text: impl Into<String>) -> Node {

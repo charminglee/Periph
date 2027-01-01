@@ -5307,6 +5307,7 @@ dependencies = [
  "device-core",
  "getrandom 0.3.4",
  "hidapi",
+ "image",
  "jiff 1.1.1",
  "muda",
  "nyui",
