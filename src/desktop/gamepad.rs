@@ -217,25 +217,25 @@ impl Periph {
             return page.child(overview::gamepad_overview(pad, compact, cx));
         }
         *actions = self.gamepad_link_action(pad, cx);
-        let reading = pads.readings.get(&id);
-        let Some(input) = reading.and_then(|r| r.input) else {
-            let message = if pad.connection != Connection::Online {
-                "请通过 USB 或蓝牙重新连接手柄"
-            } else if !window.is_window_active() {
-                "窗口失焦，已暂停检测"
-            } else {
-                reading.and_then(|r| r.error.as_deref()).unwrap_or("等待读取手柄输入")
-            };
-            return page.child(column().mt(px(60.)).child(EmptyState::new(message.to_owned())));
+        let active = window.is_window_active();
+        let reading = pads.readings.get(&id).filter(|_| active);
+        let error = if pad.connection != Connection::Online {
+            Some("请通过 USB 或蓝牙重新连接手柄")
+        } else {
+            reading.and_then(|r| r.error.as_deref())
         };
+        if let Some(message) = error {
+            return page.child(column().mt(px(60.)).child(EmptyState::new(message.to_owned())));
+        }
+        let input = reading.and_then(|r| r.input);
         let theme = ThemeManager::current(cx);
         let c = theme.colors;
         let mono = &theme.typography.mono_family;
         let small = compact || window.viewport_size().height < px(690.);
         let unit = px(if small { 34. } else { 42. });
         let cap = |key: Key| {
-            let supported = input.supported & key.bit() != 0;
-            let held = supported && input.buttons & key.bit() != 0;
+            let supported = input.is_none_or(|data| data.supported & key.bit() != 0);
+            let held = supported && input.is_some_and(|data| data.buttons & key.bit() != 0);
             row()
                 .justify_center()
                 .h(px(28.))
@@ -247,7 +247,13 @@ impl Periph {
                 .text_color(if held { c.on_accent } else { c.text })
                 .font_weight(FontWeight::MEDIUM)
                 .when(!supported, |el| el.opacity(0.45).border_dashed())
-                .when(held, |el| el.debug_selector(|| format!("gamepad-held-{key:?}")))
+                .debug_selector(|| {
+                    if held {
+                        format!("gamepad-held-{key:?}")
+                    } else {
+                        format!("gamepad-key-{key:?}")
+                    }
+                })
                 .child(key.label(pad.model))
         };
         let diamond = |keys: [Key; 4], round: bool| {
@@ -266,8 +272,15 @@ impl Periph {
                 }))
         };
         let group = |keys: &[Key]| row().gap(px(8.)).children(keys.iter().copied().map(cap));
-        let recent = reading.and_then(|r| r.last).map_or("—", |key| key.label(pad.model));
-        let keys = section("按键").action(hint(format!("最近按下  {recent}"), cx)).child(
+        let summary = if !active {
+            hint("已暂停检测", cx).debug_selector(|| "gamepad-paused".to_owned())
+        } else if input.is_none() {
+            hint("等待读取手柄输入", cx)
+        } else {
+            let recent = reading.and_then(|r| r.last).map_or("—", |key| key.label(pad.model));
+            hint(format!("最近按下  {recent}"), cx)
+        };
+        let keys = section("按键").action(summary).child(
             row()
                 .justify_between()
                 .px(if small { px(12.) } else { px(32.) })
@@ -288,6 +301,7 @@ impl Periph {
                 )
                 .child(diamond([Key::North, Key::West, Key::East, Key::South], true)),
         );
+        let input = input.unwrap_or_default();
         let sides = [
             ("左摇杆", input.left, Key::L3, Key::L2, input.triggers[0]),
             ("右摇杆", input.right, Key::R3, Key::R2, input.triggers[1]),

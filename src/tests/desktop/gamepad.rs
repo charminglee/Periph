@@ -395,19 +395,31 @@ fn readings_are_isolated_and_cleared_on_disconnect_focus_loss_and_exit(cx: &mut 
     });
     click(w, "device-switcher");
     click(w, "gamepad-device-1");
-    assert!(w.debug_bounds("gamepad-held-East").is_some());
+    let east = w.debug_bounds("gamepad-held-East").unwrap();
+    let axes = ["gamepad-key-L3", "gamepad-key-R3", "gamepad-key-L2", "gamepad-key-R2"];
+    let bounds = axes.map(|key| w.debug_bounds(key).unwrap());
     w.deactivate_window();
+    w.run_until_parked();
+    assert!(w.debug_bounds("gamepad-paused").is_some());
+    assert!(w.debug_bounds("gamepad-held-East").is_none());
+    assert_eq!(w.debug_bounds("gamepad-key-East"), Some(east));
+    assert_eq!(axes.map(|key| w.debug_bounds(key).unwrap()), bounds);
     w.update(|window, cx| {
         assert!(view.read(cx).gamepads.readings.is_empty());
         window.activate_window();
     });
     w.run_until_parked();
+    assert!(w.debug_bounds("gamepad-paused").is_none());
+    assert_eq!(w.debug_bounds("gamepad-key-East"), Some(east));
+    assert_eq!(axes.map(|key| w.debug_bounds(key).unwrap()), bounds);
     w.update(|_, cx| {
         view.update(cx, |ui, cx| {
             ui.gamepads.readings.insert(1, frame(Key::East.bit()));
             cx.notify();
         });
     });
+    w.run_until_parked();
+    assert_eq!(w.debug_bounds("gamepad-held-East"), Some(east));
     click(w, "device-switcher");
     click(w, "keyboard-device");
     w.update(|_, cx| {
