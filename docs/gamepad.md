@@ -1,0 +1,159 @@
+# Xbox 与 DualSense 手柄识别和只读输入检测方案
+
+**同一型号只适配一次。** 接入另一只同款手柄时，Periph 自动复用识别规则、输入解析和测试页面。新手柄无需登记序列号或手工配置即可查看输入。两只 Xbox 和两只 DualSense（DS5）是首批验收设备，程序按实际连接动态列出手柄，不预设品牌数量或四个固定槽位。
+
+支持 USB 数据线和蓝牙混接。每只手柄独立显示连接方式、当前按下的键、双摇杆位置与按压状态、左右扳机行程。拔掉一只，其他手柄的输入不受影响。
+
+**只读边界**　Periph 共享读取设备数据，保留原有游戏和 Steam 的输入行为。不拦截、屏蔽、重映射或模拟输入，不联动宏，不创建虚拟手柄，不安装驱动，不改配对、灯光、震动或自适应扳机。下文的「关联」只用于认回同一只手柄。
+
+**建议架构**　后台用 Windows 即插即用设备树（PnP）识别连接。桌面端打开「手柄测试」时，Xbox 用 GameInput v4，DualSense 直接读 HID 输入报告。高频输入留在桌面进程，托盘只显示设备状态。
+
+## 型号、实体和连接
+
+| 层次 | 如何区分 | 保存什么 |
+| --- | --- | --- |
+| 型号 | 每款一个固定的 `model_id` | 只读的型号定义，包含各连接方式的匹配规则、身份读取方法、输入解析方式和按键标记。所有同款手柄共享 |
+| 实体 | 每只一个 `device_id`，身份未确认时用临时 ID | 名称、已确认的身份关联和当前选择。即使 `model_id` 完全相同，也分别列出 |
+| 连接 | 当前接口路径和连接代次 | 独立的读取句柄、可用按键、上一帧按键状态、摇杆与扳机值、错误。换线时只替换这一只的读取状态 |
+
+例如两只标准 DualSense 共用一份 `dualsense` 定义。一只通过 USB 收到 `0x01`，另一只通过蓝牙收到 `0x01`，同一个解析器根据各自的连接选择布局。若后者改收 `0x31`，只有它的可用按键随之变化。Xbox Series 的 USB `0B12` 和蓝牙 `0B13` 也归入同一份 `xbox_series` 定义。
+
+**扩展规则**　维护一张内置型号表。新固件只改变 PID 时，在核实协议后给原型号补一条匹配规则。新型号沿用已有协议时，增加一条型号定义并复用读取逻辑。只有报告布局或协议确实不同时才补解析代码。未匹配或匹配不唯一时提供诊断，避免误用相近型号的专用查询。
+
+每种解析方式都输出同一组只读数据，包括可用按键、已按下的键、双摇杆坐标和两个扳机值。通用测试页根据型号提供的按键标记及当前连接的能力渲染。后台、CLI、托盘和界面都不按序列号、蓝牙地址或第几只手柄选择解析方式。
+
+## 开源项目与取舍
+
+| 项目 | 可借鉴的实现 | 在 Periph 中的用法 |
+| --- | --- | --- |
+| SDL 3 的 [Xbox 型号表](https://github.com/libsdl-org/SDL/blob/main/src/joystick/usb_ids.h)、[Xbox One 后端](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_xboxone.c)和 [PS5 后端](https://github.com/libsdl-org/SDL/blob/release-3.2.28/src/joystick/hidapi/SDL_hidapi_ps5.c) | 区分硬件 PID 和 Windows 驱动生成的 PID，读取 DualSense 身份，处理双通道重叠 | 参考匹配规则和字节顺序。识别阶段不引入整套 SDL，也不主动断开另一条连接 |
+| [hidapi-rs 的 Windows 原生后端](https://github.com/ruabmbua/hidapi-rs/blob/main/src/windows_native/device_info.rs)和 [HIDAPI](https://github.com/libusb/hidapi/blob/master/windows/hid.c) | 从接口路径查询父设备、总线和序列号 | 复用仓库已用的 `hidapi 2.6.7` 和 `windows-native`。总线未知时补查 PnP，保留序列号的来源 |
+| [xpadneo](https://github.com/atar-axis/xpadneo/blob/master/docs/README.md) | 说明 Xbox 蓝牙 HID 和有线 GIP（Gaming Input Protocol）的差异 | 核对型号与传输差异。Windows 继续使用系统驱动 |
+| [nondebug/dualsense](https://github.com/nondebug/dualsense) 和 [Linux hid-playstation](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c) | 对照两种连接的 HID 描述符、配对信息报告和地址布局 | 核对协议和构造脱敏测试数据，不移植内核代码 |
+| [DirectXTK](https://github.com/microsoft/DirectXTK/blob/main/Src/GamePad.cpp) 和 [SDL GameInput 后端](https://github.com/libsdl-org/SDL/blob/main/src/joystick/gdk/SDL_gameinputjoystick.cpp) | 管理多只手柄的到达和移除，按设备取 PnP 路径和容器 | 按实体匹配 Xbox 的输入来源，独立读取两只手柄 |
+| [Battery Hub](https://github.com/battery-hub/battery-hub) 和 [PS Controller Monitor](https://github.com/DazXL/PSControllerMonitor) | Windows 多外设托盘、手柄连接状态和多手柄显示 | 参考展示方式。电量不可读时仍可识别手柄 |
+
+只用 [XInput](https://learn.microsoft.com/en-us/windows/win32/xinput/getting-started-with-xinput) 会拿到系统分配的 0～3 号槽，无法据此认回某只实体。[Windows.Gaming.Input 的 NonRoamableId](https://learn.microsoft.com/en-us/uwp/api/windows.gaming.input.rawgamecontroller.nonroamableid) 受应用和本机限制，[GameInput 的设备 ID](https://learn.microsoft.com/en-us/gaming/gdk/docs/features/common/input/overviews/input-devices) 对有线重连的稳定性也只保证到同一 USB 口。两者均未保证跨 USB 和蓝牙一致。
+
+## 本机线索与识别规则
+
+本次只读查看了 Windows 设备记录。Xbox 有 `045E:0B13` 的蓝牙 LE 输入节点和多个服务节点。DualSense 有 `054C:0CE6` 的蓝牙记录，以及当前不在场的 USB 复合设备、音频和游戏控制器记录。还看到了 Xbox 合成总线。这些记录不能用来统计在线数量，也无法确认两只 Xbox 都是同一代。下表是[候选型号](https://github.com/libsdl-org/SDL/blob/main/src/joystick/usb_ids.h)，最终按四只实物逐一核对。
+
+每行代表一款手柄。若两只 Xbox 属于不同代际，分别登记型号，仍然共用 GameInput 读取逻辑。
+
+| 型号 | `model_id` | 厂商 VID | USB 硬件 PID | 蓝牙 PID |
+| --- | --- | --- | --- | --- |
+| Xbox Series X\|S 手柄 | `xbox_series` | `045E` | `0B12` | `0B13`（BLE） |
+| Xbox One S 手柄 | `xbox_one_s` | `045E` | `02EA` | `02E0`、`02FD`、`0B20`（BLE） |
+| Xbox Elite Series 2 | `xbox_elite_2` | `045E` | `0B00` | `0B05`、`0B22`（BLE） |
+| 标准 DualSense | `dualsense` | `054C` | `0CE6` | `0CE6` |
+
+### 发现一条有效连接
+
+1. 先[注册设备接口通知](https://learn.microsoft.com/en-us/windows/win32/api/cfgmgr32/nf-cfgmgr32-cm_register_notification)，再[枚举当前已启用的接口](https://learn.microsoft.com/en-us/windows/win32/api/cfgmgr32/nf-cfgmgr32-cm_get_device_interface_listw)。同时收到的初始枚举与到达通知按路径去重。热插拔事件合并后重扫，睡眠唤醒和手动刷新时全量核对，低频补扫弥补漏报。
+2. 逐个检查 HID 顶层集合，优先匹配 Generic Desktop / Game Pad（`0001/0005`），按路径打开。过滤音频、蓝牙服务、系统总线和已知虚拟设备。遇到 Xbox 的 `045E:02FF` 时保留候选，沿[父节点](https://learn.microsoft.com/en-us/windows/win32/api/cfgmgr32/nf-cfgmgr32-cm_get_parent)找到物理设备核实型号。这是 [XboxGIP 的软件 PID](https://discourse.libsdl.org/t/sdl-be-more-explicit-about-xbox-360-one-device-ids/31666)，不能直接定代际或计为第二只。
+3. 用最近的手柄传输节点判定 USB、经典蓝牙或 BLE。遇到 `BTHENUM` / `BTHLEDEVICE` 就停止向上找 USB，避免把插在 USB 口的蓝牙适配器当成数据线。Xbox Wireless 专用接收器另行识别，首期不纳入蓝牙或有线。证据不足显示「连接方式未知」。
+4. 在同一传输内，用物理父节点和有效的 [ContainerId](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/devpkey-device-containerid) 归并相关接口。忽略空值、电脑自身容器和共享总线。蓝牙结合可唯一对应的[系统连接状态](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-devices-aep-isconnected)与活动游戏接口核实在线，单独的配对记录不算在线。接口被占用或证据冲突时标为「暂不可用」，不凭静止无按键判离线。
+5. Xbox 若仅有物理 GIP 节点，先在诊断中标出，再用 [GameInput 设备接口](https://learn.microsoft.com/en-us/gaming/gdk/docs/reference/input/gameinput/interfaces/igameinputdevice/igameinputdevice)验证连接状态。用 PnP 路径或唯一匹配的容器把 GameInput 信息补到对应设备上。无法匹配的 API 记录只供诊断，不按枚举顺序分配给两只同款手柄。
+6. 只把有目标硬件来源的接口计入实体列表。沿父节点识别已知虚拟总线，不能仅凭模拟出的微软或索尼 VID/PID 接纳设备。诊断中区分「缺少物理接口」「仅发现虚拟接口」和「打开失败」，避免把驱动隐藏、独占和真实断线混为一谈。
+
+### 换线后认回同一只
+
+换线后需要恢复名称和选择历史时，才需要确认是否沿用原来的 `device_id`。身份未确认也能正常检测输入。接口路径只在本次连接期间定位设备。VID/PID 只匹配型号。[蓝牙容器](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/container-ids-for-bluetooth-devices)和 [USB 容器](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/how-usb-devices-are-assigned-container-ids)生成方式不同，不能假定同一只手柄的两条连接共用容器。
+
+**DualSense 优先自动关联。** 蓝牙从系统取得与该手柄[容器](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-devices-aep-containerid)对应的[蓝牙地址](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-devices-aep-deviceaddress)，或使用已核对来源的 HID 序列号。确认是标准款 USB 游戏手柄接口后，才读一次 Feature `0x09`。按 [HID 能力](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/hidsdi/nf-hidsdi-hidd_getfeature)分配缓冲，校验报告 ID 和有效长度（协议报告含 ID 共 20 字节）。以 ID 为偏移 0，依次取偏移 6、5、4、3、2、1 的字节，与蓝牙地址统一成 12 位十六进制。两端地址相同且唯一时关联。遇到全零、全 F、截断、缺失或冲突的值时保留独立实例，允许手动确认。
+
+蓝牙或总线未知时不读 `0x09` 和 `0x20`。即便只读也可能开启[增强报告模式](https://wiki.libsdl.org/SDL3/SDL_HINT_JOYSTICK_ENHANCED_REPORTS)，导致其他程序无法通过 DirectInput 使用手柄。USB 和蓝牙都可能有 `0x01` 输入报告，不能靠报告 ID 判断连接方式。
+
+**Xbox 先分别确认两条连接。** 蓝牙地址和 USB 设备序列号分开记录。用两只实物交叉换口、重启、重连，确认哪些标识跟着手柄走。只有两端存在已验证的共同唯一标识才自动关联。若两端标识各自稳定但不同，允许用户把这次接入的 USB 手柄关联到一只已离线的 Xbox，以后按已保存的对应关系恢复。若 USB 只能识别插口，重新插入时再次确认，防止交换插口后名字跟着插口走。
+
+| 场景 | 处理 |
+| --- | --- |
+| 两只同款同时连接 | 分别显示「Xbox 1」「Xbox 2」等名称。编号只用来展示，允许改名。临时设备标注「待确认」 |
+| 同一只从蓝牙改插数据线，两条连接短暂重叠 | 已可靠关联时保持同一个 `device_id`，优先有效 USB。拔线后只在蓝牙确实在线时切回。只接充电线时保持原连接 |
+| 同一型号一只下线、另一只随即上线 | 不按先后、剩余数量或名称推断。没有可靠证据时保留独立记录，不继承另一只的名字 |
+| 同一传输下两只手柄报告相同地址或序列号 | 保留两个可区分的临时实例，提示身份冲突，暂停自动绑定。用户可解除错误关联 |
+
+### DualSense 的配色与联动款
+
+款式是每只手柄的显示信息，所有标准配色和联动款都用同一个 `dualsense` 型号与输入解析器。设备列表、测试页、托盘和 CLI 使用同一份款式名。保留自定义名称，详情仍能查看出厂款式。
+
+只对确认来自 USB 的标准 DualSense 查询。按 [DualShock Tools 的色码表](https://github.com/dualshock-tools/dualshock-tools.github.io/blob/main/js/controllers/ds5-controller.js#L365-L409) 和 [dualsense-ts 的出厂信息查询](https://github.com/nsfm/dualsense-ts/blob/main/src/hid/factory_info.ts)核对固件支持后，通过 Feature `80 01 13` 请求读取出厂序列号，在限时内读取 `81` 并核对回显和完成状态。只取 17 位序号的第 5、6 位，完整序列号不进入配置、IPC 或日志。本机已通过独立 USB 查询读到 `ZE`，对应《原神》限定版。色码反映出厂信息，无法核实换壳情况。
+
+蓝牙和总线不明时跳过出厂查询。能用可靠的同一实体标识关联时，沿用该只在 USB 下读到的款式。未匹配、未知色码、超时或不支持时显示通用型号，仍可立即测试输入。不得把同型号另一只的配色套过来，不为获取配色开启增强报告。
+
+## 只读输入检测
+
+「手柄测试」页为每只在线手柄保留独立状态。按 A 或 × 时高亮对应的手柄行，方便辨认同款。点选一只看详细读数，操作另一只不会抢走当前选择。输入检测无需先完成跨连接关联。
+
+| 检测项 | 显示和判定 |
+| --- | --- |
+| 普通按键 | 用手柄原生标记显示面键、肩键、方向键及菜单键。显示同时按下的所有键，区分按下、持续按住和松开，斜向同时点亮两个方向 |
+| 左右摇杆 | 分别画出当前位置，显示 X/Y 数值，统一为 −1～1，向右、向上为正。保留中心微小偏移，不做死区修正或校准 |
+| 摇杆按下 | 单独读取 LS/RS 或 L3/R3 的按键位。推到边缘不算按下，按住摇杆时仍能看到位置变化 |
+| 左右扳机 | LT/RT 或 L2/R2 各自显示 0～100% 行程。设备另有数字按键位时独立显示，允许两侧同时压下 |
+| 特殊按键 | 按当前连接实际支持的字段显示。未提供的标记为「不可读」，不显示为「未按下」，不为补齐按键改变手柄模式 |
+
+### Xbox
+
+[GameInput 的 XboxOne 设备族](https://learn.microsoft.com/en-us/gaming/gdk/docs/reference/input/gameinput/enums/gameinputdevicefamily)覆盖 XboxGIP 和 XInputHID。USB 和蓝牙共用读取逻辑。[XUSB 的兼容 HID 接口](https://learn.microsoft.com/en-us/windows/win32/xinput/directinput-and-xusb-devices)可能把左右扳机合并为一根轴，无法还原两边同时按下的行程。
+
+按 PnP 路径或唯一容器匹配各自的 `IGameInputDevice`。每只单独调用 [GetCurrentReading](https://learn.microsoft.com/en-us/gaming/gdk/docs/reference/input/gameinput/interfaces/igameinput/methods/igameinput_getcurrentreading)，明确指定 `GameInputKindGamepad` 和设备，用 [GetGamepadState](https://learn.microsoft.com/en-us/gaming/gdk/docs/reference/input/gameinput/structs/gameinputgamepadstate) 取得按键位、四个摇杆轴和两个扳机值。每只保留自己的读取位置，用 [GetNextReading](https://learn.microsoft.com/en-us/gaming/gdk/docs/features/common/input/overviews/input-readings) 依次处理两帧之间的变化。历史过期时重新建立当前状态，不补造按键事件。Guide 和 Share 只在系统提供[独立按键状态](https://learn.microsoft.com/en-us/gaming/gdk/docs/reference/input/gameinput/enums/gameinputsystembuttons)时显示。
+
+建议按微软的[应用本地部署方式](https://learn.microsoft.com/en-us/gaming/gdk/docs/features/common/input/overviews/input-agility-redistributable)随发布包提供 v4 运行库。由桌面端自行检查窗口焦点，不启用后台输入。运行库不可用或无法唯一匹配时，保留连接信息并说明输入不可用，不回退到任意玩家槽。
+
+### DualSense
+
+按当前游戏手柄接口路径以共享只读方式打开，按 `InputReportByteLength` 分配缓冲，用可取消的 [ReadFile](https://learn.microsoft.com/en-us/windows-hardware/drivers/hid/obtaining-hid-reports) 接收输入。根据总线、报告 ID 和实际长度选择布局。下表偏移从报告 ID 所在的 0 开始，依据[报告样本](https://github.com/nondebug/dualsense#input-reports)和 [SDL 的解析与校验](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_ps5.c#L1410-L1501)。
+
+| 连接及报告 | 长度（字节） | LX、LY、RX、RY | L2、R2 | 按键与方向 |
+| --- | --- | --- | --- | --- |
+| USB `0x01` | 64 | 1～4 | 5～6 | 8～10 |
+| 蓝牙简报 `0x01` | 10，可能补齐到 78 | 1～4 | 8～9 | 5～7 |
+| 蓝牙增强 `0x31` | 78 | 2～5 | 6～7 | 9～11 |
+
+第一按键字节低四位表示八向方向键，8 为中立，高四位分别为 □、×、○、△。第二字节从低到高为 L1、R1、L2、R2、Create、Options、L3、R3。第三字节低两位为 PS 和触摸板按下，完整报告的第 2 位（从 0 起）为静音键，简报不提供该键。摇杆和扳机原值均为 0～255，摇杆 Y 轴显示时反向一次。仅被动接收已经启用的增强报告，校验包尾 CRC32，丢弃校验失败、截断及未知格式的包。
+
+### 实时显示与断线
+
+检测页在前台时逐包比较每只手柄的按键位，界面按刷新节奏显示最新轴值和当前按键。另显示最近一次按下的键，避免两帧之间完成的短按不可见。首次读取只建立基线，按住不重复触发。离开检测页或窗口失焦时暂停并清空，返回时重新读当前状态。断线、换线或读取失败时只清空受影响手柄，忽略旧连接的迟到数据。输入仅保存在内存中，不写日志或配置文件。
+
+## 在 Periph 中落地
+
+现有 [Razer](../crates/vendor-razer/src/protocol.rs) 和 [ATK](../crates/vendor-atk/src/protocol.rs) 的 `open` 都会拒绝多个相同控制接口。[桌面导航](../src/desktop/mod.rs)以 `keyboard.active` 区分两类设备。保留现有键鼠协议和配置，增设一条管理全部手柄的后台队列。
+
+| 位置 | 拟改动 |
+| --- | --- |
+| `crates/device-core/src/gamepad.rs` | 定义通用输入状态和动态设备列表。每项区分 `model_id` 和 `device_id`，包含显示名、连接方式、在线状态、身份是否确认、连接代次和错误。临时 ID 只在当前会话有效 |
+| `src/platform/gamepad.rs` | 负责 Windows 接口枚举、父节点查询、设备通知和查找型号表。保持[键鼠事件处理](../src/platform.rs)不变 |
+| `src/platform/gamepad/xbox.rs`、`dualsense.rs` | 按协议集中实现身份读取和输入解析，由同一协议的所有型号复用。每次打开接口都创建独立的读取状态，型号定义不保存任何手柄的实时数据 |
+| `src/desktop/gamepad.rs` | 在独立线程调用读取逻辑，把按键变化和最新轴值分别交给通用检测页。按 `device_id` 和连接代次更新显示，不按型号分支 |
+| `src/worker/gamepad.rs` | 按 `device_id` 管理动态列表和关联，禁止用 `model_id` 去重。每只手柄切换连接时独立递增代次，丢弃旧连接迟到的结果。单只读取失败只更新该项。整轮枚举失败时报告列表过期，保留上次快照 |
+| [IPC](../src/ipc.rs) 和 [Agent](../src/bin/periph-agent.rs) | 增加独立的 `\\.\pipe\Periph.Gamepad.v4`，复用 `DeviceClient`、首帧和 `watch` 变更推送，保持原键鼠报文。通过同用户管道提供本次连接的接口路径和容器，供桌面匹配输入源。改名、关联和解除关联校验目标 ID 和代次 |
+| [CLI](../src/bin/periph-cli.rs) | 在鼠标初始化前分流 `pad inspect` 与 `pad list`，总 `list` 追加手柄。优先复用后台，无后台时只读直查，不写本机绑定 |
+| [桌面同步](../src/main.rs)与[设备菜单](../src/desktop/navigation.rs) | 选择和前进后退历史改为 `Mouse / Keyboard / Gamepad(id)` 加页码。手柄按只列出，选中后显示型号、连接和身份状态。断线时留在原手柄的离线页，不跳到另一只 |
+| [托盘浮窗](../src/bin/periph-agent/flyout.rs) | 按实体显示已登记的手柄和当前临时手柄，在线数和总数从列表计算。沿用鼠标电量图标，刷新覆盖三类设备 |
+
+持久数据放在 `%LOCALAPPDATA%\Periph\gamepads.json`，由后台复用[现有保存流程](../src/platform.rs)，只存本机 ID、名称和已验证的标识对应关系。只需判等的标识存本机加盐摘要。诊断输出用代号，隐藏地址、序列号和完整路径。配置损坏时保留原文件，仍可临时识别。
+
+身份查询不得卡住设备列表。[hidapi-rs 的 Windows Feature 读取](https://github.com/ruabmbua/hidapi-rs/blob/main/src/windows_native/mod.rs)可能无限等待。USB 身份探测使用有超时、可取消的独立 I/O，取消后等待完成再释放缓冲。超时先显示临时身份，不在每次刷新时重发。平时只推送列表变化，不持续传输按键或摇杆数据。
+
+## 实施顺序与验收
+
+1. **按型号做只读探测。** 拟用 `periph-cli pad inspect` 输出接口类型、手柄与驱动的 VID/PID、总线、容器代号、命中的型号和归并理由。每个实际型号选一只，完整核对 USB 与蓝牙两种连接的身份、按键和摇杆。X1、X2、D1、D2 仅为验收时区分实物的标签。
+2. **完成后台和 CLI。** 用脱敏样本回放重复到达、乱序移除、无效身份、读取超时、旧代次回包和配置损坏。`pad list` 返回去重后的当前连接列表，无连接时正常返回空列表。对照无托盘直查与有托盘查询的结果。
+3. **完成输入检测。** 离线回放 Xbox 的逐设备读数和 DualSense 三种布局，覆盖短按、组合键、摇杆按压、扳机同时变化、补齐的简报和损坏的报告。用全新的模拟接口和身份再接入第三只同款，验证无需新增型号定义或本机配置，三只共享一个 `model_id`、拥有三个不同的 `device_id`。给其中一只换线或注入读取错误，另两只的按键和轴值保持不变。
+4. **接入桌面和托盘。** 验证手柄测试页、失焦恢复、菜单、前进后退和托盘状态。运行 `cargo test --workspace --locked`，再做下表实机验收。离线测试不能替代四只手柄的连接测试。
+
+| 实机操作 | 通过条件 |
+| --- | --- |
+| 四只分别试 USB 和蓝牙，断开后保留配对 | 每次一只在线，型号和传输正确。关机后配对项不占在线数 |
+| 首只适配完成后，直接接入第二只同款，再试双 USB、双蓝牙和混接 | 不改代码、不新增型号或预填配置，即可独立检测两只。交换 USB 口和开机顺序，已确认的名字跟随手柄，无法判断时仅提示确认身份 |
+| 四只全有线、全蓝牙、每种型号各一只有线一只蓝牙 | Windows 提供四个有效连接时，CLI、桌面和托盘都恰好显示四只在线手柄。若系统层少一只，记录缺失的接口，该组合保留为未通过 |
+| 四只分别按不同键，再同时操作 | 四份状态独立，按下和松开只改变对应手柄。短按可见、长按不重复，按住一个键再按另一个可同时显示 |
+| 每只分别用 USB 和蓝牙测试双摇杆与扳机 | 两杆四方向、斜推和回中正确，能区分推杆与按下摇杆。两只扳机同时压到不同深度时分别显示 |
+| 按住按键时拔线、切换页面或让窗口失焦 | 无残留按下状态，恢复后以真实读数为准。托盘不持续采集，游戏的输入映射和按键响应保持原样 |
+| 只给 D1 或 X2 换线、快速插拔、关闭再开机 | 已关联的手柄不重复计数，其他三只状态不变，旧回包不覆盖新连接 |
+| 重启后台、电脑睡眠唤醒、启用 Steam Input 或 DS4Windows | 已验证的关联仍有效，虚拟副本不增加实体数。物理接口被隐藏时给出可见性诊断，不猜测归属 |
+| 蓝牙 DualSense 在游戏中使用时启动、刷新和退出 Periph | 原游戏仍可接收输入，手柄不被切换模式，不出现意外震动或改灯。键鼠切页、刷新和托盘功能正常 |
+| 同款两只使用不同配色，分别切换 USB 和蓝牙 | 只有可靠匹配到的那一只继承其款式。无色码、查询失败时仍能查看按键与摇杆 |
