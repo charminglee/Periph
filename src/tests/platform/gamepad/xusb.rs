@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn only_known_battery_types_and_levels_produce_an_estimate() {
+    for kind in [2, 3] {
+        for (index, expected) in [10, 40, 70, 100].into_iter().enumerate() {
+            assert_eq!(battery_level([3, 1, kind, index as u8]), Some(expected));
+        }
+    }
+    for bytes in [
+        [3, 1, 0, 0],
+        [3, 1, 1, 3],
+        [3, 1, 255, 0],
+        [3, 1, 2, 4],
+        [1, 1, 2, 3],
+        [2, 2, 3, 0],
+    ] {
+        assert_eq!(battery_level(bytes), None);
+    }
+}
+
+#[test]
 fn accepts_exactly_one_xusb_interface_for_a_device() {
     for (paths, expected) in [("\0", None), ("pad\0\0", Some("pad")), ("pad1\0pad2\0\0", None)] {
         assert_eq!(

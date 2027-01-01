@@ -282,7 +282,7 @@ impl Devices {
             });
             pad.color_code.clone_from(&record.color_code);
             pad.product_name.clone_from(&record.product_name);
-            if pad.connection == Connection::Online && pad.transport == Transport::Bluetooth {
+            if pad.model.is_sony() && pad.connection == Connection::Online && pad.transport == Transport::Bluetooth {
                 pad.firmware.clone_from(&record.firmware);
             }
             pad.alias.clone_from(&record.alias);

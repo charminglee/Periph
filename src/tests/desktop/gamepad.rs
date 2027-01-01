@@ -237,6 +237,64 @@ fn dualsense_battery_uses_the_mouse_layout_and_never_follows_another_device(cx: 
 }
 
 #[gpui::test]
+fn xbox_uses_the_shared_battery_page_and_only_displays_the_selected_devices_values(cx: &mut TestAppContext) {
+    let (tx, rx) = async_channel::unbounded();
+    let (_, w, _) = setup_with_updates(cx, rx);
+    w.simulate_resize(size(px(870.), px(610.)));
+    w.run_until_parked();
+    let overview = w.debug_bounds("battery").unwrap();
+    click(w, "go-power");
+    let page = w.debug_bounds("battery").unwrap();
+    let mut snapshot = devices();
+    for (i, level, status, firmware) in [
+        (2, 70, ChargeStatus::Charging, "5.23.6.0"),
+        (3, 100, ChargeStatus::Unknown, "5.17.3202.0"),
+    ] {
+        snapshot.devices[i].battery = Some(Battery {
+            level,
+            status,
+            updated: 123,
+        });
+        snapshot.devices[i].firmware = Some(firmware.into());
+    }
+    tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
+    for (id, info, label) in [
+        (
+            "gamepad-device-3",
+            "USB · 有线连接 · 固件 v5.23.6.0",
+            "电量 ≈70%，充电中，查看电池",
+        ),
+        (
+            "gamepad-device-4",
+            "蓝牙 · 无线连接 · 固件 v5.17.3202.0",
+            "电量 100%，电量已满，查看电池",
+        ),
+    ] {
+        click(w, "device-switcher");
+        click(w, id);
+        assert!(w.debug_bounds(info).is_some());
+        assert!(w.debug_bounds("device-switcher-status-dot").is_none());
+        assert_eq!(w.debug_bounds("battery").unwrap().size, overview.size);
+        let button = w.debug_bounds("go-power").unwrap();
+        w.update(|window, _| assert_eq!(window.find_by_label(label).bounds(), button));
+        click(w, "go-power");
+        assert_eq!(w.debug_bounds("battery"), Some(page));
+        assert!(w.debug_bounds("无线休眠").is_none());
+        click(w, "设备概览");
+    }
+    click(w, "电池");
+    snapshot.devices[3].battery = None;
+    tx.try_send(Update::Gamepads(snapshot)).unwrap();
+    w.run_until_parked();
+    assert!(w.debug_bounds("电池").is_none());
+    assert!(w.debug_bounds("battery").is_none());
+    assert!(w.debug_bounds("已连接").is_some());
+    assert!(w.debug_bounds("蓝牙 · 无线连接 · 固件 v5.17.3202.0").is_some());
+    click(w, "手柄测试");
+    assert!(w.debug_bounds("手柄测试说明").is_some());
+}
+
+#[gpui::test]
 fn an_oversized_product_name_keeps_the_logo_and_status_in_view(cx: &mut TestAppContext) {
     let (tx, rx) = async_channel::unbounded();
     let (_, w, _) = setup_with_updates(cx, rx);

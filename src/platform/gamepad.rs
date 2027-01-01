@@ -1,5 +1,6 @@
 mod dualsense;
 mod xbox;
+mod xbox_status;
 mod xusb;
 
 use std::collections::BTreeMap;
@@ -188,13 +189,14 @@ fn address(value: &str) -> Option<String> {
     .then_some(compact)
 }
 
+const MODELS: &[(Model, u16, u16, &[u16])] = &[
+    (Model::DualSense, 0x054C, 0x0CE6, &[0x0CE6]),
+    (Model::XboxSeries, 0x045E, 0x0B12, &[0x0B13]),
+    (Model::XboxOneS, 0x045E, 0x02EA, &[0x02E0, 0x02FD, 0x0B20]),
+    (Model::XboxElite2, 0x045E, 0x0B00, &[0x0B05, 0x0B22]),
+];
+
 fn model_for(vid: u16, pid: u16, transport: Transport) -> Option<Model> {
-    const MODELS: &[(Model, u16, u16, &[u16])] = &[
-        (Model::DualSense, 0x054C, 0x0CE6, &[0x0CE6]),
-        (Model::XboxSeries, 0x045E, 0x0B12, &[0x0B13]),
-        (Model::XboxOneS, 0x045E, 0x02EA, &[0x02E0, 0x02FD, 0x0B20]),
-        (Model::XboxElite2, 0x045E, 0x0B00, &[0x0B05, 0x0B22]),
-    ];
     MODELS.iter().find_map(|&(model, vendor, usb, bt)| {
         (vid == vendor
             && match transport {
@@ -432,9 +434,12 @@ pub(crate) fn scan(previous: &[Endpoint], retry: bool) -> Result<Vec<Endpoint>> 
     }
     add_usb_xbox(&mut devices);
     let now = device_core::timestamp();
-    for ep in devices.iter_mut().filter(|ep| ep.pad.model.is_sony()) {
+    for ep in &mut devices {
         let last = previous.iter().find(|old| {
-            old.pad.path == ep.pad.path
+            !retry
+                && old.pad.path == ep.pad.path
+                && old.pad.model == ep.pad.model
+                && old.pad.pid == ep.pad.pid
                 && old.pad.transport == ep.pad.transport
                 && old.pad.container == ep.pad.container
                 && old.arrival == ep.arrival
@@ -442,9 +447,16 @@ pub(crate) fn scan(previous: &[Endpoint], retry: bool) -> Result<Vec<Endpoint>> 
         });
         ep.pad.battery = last
             .and_then(|old| old.pad.battery)
-            .filter(|reading| !retry && (reading.updated..reading.updated + 30).contains(&now))
-            .or_else(|| dualsense::battery(&ep.pad.path, ep.pad.transport));
+            .filter(|reading| (reading.updated..reading.updated + 30).contains(&now));
+        if ep.pad.model.is_sony() {
+            if ep.pad.battery.is_none() {
+                ep.pad.battery = dualsense::battery(&ep.pad.path, ep.pad.transport);
+            }
+        } else {
+            ep.pad.firmware = last.and_then(|old| old.pad.firmware.clone());
+        }
     }
+    xbox_status::refresh(&mut devices);
     devices.sort_by_key(|ep| ep.pad.transport != Transport::Usb);
     Ok(devices)
 }

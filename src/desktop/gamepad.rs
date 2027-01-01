@@ -49,7 +49,12 @@ impl Gamepads {
     }
 
     pub(super) fn has_page(&self, id: u64, page: usize) -> bool {
-        page < PAGES.len() && (page != BATTERY_PAGE || self.get(id).is_some_and(|pad| pad.model.is_sony()))
+        if page == BATTERY_PAGE {
+            return self.get(id).is_some_and(|pad| {
+                pad.model.is_sony() || (pad.connection == Connection::Online && pad.battery.is_some())
+            });
+        }
+        page < PAGES.len()
     }
 
     pub(super) fn monitor(&mut self, enabled: bool, cx: &mut Context<Periph>) {
@@ -230,7 +235,9 @@ impl Periph {
             }
             let message = match (&pad.connection, pad.transport) {
                 (Connection::Missing, _) => "手柄已断开",
-                (_, Transport::Bluetooth) => "暂未读到电量，蓝牙简报不含电量信息。可通过 USB 连接查看。",
+                (_, Transport::Bluetooth) if pad.model.is_sony() => {
+                    "暂未读到电量，蓝牙简报不含电量信息。可通过 USB 连接查看。"
+                },
                 _ => "暂未读到电量，请稍后刷新设备状态。",
             };
             return page.child(section("电量").child(hint(message, cx)));

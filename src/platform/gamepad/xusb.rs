@@ -6,7 +6,7 @@ use std::time::Duration;
 use std::{io, thread};
 
 use anyhow::{Result, ensure};
-use device_core::gamepad::{Button, Gamepad, Input, Transport};
+use device_core::gamepad::{Battery, Button, ChargeStatus, Gamepad, Input, Transport};
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
     CM_Get_Device_Interface_List_SizeW,
@@ -26,6 +26,7 @@ use windows_sys::core::GUID;
 
 const XUSB: GUID = GUID::from_u128(0xEC87F1E3_C13B_4100_B5F7_8B84D54260CB);
 const GET_STATE: u32 = 0x8000E00C;
+const GET_BATTERY: u32 = 0x8000E018;
 
 fn unique_path(list: &[u16]) -> Option<String> {
     let mut paths = list.split(|&ch| ch == 0).filter(|s| !s.is_empty());
@@ -40,6 +41,10 @@ pub(super) fn open(pad: &Gamepad) -> Option<File> {
     if pad.transport != Transport::Bluetooth || pad.model.is_sony() {
         return None;
     }
+    interface(pad)
+}
+
+fn interface(pad: &Gamepad) -> Option<File> {
     // 仅查当前 HID 实例的 XUSB 接口，避免同款手柄之间按枚举顺序串台。
     let id = super::instance_id(&pad.path)?;
     let mut size = 0;
@@ -65,16 +70,15 @@ pub(super) fn open(pad: &Gamepad) -> Option<File> {
         .ok()
 }
 
-fn state(file: &File) -> Result<[u8; 29]> {
+fn query<const N: usize>(file: &File, code: u32, request: &[u8]) -> Result<[u8; N]> {
     let handle = file.as_raw_handle();
-    let request = [1u8, 1, 0];
-    let mut bytes = [0u8; 29];
+    let mut bytes = [0u8; N];
     let mut op = OVERLAPPED::default();
     let mut length = 0;
     let ok = unsafe {
         DeviceIoControl(
             handle,
-            GET_STATE,
+            code,
             request.as_ptr().cast(),
             request.len() as u32,
             bytes.as_mut_ptr().cast(),
@@ -99,8 +103,26 @@ fn state(file: &File) -> Result<[u8; 29]> {
             return Err(error.into());
         }
     }
-    ensure!(length as usize == bytes.len(), "Xbox 蓝牙状态长度不匹配");
+    ensure!(length as usize == bytes.len(), "Xbox 状态长度不匹配");
     Ok(bytes)
+}
+
+fn battery_level([minor, major, kind, level]: [u8; 4]) -> Option<u8> {
+    // XInput 只定义四档。沿用 SDL 的估值，排除断开、纯有线及未知电池类型。
+    if major != 1 || minor < 2 || !matches!(kind, 2 | 3) {
+        return None;
+    }
+    [10, 40, 70, 100].get(usize::from(level)).copied()
+}
+
+pub(super) fn battery(pad: &Gamepad) -> Option<Battery> {
+    let file = interface(pad)?;
+    let level = battery_level(query(&file, GET_BATTERY, &[2, 1, 0, 0]).ok()?)?;
+    Some(Battery {
+        level,
+        status: ChargeStatus::Unknown,
+        updated: device_core::timestamp(),
+    })
 }
 
 fn parse(data: &[u8; 29], mut supported: u32) -> Result<Input> {
@@ -155,7 +177,7 @@ fn parse(data: &[u8; 29], mut supported: u32) -> Result<Input> {
 pub(super) fn monitor(file: File, stop: &AtomicBool, mut emit: impl FnMut(Input)) -> Result<()> {
     let mut supported = 0;
     while !stop.load(Ordering::Relaxed) {
-        let input = parse(&state(&file)?, supported)?;
+        let input = parse(&query(&file, GET_STATE, &[1, 1, 0])?, supported)?;
         supported = input.supported;
         if stop.load(Ordering::Relaxed) {
             break;

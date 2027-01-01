@@ -243,6 +243,12 @@ fn xbox_link_requires_a_matching_offline_peer_and_can_be_removed() {
     let mut bt = pad("two", Some("bt-a"), Transport::Bluetooth, None);
     usb.pad.model = Model::XboxSeries;
     bt.pad.model = Model::XboxSeries;
+    usb.pad.firmware = Some("5.23.6.0".into());
+    usb.pad.battery = Some(device_core::gamepad::Battery {
+        level:   70,
+        status:  device_core::gamepad::ChargeStatus::Charging,
+        updated: 123,
+    });
     list.update(vec![usb.clone(), bt.clone()], list.book.clone());
     let generation = list.state.devices[1].generation;
     list.command(
@@ -260,9 +266,16 @@ fn xbox_link_requires_a_matching_offline_peer_and_can_be_removed() {
     assert_eq!(list.state.devices.len(), 1);
     assert_eq!(list.state.devices[0].name, "一号");
     assert!(list.state.devices[0].linked);
+    assert!(list.state.devices[0].battery.is_none());
+    assert!(list.state.devices[0].firmware.is_none());
+    bt.pad.firmware = Some("5.17.3202.0".into());
+    list.update(vec![bt.clone()], list.book.clone());
+    assert_eq!(list.state.devices[0].firmware, bt.pad.firmware);
     list.update(vec![usb.clone(), bt.clone()], list.book.clone());
     assert_eq!(list.state.devices.len(), 1);
     assert_eq!(list.state.devices[0].transport, Transport::Usb);
+    assert_eq!(list.state.devices[0].firmware, usb.pad.firmware);
+    assert_eq!(list.state.devices[0].battery, usb.pad.battery);
     list.command(list.state.devices[0].generation, GamepadCommand::Unlink { id: 1 })
         .unwrap();
     assert_eq!(list.state.devices.len(), 2);

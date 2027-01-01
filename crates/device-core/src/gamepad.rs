@@ -53,6 +53,7 @@ pub enum ChargeStatus {
     Discharging,
     Charging,
     Full,
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
