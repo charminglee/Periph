@@ -20,7 +20,7 @@ use nyui::gpui::{
 };
 use tokio::sync::mpsc;
 
-use super::{Field, Periph, config};
+use super::{Device, Field, Periph, config};
 
 mod buttons;
 mod controls;
@@ -89,7 +89,7 @@ fn setup(cx: &mut TestAppContext) -> (Entity<Periph>, &mut VisualTestContext, mp
     setup_with_updates(cx, async_channel::unbounded().1)
 }
 
-fn setup_with_updates(
+pub(super) fn setup_with_updates(
     cx: &mut TestAppContext,
     updates: async_channel::Receiver<crate::Update>,
 ) -> (Entity<Periph>, &mut VisualTestContext, mpsc::Receiver<(u64, Command)>) {
@@ -105,7 +105,7 @@ fn setup_with_devices(
     let (send, commands) = mpsc::channel(8);
     let mut view = None;
     let (_, w) = cx.add_window_view(|window, cx| {
-        let periph = cx.new(|cx| Periph::new(send, updates, keyboard_send, window, cx));
+        let periph = cx.new(|cx| Periph::new(send, updates, keyboard_send, mpsc::channel(8).0, window, cx));
         view = Some(periph.clone());
         Root::new(periph, window, cx)
     });
@@ -121,14 +121,14 @@ fn setup_with_devices(
     (view, w, commands)
 }
 
-fn click(w: &mut VisualTestContext, selector: &'static str) {
+pub(super) fn click(w: &mut VisualTestContext, selector: &'static str) {
     w.run_until_parked();
     let bounds = w.debug_bounds(selector).unwrap_or_else(|| panic!("找不到 {selector}"));
     w.simulate_click(bounds.center(), Default::default());
     w.run_until_parked();
 }
 
-fn side_button(w: &mut VisualTestContext, direction: gpui::NavigationDirection, selector: &'static str) {
+pub(super) fn side_button(w: &mut VisualTestContext, direction: gpui::NavigationDirection, selector: &'static str) {
     let button = gpui::MouseButton::Navigate(direction);
     let position = w.debug_bounds(selector).unwrap().center();
     w.simulate_mouse_down(position, button, Default::default());
@@ -144,8 +144,12 @@ fn side_buttons_follow_devices_and_pages_without_consuming_history_in_the_device
         side_button(w, direction, "设备概览");
         w.update(|_, cx| {
             let ui = view.read(cx);
-            let page = if ui.keyboard.active { ui.keyboard.page } else { ui.page };
-            assert_eq!((ui.keyboard.active, page), expected);
+            let page = if ui.device == Device::Keyboard {
+                ui.keyboard.page
+            } else {
+                ui.page
+            };
+            assert_eq!((ui.device == Device::Keyboard, page), expected);
         });
     };
     click(w, "性能");
@@ -160,7 +164,7 @@ fn side_buttons_follow_devices_and_pages_without_consuming_history_in_the_device
     assert!(w.debug_bounds("keyboard-device").is_some());
     side_button(w, Back, "current-device");
     assert!(w.debug_bounds("keyboard-device").is_none());
-    w.update(|_, cx| assert!(view.read(cx).keyboard.active));
+    w.update(|_, cx| assert_eq!(view.read(cx).device, Device::Keyboard));
     navigate(w, Forward, (false, 1));
     navigate(w, Back, (true, 1));
     navigate(w, Back, (true, 0));

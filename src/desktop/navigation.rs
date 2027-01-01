@@ -36,30 +36,35 @@ impl Periph {
         let heading = ThemeManager::current(cx).typography.heading;
         let inset = page_inset(compact);
         let keyboard = &self.keyboard;
-        let (editing, heading_text, input, pending) = if keyboard.active {
-            (
+        let (editing, heading_text, input, pending) = match self.device {
+            Device::Keyboard => (
                 keyboard
                     .editing_macro
                     .filter(|_| keyboard.page == 5 && keyboard.online())
                     .map(u32::from),
                 keyboard::PAGES[keyboard.page],
-                &keyboard.macro_name,
+                Some(&keyboard.macro_name),
                 keyboard.pending.is_some(),
-            )
-        } else {
-            (
+            ),
+            Device::Mouse => (
                 self.editing_macro.filter(|_| self.page == 5 && self.connected),
                 PAGES[self.page],
-                &self.macro_name,
+                Some(&self.macro_name),
                 self.pending,
-            )
+            ),
+            Device::Gamepad(_) => (None, "手柄测试", None, false),
         };
-        let help = if keyboard.active && keyboard.page == keyboard::TEST_PAGE {
+        let help = if matches!(self.device, Device::Gamepad(_)) {
+            Some((
+                "手柄测试说明",
+                "仅在本页且窗口位于前台时读取输入。摇杆不做死区修正，灰色虚线表示当前连接无法读取该键。",
+            ))
+        } else if self.device == Device::Keyboard && keyboard.page == keyboard::TEST_PAGE {
             Some((
                 "键盘测试说明",
                 "仅显示当前窗口收到的按键。Fn 和部分系统快捷键可能无法检测。",
             ))
-        } else if !keyboard.active && self.page == TRAJECTORY_PAGE {
+        } else if self.device == Device::Mouse && self.page == TRAJECTORY_PAGE {
             Some((
                 "鼠标测试说明",
                 "仅统计窗口收到的指针移动事件，忽略超过 500 ms 的间隔。系统调度也会影响结果。",
@@ -67,14 +72,14 @@ impl Periph {
         } else {
             None
         };
-        let name: SharedString = match editing {
+        let name: SharedString = match editing.zip(input) {
             None => heading_text.into(),
-            Some(0) => "新建宏".into(),
-            Some(id) => {
+            Some((0, _)) => "新建宏".into(),
+            Some((id, input)) => {
                 let name = input.read(cx).value();
                 if name.trim().is_empty() {
                     "编辑宏".into()
-                } else if keyboard.active && name.as_ref() != format!("M{id}") {
+                } else if self.device == Device::Keyboard && name.as_ref() != format!("M{id}") {
                     format!("M{id} · {name}").into()
                 } else {
                     name
@@ -94,7 +99,7 @@ impl Periph {
                             .icon(IconName::ChevronLeft)
                             .disabled(pending || self.recording.is_some())
                             .on_click(cx.listener(|ui, _, _, cx| {
-                                if ui.keyboard.active {
+                                if ui.device == Device::Keyboard {
                                     ui.keyboard.editing_macro = None;
                                 } else {
                                     ui.editing_macro = None;
@@ -131,41 +136,67 @@ impl Periph {
             .children(actions)
     }
 
-    fn device_row(&self, popup: bool, keyboard: bool, cx: &Context<Self>) -> impl IntoElement {
+    fn device_row(&self, popup: bool, device: Device, cx: &Context<Self>) -> impl IntoElement {
         let c = ThemeManager::current(cx).colors;
-        let online = self.state.connection == Connection::Online;
-        let selected = self.keyboard.active == keyboard;
-        let (name, subtitle, image) = if keyboard {
-            (
+        let battery_visible = device == Device::Mouse && self.state.connection == Connection::Online;
+        let selected = self.device == device;
+        let (name, subtitle, image) = match device {
+            Device::Keyboard => (
                 vendor_atk::MODEL.to_owned(),
                 self.keyboard.subtitle(),
-                self.keyboard.thumbnail.clone(),
-            )
-        } else {
-            (
+                img(self.keyboard.thumbnail.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element(),
+            ),
+            Device::Mouse => (
                 if self.state.model.is_empty() {
                     "Basilisk V3 Pro 35K".to_owned()
                 } else {
                     self.device_name()
                 },
-                if online { self.profile_label() } else { self.status() },
-                self.thumbnail.clone(),
-            )
+                if battery_visible {
+                    self.profile_label()
+                } else {
+                    self.status()
+                },
+                img(self.thumbnail.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element(),
+            ),
+            Device::Gamepad(id) => {
+                let pad = self.gamepads.get(id);
+                let color = if self.gamepads.active(id) {
+                    c.success
+                } else {
+                    c.text_muted
+                };
+                (
+                    pad.map_or_else(|| "手柄".to_owned(), |pad| pad.name.clone()),
+                    pad.map_or("已断开", gamepad::status),
+                    IconSource::from(IconName::Gamepad2)
+                        .render(px(17.), color)
+                        .into_any_element(),
+                )
+            },
         };
-        let id = match (popup, keyboard) {
-            (false, _) => "device-switcher",
-            (true, false) => "current-device",
-            (true, true) => "keyboard-device",
+        let id = match (popup, device) {
+            (false, _) => "device-switcher".to_owned(),
+            (true, Device::Mouse) => "current-device".to_owned(),
+            (true, Device::Keyboard) => "keyboard-device".to_owned(),
+            (true, Device::Gamepad(id)) => format!("gamepad-device-{id}"),
         };
-        let battery = if !keyboard && online {
+        let battery = if battery_visible {
             format!(" · 电量 {}", self.battery())
         } else {
             String::new()
         };
-        gpui::base::Button::new(id)
-            .debug_selector(|| id.to_string())
+        gpui::base::Button::new(id.clone())
+            .debug_selector(|| id)
             .accessibility_label(format!("{name} · {subtitle}{battery}"))
             .flex()
+            .flex_shrink_0()
             .items_center()
             .w_full()
             .gap(px(if popup { 9. } else { 10. }))
@@ -185,8 +216,12 @@ impl Periph {
             .focus_visible(|el| el.border_1().border_color(c.focus))
             .on_click(cx.listener(move |ui, _, window, cx| {
                 if popup {
-                    let page = if keyboard { ui.keyboard.page } else { ui.page };
-                    ui.navigate_to(&(keyboard, page), window, cx);
+                    let page = match device {
+                        Device::Keyboard => ui.keyboard.page,
+                        Device::Mouse => ui.page,
+                        Device::Gamepad(_) => 0,
+                    };
+                    ui.navigate_to(&(device, page), window, cx);
                 } else {
                     ui.stop_recording(window, cx);
                     ui.key_tester.interrupt();
@@ -196,7 +231,8 @@ impl Periph {
                 }
             }))
             .child(
-                div()
+                row()
+                    .justify_center()
                     .size(px(if popup { 24. } else { 28. }))
                     .rounded(px(7.))
                     .border_1()
@@ -204,7 +240,7 @@ impl Periph {
                     .p(px(2.))
                     .bg(rgb(0x111111))
                     .flex_shrink_0()
-                    .child(img(image).size_full().object_fit(ObjectFit::Contain)),
+                    .child(image),
             )
             .child(
                 column()
@@ -222,9 +258,7 @@ impl Periph {
                     .child(
                         row()
                             .gap(px(6.))
-                            .when(online && !keyboard, |el| {
-                                el.child(self.battery_icon(px(20.), c.success))
-                            })
+                            .when(battery_visible, |el| el.child(self.battery_icon(px(20.), c.success)))
                             .child(
                                 hint(subtitle.to_owned(), cx)
                                     .min_w_0()
@@ -272,14 +306,14 @@ impl Periph {
             IconName::Battery,
             IconName::MousePointer,
         ];
-        let (pages, current): (&[&str], _) = if self.keyboard.active {
-            (&keyboard::PAGES, self.keyboard.page)
-        } else {
-            (&PAGES, self.page)
+        let (pages, current): (&[&str], _) = match self.device {
+            Device::Keyboard => (&keyboard::PAGES, self.keyboard.page),
+            Device::Mouse => (&PAGES, self.page),
+            Device::Gamepad(_) => (&[], 0),
         };
         let items = pages.iter().enumerate().map(|(i, &label)| {
             let active = i == current;
-            let icon = match (self.keyboard.active, i) {
+            let icon = match (self.device == Device::Keyboard, i) {
                 (true, 1) => IconName::SlidersHorizontal,
                 (true, 2) => IconName::ArrowUpDown,
                 (true, keyboard::TEST_PAGE) => IconName::Keyboard,
@@ -337,7 +371,12 @@ impl Periph {
                     .gap(px(2.))
                     .children(items),
             )
-            .child(div().flex_1())
+            .when(matches!(self.device, Device::Gamepad(_)), |el| {
+                el.child(self.gamepad_list(cx))
+            })
+            .when(!matches!(self.device, Device::Gamepad(_)), |el| {
+                el.child(div().flex_1())
+            })
             .child(
                 div().relative().mx(px(12.)).h(px(60.)).flex_shrink_0().child(
                     column()
@@ -380,12 +419,33 @@ impl Periph {
                                                     foreground: Some(c.text_muted),
                                                     ..Default::default()
                                                 })
-                                                .disabled(self.pending || self.keyboard.pending.is_some())
+                                                .disabled(
+                                                    self.pending
+                                                        || self.keyboard.pending.is_some()
+                                                        || self.gamepads.pending.is_some(),
+                                                )
                                                 .on_click(cx.listener(|ui, _, _, cx| ui.refresh_devices(cx))),
                                         ),
                                     )
-                                    .child(self.device_row(true, false, cx))
-                                    .child(self.device_row(true, true, cx))
+                                    .child(
+                                        column()
+                                            .id("device-rows")
+                                            .gap(px(4.))
+                                            .max_h(px(340.))
+                                            .overflow_y_scroll()
+                                            .child(self.device_row(true, Device::Mouse, cx))
+                                            .child(self.device_row(true, Device::Keyboard, cx))
+                                            .children(
+                                                self.gamepads
+                                                    .snapshot
+                                                    .devices
+                                                    .iter()
+                                                    .map(|pad| self.device_row(true, Device::Gamepad(pad.id), cx)),
+                                            ),
+                                    )
+                                    .when_some(self.gamepads.snapshot.error.as_ref(), |el, error| {
+                                        el.child(hint(error.clone(), cx).px(px(8.)).truncate().text_color(c.danger))
+                                    })
                                     .child(Divider::new())
                                     .child(
                                         row()
@@ -405,7 +465,7 @@ impl Periph {
                                     ),
                             )
                         })
-                        .child(self.device_row(false, self.keyboard.active, cx)),
+                        .child(self.device_row(false, self.device, cx)),
                 ),
             )
     }

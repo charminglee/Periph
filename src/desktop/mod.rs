@@ -1,5 +1,6 @@
 mod buttons;
 mod controls;
+mod gamepad;
 mod key_input;
 mod key_tester;
 mod keyboard;
@@ -15,6 +16,7 @@ mod widgets;
 use std::sync::Arc;
 
 use controls::*;
+use device_core::gamepad::GamepadCommand;
 use device_core::lighting::{Effect, Lighting, Zone};
 use device_core::profiles::parse_programs;
 use device_core::{Command, Connection, Setting, Snapshot};
@@ -41,6 +43,13 @@ const PAGES: [&str; 9] = [
     "鼠标测试",
 ];
 const TRAJECTORY_PAGE: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Device {
+    Mouse,
+    Keyboard,
+    Gamepad(u64),
+}
 
 fn row() -> Div {
     div().flex().items_center()
@@ -70,6 +79,8 @@ fn title(text: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 pub struct Periph {
+    device:        Device,
+    gamepads:      gamepad::Gamepads,
     keyboard:      keyboard::Keyboard,
     key_tester:    key_tester::KeyTester,
     key_input:     Option<key_input::KeyInput>,
@@ -117,6 +128,7 @@ impl Periph {
         send: mpsc::Sender<(u64, Command)>,
         updates: async_channel::Receiver<Update>,
         keyboard_send: mpsc::Sender<(u64, device_core::keyboard::KeyboardCommand)>,
+        gamepad_send: mpsc::Sender<(u64, GamepadCommand)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -135,8 +147,10 @@ impl Periph {
                                 ui.sync_keyboard(*state, Some(result), slot, window, cx)
                             },
                             Update::KeyboardDisconnected(reason) => ui.disconnect_keyboard(reason, window, cx),
+                            Update::Gamepads(state) => ui.sync_gamepads(state, None, window, cx),
+                            Update::GamepadResult(state, result) => ui.sync_gamepads(state, Some(result), window, cx),
                             Update::Disconnected(reason) => {
-                                if !ui.keyboard.active {
+                                if ui.device == Device::Mouse {
                                     nyui::close_dialog(window, cx);
                                     ui.stop_recording(window, cx);
                                     ui.devices_open = false;
@@ -162,7 +176,7 @@ impl Periph {
                                     cx,
                                 );
                                 if !ui.pending {
-                                    if !ui.keyboard.active
+                                    if ui.device == Device::Mouse
                                         && matches!(ui.page, 3 | 5 | 6)
                                         && let Err(error) = &message
                                     {
@@ -238,6 +252,9 @@ impl Periph {
             .detach();
         cx.bind_keys(["tab", "shift-tab"].map(|key| KeyBinding::new(key, NoAction, Some("KeyboardTest"))));
         cx.observe_window_activation(window, |ui, window, cx| {
+            if matches!(ui.device, Device::Gamepad(_)) {
+                ui.gamepads.monitor(window.is_window_active(), cx);
+            }
             if !window.is_window_active() {
                 ui.key_tester.interrupt();
                 ui.trajectory.interrupt();
@@ -245,11 +262,13 @@ impl Periph {
                     window.blur(cx);
                 }
                 ui.stop_recording(window, cx);
-                cx.notify();
             }
+            cx.notify();
         })
         .detach();
         Self {
+            device: Device::Mouse,
+            gamepads: gamepad::Gamepads::new(gamepad_send, window, cx),
             keyboard: keyboard::Keyboard::new(keyboard_send, window, cx),
             key_tester: Default::default(),
             key_input: None,
@@ -321,7 +340,7 @@ impl Periph {
         let switched =
             current != prev.current_profile || (library.manual != prev.library.manual && current == library.manual);
         if library_changed || switched {
-            if !self.keyboard.active && (library_changed || self.page == 6) {
+            if self.device == Device::Mouse && (library_changed || self.page == 6) {
                 nyui::close_dialog(window, cx);
             }
             if let Some(id) = self.renaming
@@ -354,14 +373,14 @@ impl Periph {
             && id != 0
             && self.state.library.macro_by_id(id).is_err()
         {
-            if !self.keyboard.active {
+            if self.device == Device::Mouse {
                 self.stop_recording(window, cx);
             }
             self.editing_macro = None;
         }
         let v = &self.state.values;
         let profile_changed = reset || switched || self.state.board.active != prev.board.active;
-        if profile_changed && !self.keyboard.active {
+        if profile_changed && self.device == Device::Mouse {
             self.shortcut = None;
             if self.binding_focus.is_focused(window) {
                 window.blur(cx);
@@ -407,22 +426,22 @@ impl Periph {
     }
 
     fn navigate(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.navigate_to(&(self.keyboard.active, page), window, cx);
+        self.navigate_to(&(self.device, page), window, cx);
     }
 
-    fn navigate_to(&mut self, &(keyboard, page): &(bool, usize), window: &mut Window, cx: &mut Context<Self>) {
+    fn navigate_to(&mut self, &(device, page): &(Device, usize), window: &mut Window, cx: &mut Context<Self>) {
         self.stop_recording(window, cx);
         nyui::close_dialog(window, cx);
         self.devices_open = false;
-        let key_test = keyboard && page == keyboard::TEST_PAGE;
+        let key_test = device == Device::Keyboard && page == keyboard::TEST_PAGE;
         if !key_test {
             self.key_input = None;
             self.key_tester.interrupt();
         } else if self.key_input.is_none() {
             self.key_input = key_input::KeyInput::start(window, cx);
         }
-        let mouse_test = !keyboard && page == TRAJECTORY_PAGE;
-        if !mouse_test && !self.keyboard.active && self.page == TRAJECTORY_PAGE {
+        let mouse_test = device == Device::Mouse && page == TRAJECTORY_PAGE;
+        if !mouse_test && self.device == Device::Mouse && self.page == TRAJECTORY_PAGE {
             self.trajectory.interrupt();
             if window.is_fullscreen() {
                 window.toggle_fullscreen();
@@ -433,14 +452,19 @@ impl Periph {
         } else if self.test_focus.is_focused(window) {
             window.blur(cx);
         }
-        if self.keyboard.active != keyboard {
+        if self.device != device {
             self.shortcut = None;
-            self.keyboard.active = keyboard;
+            self.gamepads.renaming = false;
+            let gamepad = matches!(device, Device::Gamepad(_));
+            if gamepad != matches!(self.device, Device::Gamepad(_)) {
+                self.gamepads.monitor(gamepad && window.is_window_active(), cx);
+            }
+            self.device = device;
         }
-        if keyboard {
-            self.keyboard.page = page;
-        } else {
-            self.page = page;
+        match device {
+            Device::Mouse => self.page = page,
+            Device::Keyboard => self.keyboard.page = page,
+            Device::Gamepad(_) => {},
         }
         cx.notify();
     }
@@ -554,10 +578,12 @@ impl Render for Periph {
         let online = self.state.connection == Connection::Online;
         let available = online || (self.connected && matches!(self.page, 5 | 6));
         let compact = window.viewport_size().width < px(980.);
-        let mouse_test = !self.keyboard.active && self.page == TRAJECTORY_PAGE;
+        let mouse_test = self.device == Device::Mouse && self.page == TRAJECTORY_PAGE;
         let fullscreen = mouse_test && window.is_fullscreen();
         let mut actions = None;
-        let content = if self.keyboard.active {
+        let content = if let Device::Gamepad(id) = self.device {
+            self.gamepad_page(id, &mut actions, compact, window, cx)
+        } else if self.device == Device::Keyboard {
             self.keyboard_content(&mut actions, compact, window, cx)
         } else if mouse_test {
             self.trajectory_page(&mut actions, window, cx)
@@ -609,19 +635,19 @@ impl Render for Periph {
             }
         };
         let notice = self.message.as_ref().ok().filter(|text| {
-            !self.keyboard.active
+            self.device == Device::Mouse
                 && !text.is_empty()
                 && self.connected
                 && !self.pending
                 && self.state.library_error.is_none()
                 && self.state.error.is_none()
         });
-        let (section_id, page, available) = if self.keyboard.active {
-            ("keyboard-content", self.keyboard.page, self.keyboard.online())
-        } else {
-            ("content", self.page, available)
+        let (section_id, page, available) = match self.device {
+            Device::Mouse => ("content", self.page, available),
+            Device::Keyboard => ("keyboard-content", self.keyboard.page, self.keyboard.online()),
+            Device::Gamepad(_) => ("gamepad-content", 0, true),
         };
-        let key_test = self.keyboard.active && page == keyboard::TEST_PAGE;
+        let key_test = self.device == Device::Keyboard && page == keyboard::TEST_PAGE;
         let main = column()
             .w_full()
             .min_w_0()
@@ -637,6 +663,7 @@ impl Render for Periph {
                 .child(main)
                 .into_any_element()
         };
+        let view = cx.weak_entity();
         row()
             .relative()
             .size_full()
@@ -659,11 +686,14 @@ impl Render for Periph {
                     }
                 })
             })
-            .child(MouseNavigation::new(
-                "page-history",
-                (self.keyboard.active, page),
-                cx.listener(Self::navigate_to),
-            ))
+            .child(
+                MouseNavigation::new("page-history", (self.device, page), cx.listener(Self::navigate_to)).available(
+                    move |&(device, _), cx| match device {
+                        Device::Gamepad(id) => view.upgrade().is_some_and(|v| v.read(cx).gamepads.get(id).is_some()),
+                        _ => true,
+                    },
+                ),
+            )
             .when(
                 self.devices_open || self.recording.is_some() || self.binding_focus.is_focused(window),
                 |el| {

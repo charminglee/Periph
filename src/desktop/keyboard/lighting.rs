@@ -90,7 +90,7 @@ impl Periph {
 
     pub(super) fn apply_keyboard_color(&mut self, cx: &mut Context<Self>) {
         let keyboard = &self.keyboard;
-        if !keyboard.active || keyboard.page != 4 {
+        if self.device != Device::Keyboard || keyboard.page != 4 {
             return;
         }
         let Some(light) = keyboard.current_light() else { return };

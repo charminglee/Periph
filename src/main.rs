@@ -4,13 +4,14 @@ use std::time::Duration;
 
 use desktop::Periph;
 use device_core::buttons::Action;
+use device_core::gamepad::{GamepadCommand, GamepadSnapshot};
 use device_core::keyboard::{KeyboardCommand, KeyboardSnapshot};
 use device_core::profiles::Edit;
 use device_core::{Command, Snapshot};
 use nyui::gpui::{self, *};
 use nyui::windows_shell::instance::{InstanceAcquire, acquire_single_instance, wake_existing};
 use nyui::windows_shell::placement::apply_after_open;
-use periph::ipc::{Client, KeyboardClient};
+use periph::ipc::{Client, GamepadClient, KeyboardClient};
 use periph::launch;
 use periph::platform::window as placement;
 use tokio::sync::mpsc;
@@ -28,16 +29,20 @@ enum Update {
     Keyboard(Box<KeyboardSnapshot>),
     KeyboardResult(Box<KeyboardSnapshot>, Result<String, String>, Option<u8>),
     KeyboardDisconnected(String),
+    Gamepads(GamepadSnapshot),
+    GamepadResult(GamepadSnapshot, Result<String, String>),
     Quit,
 }
 
 struct Background {
+    gamepads: mpsc::Sender<(u64, GamepadCommand)>,
     mouse:    mpsc::Sender<(u64, Command)>,
     keyboard: mpsc::Sender<(u64, KeyboardCommand)>,
     updates:  async_channel::Receiver<Update>,
 }
 
 fn background() -> Background {
+    let (gamepads, gamepad_requests) = mpsc::channel(8);
     let (keyboard, keyboard_requests) = mpsc::channel(8);
     let (tx, requests) = mpsc::channel::<(u64, Command)>(8);
     let (out, rx) = async_channel::unbounded();
@@ -47,13 +52,76 @@ fn background() -> Background {
             .build()
             .unwrap();
         runtime.block_on(async {
-            tokio::join!(sync_agent(requests, out.clone()), sync_keyboard(keyboard_requests, out));
+            tokio::join!(
+                sync_agent(requests, out.clone()),
+                sync_keyboard(keyboard_requests, out.clone()),
+                sync_gamepads(gamepad_requests, out)
+            );
         });
     });
     Background {
+        gamepads,
         mouse: tx,
         keyboard,
         updates: rx,
+    }
+}
+
+async fn sync_gamepads(mut requests: mpsc::Receiver<(u64, GamepadCommand)>, out: async_channel::Sender<Update>) {
+    let mut disconnected = false;
+    let failure = || {
+        let message = "无法连接手柄后台，请确认托盘已更新".to_owned();
+        Update::GamepadResult(
+            GamepadSnapshot {
+                error: Some(message.clone()),
+                ..Default::default()
+            },
+            Err(message),
+        )
+    };
+    while !requests.is_closed() {
+        if let Ok(mut client) = GamepadClient::connect().await {
+            disconnected = false;
+            if out.send(Update::Gamepads(client.state.clone())).await.is_err() {
+                return;
+            }
+            loop {
+                let event = tokio::select! {
+                    result = client.update() => {
+                        if result.is_err() { break; }
+                        Update::Gamepads(client.state.clone())
+                    },
+                    request = requests.recv() => {
+                        let Some((generation, command)) = request else { return };
+                        let message = match &command {
+                            GamepadCommand::Refresh => "手柄已刷新",
+                            GamepadCommand::Rename { .. } => "手柄名称已保存",
+                            GamepadCommand::Link { .. } => "已关联手柄",
+                            GamepadCommand::Unlink { .. } => "已解除关联",
+                        };
+                        let Ok(reply) = client.command(generation, command).await else { break };
+                        Update::GamepadResult(reply.state, reply.error.map_or_else(|| Ok(message.into()), Err))
+                    }
+                };
+                if out.send(event).await.is_err() {
+                    return;
+                }
+            }
+        }
+        if !disconnected && out.send(failure()).await.is_err() {
+            return;
+        }
+        disconnected = true;
+        let retry = tokio::time::sleep(Duration::from_millis(1200));
+        tokio::pin!(retry);
+        loop {
+            tokio::select! {
+                _ = &mut retry => break,
+                request = requests.recv() => {
+                    if request.is_none() || out.send(failure()).await.is_err() { return; }
+                }
+            }
+        }
     }
 }
 
@@ -260,7 +328,16 @@ fn main() -> std::io::Result<()> {
                     true
                 });
                 let background = background();
-                cx.new(|cx| Periph::new(background.mouse, background.updates, background.keyboard, window, cx))
+                cx.new(|cx| {
+                    Periph::new(
+                        background.mouse,
+                        background.updates,
+                        background.keyboard,
+                        background.gamepads,
+                        window,
+                        cx,
+                    )
+                })
             })
             .detach_and_log_err(cx);
             cx.activate(true);

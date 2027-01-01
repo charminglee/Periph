@@ -26,7 +26,6 @@ pub(super) const PAGES: [&str; 8] = [
 pub(super) const TEST_PAGE: usize = 7;
 
 pub(super) struct Keyboard {
-    pub(super) active: bool,
     pub(super) page: usize,
     snapshot: KeyboardSnapshot,
     pub(super) pending: Option<KeyboardCommand>,
@@ -96,7 +95,6 @@ impl Keyboard {
         .detach();
         Self {
             send,
-            active: false,
             page: 0,
             snapshot: KeyboardSnapshot::default(),
             pending: None,
@@ -149,6 +147,7 @@ impl Periph {
     pub(super) fn refresh_devices(&mut self, cx: &mut Context<Self>) {
         self.submit(Command::Refresh, cx);
         self.submit_keyboard(KeyboardCommand::Refresh, cx);
+        self.gamepads.submit(0, GamepadCommand::Refresh, cx);
     }
 
     fn submit_keyboard(&mut self, command: KeyboardCommand, cx: &mut Context<Self>) {
@@ -215,17 +214,17 @@ impl Periph {
         if reset || (success && matches!(command, Some(KeyboardCommand::RenameSlot { .. }))) {
             self.keyboard.renaming = None;
         }
-        if self.keyboard.active && reset {
+        if self.device == Device::Keyboard && reset {
             nyui::close_dialog(window, cx);
         }
-        if self.keyboard.active && bindings_changed {
+        if self.device == Device::Keyboard && bindings_changed {
             self.shortcut = None;
             if self.binding_focus.is_focused(window) {
                 window.blur(cx);
             }
         }
         if macro_changed || (success && saved == self.keyboard.editing_macro && saved.is_some()) {
-            if self.keyboard.active {
+            if self.device == Device::Keyboard {
                 self.stop_recording(window, cx);
             }
             self.keyboard.editing_macro = None;
@@ -240,7 +239,7 @@ impl Periph {
             self.keyboard.load_light(window, cx);
         }
         if let Some(result) = result
-            && (self.keyboard.active || result.is_err())
+            && (self.device == Device::Keyboard || result.is_err())
         {
             let (tone, message) = match result {
                 Ok(text) => (ToastKind::Success, text),
@@ -263,7 +262,7 @@ impl Periph {
     ) {
         let generation = self.keyboard.snapshot.generation;
         let accept = cx.listener(move |ui, _, _, cx| {
-            if ui.keyboard.active && ui.keyboard.snapshot.generation == generation {
+            if ui.device == Device::Keyboard && ui.keyboard.snapshot.generation == generation {
                 ui.submit_keyboard(command.clone(), cx);
             }
         });

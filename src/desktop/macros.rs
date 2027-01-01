@@ -142,7 +142,7 @@ impl Periph {
     }
 
     fn active_sequence(&self) -> &Entity<TextareaState> {
-        if self.keyboard.active {
+        if self.device == Device::Keyboard {
             &self.keyboard.sequence
         } else {
             &self.sequence
@@ -171,7 +171,7 @@ impl Periph {
         if !text.is_empty() {
             self.append_steps(&text, window, cx);
         }
-        if !self.keyboard.active {
+        if self.device == Device::Mouse {
             self.message = Ok("录制已停止，可编辑步骤后保存".into());
         }
         cx.notify();
@@ -194,7 +194,7 @@ impl Periph {
             RecorderEvent::Modifiers(m) => r.modifiers(*m),
             RecorderEvent::MouseDown(button) => r.mouse(*button, true),
             RecorderEvent::MouseUp(button) => r.mouse(*button, false),
-            RecorderEvent::Scroll(y) if !self.keyboard.active => {
+            RecorderEvent::Scroll(y) if self.device == Device::Mouse => {
                 r.push(if *y > px(0.) { "WheelUp" } else { "WheelDown" }.into())
             },
             RecorderEvent::Stop => return self.stop_recording(window, cx),
@@ -233,7 +233,7 @@ impl Periph {
                             ),
                     )
                     .child(hint(
-                        if self.keyboard.active {
+                        if self.device == Device::Keyboard {
                             "在此区域按键或点击鼠标。按 Esc 或切走窗口会停止录制并补齐松开动作。"
                         } else {
                             "在此区域按键、点击或滚动。按 Esc 或切走窗口会停止录制并补齐松开动作。"
@@ -408,7 +408,7 @@ impl Periph {
     }
 
     fn step_shortcuts(&self, disabled: bool, cx: &Context<Self>) -> Div {
-        let tokens = if self.keyboard.active {
+        let tokens = if self.device == Device::Keyboard {
             ["50ms", "150ms", "M1", "M2", "M3", "M4", "Ctrl+C"]
         } else {
             ["50ms", "150ms", "M1", "M2", "WheelUp", "WheelDown", "Ctrl+C"]
@@ -428,7 +428,7 @@ impl Periph {
     }
 
     pub(super) fn macro_steps(&self, header: Div, status: Div, cx: &mut Context<Self>) -> Card {
-        let pending = if self.keyboard.active {
+        let pending = if self.device == Device::Keyboard {
             self.keyboard.pending.is_some()
         } else {
             self.pending
