@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::Connection;
+use crate::{Appearance, Connection, DeviceImage};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -73,6 +73,8 @@ pub struct Gamepad {
     pub battery:      Option<Battery>,
     pub name:         String,
     pub alias:        Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image:        Option<DeviceImage>,
     pub edition:      Option<String>,
     pub color_code:   Option<String>,
     pub transport:    Transport,
@@ -146,6 +148,7 @@ pub struct GamepadSnapshot {
 pub enum GamepadCommand {
     Refresh,
     Rename { id: u64, name: String },
+    Customize { id: u64, appearance: Appearance },
     Link { id: u64, target: u64 },
     Unlink { id: u64 },
 }

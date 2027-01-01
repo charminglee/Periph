@@ -5,7 +5,7 @@ use std::{fs, thread};
 
 use anyhow::{Context, Result, bail, ensure};
 use device_core::gamepad::{Gamepad, GamepadCommand, GamepadSnapshot, Model, Transport};
-use device_core::{Connection, timestamp};
+use device_core::{Connection, DeviceImage, timestamp};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, watch};
@@ -24,6 +24,8 @@ struct Record {
     key:          String,
     other:        Option<String>,
     alias:        Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image:        Option<DeviceImage>,
     color_code:   Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     xbox_usb:     Option<String>,
@@ -123,6 +125,7 @@ impl Book {
             product_name: None,
             firmware: None,
             alias: None,
+            image: None,
             color_code: None,
             xbox_usb: None,
             manual_only: false,
@@ -237,6 +240,9 @@ impl Book {
             if self.records[keep].alias.is_none() {
                 self.records[keep].alias = self.records[remove].alias.take();
             }
+            if self.records[keep].image.is_none() {
+                self.records[keep].image = self.records[remove].image.take();
+            }
             self.records[keep].xbox_usb = Some(usb);
             merged.insert(self.records[keep].id, self.records[remove].id);
             self.records.remove(remove);
@@ -248,7 +254,7 @@ impl Book {
         use GamepadCommand::*;
         let id = match &command {
             Refresh => return Ok(()),
-            Rename { id, .. } | Link { id, .. } | Unlink { id } => *id,
+            Rename { id, .. } | Customize { id, .. } | Link { id, .. } | Unlink { id } => *id,
         };
         let current = state
             .devices
@@ -259,8 +265,13 @@ impl Book {
             .records
             .iter()
             .position(|r| r.id == id)
-            .context("临时手柄无法保存关联或名称")?;
+            .context("临时手柄无法保存关联或自定义设置")?;
         match command {
+            Customize { appearance, .. } => {
+                appearance.validate()?;
+                self.records[index].alias = appearance.alias;
+                self.records[index].image = appearance.image;
+            },
             Rename { name, .. } => {
                 let name = name.trim();
                 ensure!(
@@ -296,6 +307,7 @@ impl Book {
                 saved.transport = source.transport;
                 saved.product_name = source.product_name.or(saved.product_name.take());
                 saved.alias = saved.alias.take().or(source.alias);
+                saved.image = saved.image.take().or(source.image);
                 saved.xbox_usb = None;
             },
             Unlink { .. } => {
@@ -454,6 +466,7 @@ impl Devices {
                 pad.firmware.clone_from(&record.firmware);
             }
             pad.alias.clone_from(&record.alias);
+            pad.image.clone_from(&record.image);
             pad.linked = record.other.is_some();
             pad.merged_from = merged
                 .get(&record.id)

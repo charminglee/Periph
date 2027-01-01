@@ -12,6 +12,41 @@ pub mod macros;
 pub mod profiles;
 use lighting::Lighting;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceImage {
+    pub file:  String,
+    pub cover: bool,
+}
+
+impl DeviceImage {
+    pub fn valid_file(&self) -> bool {
+        self.file.split_once('.').is_some_and(|(hash, ext)| {
+            hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) && matches!(ext, "png" | "jpg" | "webp")
+        })
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Appearance {
+    pub alias: Option<String>,
+    pub image: Option<DeviceImage>,
+}
+
+impl Appearance {
+    pub fn validate(&self) -> Result<()> {
+        if let Some(name) = &self.alias {
+            ensure!(name.chars().count() <= 32, "名称最多 32 个字符");
+            ensure!(!name.chars().any(char::is_control), "名称不能包含控制字符");
+            ensure!(!name.is_empty() && name.trim() == name, "设备名称无效");
+        }
+        ensure!(
+            self.image.as_ref().is_none_or(DeviceImage::valid_file),
+            "设备图片文件名无效"
+        );
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Dpi {
     pub x: u16,

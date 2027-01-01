@@ -96,6 +96,7 @@ async fn sync_gamepads(mut requests: mpsc::Receiver<(u64, GamepadCommand)>, out:
                         let message = match &command {
                             GamepadCommand::Refresh => "手柄已刷新",
                             GamepadCommand::Rename { .. } => "手柄名称已保存",
+                            GamepadCommand::Customize { .. } => "自定义设置已保存",
                             GamepadCommand::Link { .. } => "已关联手柄",
                             GamepadCommand::Unlink { .. } => "已解除关联",
                         };

@@ -299,6 +299,49 @@ fn series(key: &str, transport: Transport, usb: Option<&str>) -> Endpoint {
 }
 
 #[test]
+fn custom_name_and_image_survive_offline_edits_and_xbox_association() {
+    let mut list = devices();
+    let usb = series("usb-a", Transport::Usb, None);
+    let mut bt = series("bt-a", Transport::Bluetooth, None);
+    list.update(vec![usb, bt.clone()], list.book.clone());
+    list.update(vec![], list.book.clone());
+    let generation = list.state.devices[1].generation;
+    let image = DeviceImage {
+        file:  format!("{}.webp", "a".repeat(64)),
+        cover: true,
+    };
+    let mut appearance = device_core::Appearance {
+        alias: Some("客厅".into()),
+        image: Some(image.clone()),
+    };
+    let command = |appearance| GamepadCommand::Customize { id: 2, appearance };
+    list.command(generation, command(appearance.clone())).unwrap();
+    appearance.alias = Some("坏\n名称".into());
+    assert!(list.command(generation, command(appearance.clone())).is_err());
+    appearance.alias = None;
+    appearance.image.as_mut().unwrap().file = "../other.png".into();
+    assert!(list.command(generation, command(appearance)).is_err());
+    let book = serde_json::from_slice(&serde_json::to_vec(&list.book).unwrap()).unwrap();
+    bt.xbox_usb_identity = Some("usb-a".into());
+    list.update(vec![bt], book);
+    let pads = &list.state.devices;
+    assert_eq!(pads.len(), 1);
+    assert_eq!(pads[0].name, "客厅");
+    assert_eq!(pads[0].image, Some(image));
+    list.command(
+        pads[0].generation,
+        GamepadCommand::Customize {
+            id:         1,
+            appearance: Default::default(),
+        },
+    )
+    .unwrap();
+    let pad = &list.state.devices[0];
+    assert_eq!(pad.name, pad.default_name());
+    assert!(pad.image.is_none());
+}
+
+#[test]
 fn series_migrates_duplicate_records_and_switches_two_pads_in_opposite_directions() {
     let mut list = devices();
     let a = series("usb-01", Transport::Usb, None);
