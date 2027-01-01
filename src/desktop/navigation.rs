@@ -226,13 +226,11 @@ impl Periph {
                 .into_any_element(),
         };
         let battery = level.map_or_else(String::new, |level| format!(" · 电量 {level}%"));
+        let title = name.clone();
         gpui::base::Button::new(id.clone())
             .debug_selector(|| id)
             .accessibility_label(format!("{name} · {subtitle}{battery}"))
-            .when(matches!(device, Device::Gamepad(_)), |el| {
-                let title = name.clone();
-                el.tooltip(move |_, cx| cx.new(|_| DeviceNameTip(title.clone())).into())
-            })
+            .tooltip(move |_, cx| cx.new(|_| DeviceNameTip(title.clone())).into())
             .flex()
             .flex_shrink_0()
             .items_center()
