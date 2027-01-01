@@ -6,11 +6,22 @@ use tokio::sync::mpsc;
 use super::{Connection, Device, Gamepad, GamepadCommand, GamepadSnapshot, Key, Reading, Transport, Update};
 use crate::desktop::tests::{click, setup_with_updates, side_button};
 
+const GENSHIN: &str = "DualSense Wireless Controller 《原神》限定版";
+
 fn devices() -> GamepadSnapshot {
     let pad = |id, model: Model, transport| Gamepad {
         id,
         generation: id + 10,
         model,
+        product_name: Some(
+            if model.is_sony() {
+                "DualSense Wireless Controller"
+            } else {
+                "Xbox Wireless Controller"
+            }
+            .to_owned(),
+        ),
+        pid: if model.is_sony() { 0x0CE6 } else { 0x0B13 },
         name: format!("{} {id}", model.label()),
         transport,
         connection: Connection::Online,
@@ -20,6 +31,7 @@ fn devices() -> GamepadSnapshot {
         devices: vec![
             Gamepad {
                 edition: Some("《原神》限定版".into()),
+                color_code: Some("ZE".into()),
                 alias: Some("一号".into()),
                 name: "一号".into(),
                 ..pad(1, Model::DualSense, Transport::Usb)
@@ -33,6 +45,129 @@ fn devices() -> GamepadSnapshot {
 }
 
 #[gpui::test]
+fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overview(cx: &mut TestAppContext) {
+    let (tx, rx) = async_channel::unbounded();
+    let (view, w, _) = setup_with_updates(cx, rx);
+    w.update(|window, _| window.activate_window());
+    let mut snapshot = devices();
+    tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
+    click(w, "device-switcher");
+    click(w, "gamepad-device-1");
+    for (width, height) in [(1200., 780.), (870., 610.)] {
+        w.simulate_resize(size(px(width), px(height)));
+        w.run_until_parked();
+        let photo = w.debug_bounds("gamepad-photo").unwrap();
+        assert!(photo.size.width > px(200.) && photo.size.height > px(150.));
+        assert!(w.debug_bounds(GENSHIN).unwrap().right() <= photo.left());
+        assert!(photo.bottom() <= px(height));
+        assert!(w.debug_bounds("go-gamepad-test").is_none());
+        assert!(w.debug_bounds("gamepad-rename").is_none());
+        assert!(w.debug_bounds("gamepad-select-1").is_none());
+        assert!(w.debug_bounds("gamepad-model-image").is_none());
+        assert!(w.debug_bounds("手柄测试说明").is_none());
+    }
+    click(w, "手柄测试");
+    assert!(w.debug_bounds("手柄测试说明").is_some());
+    assert!(w.debug_bounds("gamepad-photo").is_none());
+    w.update(|_, cx| {
+        view.update(cx, |ui, _| {
+            ui.gamepads.readings.insert(1, Reading::default());
+        })
+    });
+    side_button(w, Back, "设备概览");
+    w.update(|_, cx| assert!(view.read(cx).gamepads.readings.is_empty()));
+    assert!(w.debug_bounds(GENSHIN).is_some());
+    side_button(w, Forward, "设备概览");
+    assert!(w.debug_bounds("手柄测试说明").is_some());
+    click(w, "设备概览");
+    snapshot.devices[0].transport = Transport::Bluetooth;
+    snapshot.devices[0].generation += 1;
+    snapshot.devices[0].product_name = Some("Wireless Controller".into());
+    tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
+    w.run_until_parked();
+    assert!(w.debug_bounds("Wireless Controller 《原神》限定版").is_some());
+    assert!(w.debug_bounds("gamepad-model-image").is_none());
+    click(w, "device-switcher");
+    click(w, "gamepad-device-2");
+    assert!(w.debug_bounds("DualSense Wireless Controller").is_some());
+    assert!(w.debug_bounds("gamepad-model-image").is_some());
+    snapshot.devices[1].color_code = Some("01".into());
+    snapshot.devices[1].edition = Some("午夜黑".into());
+    tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
+    w.run_until_parked();
+    assert!(w.debug_bounds("DualSense Wireless Controller").is_some());
+    assert!(w.debug_bounds("gamepad-model-image").is_none());
+    snapshot.devices[1].color_code = Some("ZK".into());
+    snapshot.devices[1].edition = Some("《漫威金刚狼》艾德曼合金限定版".into());
+    tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
+    w.run_until_parked();
+    let long_title = w
+        .debug_bounds("DualSense Wireless Controller 《漫威金刚狼》艾德曼合金限定版")
+        .unwrap();
+    assert!(long_title.right() <= w.debug_bounds("gamepad-photo").unwrap().left());
+    assert!(w.debug_bounds("已连接").unwrap().bottom() <= px(610.));
+    snapshot.devices[1].product_name = None;
+    tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
+    w.run_until_parked();
+    assert!(w.debug_bounds("DualSense 《漫威金刚狼》艾德曼合金限定版").is_some());
+    click(w, "device-switcher");
+    click(w, "gamepad-device-4");
+    assert!(w.debug_bounds("Xbox Wireless Controller").is_some());
+    assert!(w.debug_bounds("gamepad-model-image").is_some());
+    snapshot.devices[3].connection = Connection::Missing;
+    snapshot.devices[3].pid = 0;
+    tx.try_send(Update::Gamepads(snapshot)).unwrap();
+    w.run_until_parked();
+    assert!(w.debug_bounds("已断开").is_some());
+    assert!(w.debug_bounds("Xbox Wireless Controller").is_some());
+}
+
+#[test]
+fn artwork_tracks_the_model_and_color_independently_of_connection_and_local_name() {
+    let mut pads = devices().devices;
+    let (genshin, exact) = super::overview::picture(&pads[0]);
+    assert!(exact);
+    let (standard, exact) = super::overview::picture(&pads[1]);
+    assert!(!exact);
+    assert_ne!(standard.id(), genshin.id());
+    pads[1].color_code = Some("ZE".into());
+    assert!(std::sync::Arc::ptr_eq(&genshin, &super::overview::picture(&pads[1]).0));
+    pads[1].color_code = Some("ZZ".into());
+    assert_eq!(super::overview::picture(&pads[1]).0.id(), standard.id());
+    let (series, exact) = super::overview::picture(&pads[2]);
+    assert!(!exact);
+    pads[3].color_code = Some("ZE".into());
+    assert!(std::sync::Arc::ptr_eq(&series, &super::overview::picture(&pads[3]).0));
+    for model in [Model::XboxElite2, Model::XboxOneS] {
+        pads[3].model = model;
+        assert_ne!(series.id(), super::overview::picture(&pads[3]).0.id());
+    }
+}
+
+#[gpui::test]
+fn all_controller_photos_decode_and_have_distinct_assets(cx: &mut TestAppContext) {
+    let renderer = cx.update(|cx| cx.svg_renderer());
+    let mut images = std::collections::BTreeSet::new();
+    let mut pad = Gamepad::default();
+    for code in
+        "00 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 30 Z1 Z2 Z3 Z4 Z5 Z6 Z7 Z8 ZA ZB ZC ZD ZE ZF ZH ZI ZJ ZK ZM"
+            .split_whitespace()
+    {
+        pad.color_code = Some(code.to_owned());
+        let (image, exact) = super::overview::picture(&pad);
+        assert!(exact && images.insert(image.id()), "{code}");
+        image.to_image_data(renderer.clone()).unwrap();
+    }
+    for model in [Model::XboxSeries, Model::XboxOneS, Model::XboxElite2] {
+        pad.model = model;
+        pad.color_code = None;
+        let (image, exact) = super::overview::picture(&pad);
+        assert!(!exact && images.insert(image.id()), "{model:?}");
+        image.to_image_data(renderer.clone()).unwrap();
+    }
+}
+
+#[gpui::test]
 fn gamepad_history_tracks_instances_and_skips_removed_devices(cx: &mut TestAppContext) {
     let (tx, rx) = async_channel::unbounded();
     let (view, w, mut mouse) = setup_with_updates(cx, rx);
@@ -41,52 +176,46 @@ fn gamepad_history_tracks_instances_and_skips_removed_devices(cx: &mut TestAppCo
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
     click(w, "device-switcher");
     click(w, "gamepad-device-4");
-    click(w, "gamepad-select-1");
-    assert!(w.debug_bounds("一号").is_some());
-    assert!(w.debug_bounds("《原神》限定版").is_some());
-    click(w, "gamepad-select-2");
-    assert!(w.debug_bounds("DualSense 2").is_some());
-    assert!(w.debug_bounds("《原神》限定版").is_none());
-    side_button(w, Back, "gamepad-select-1");
+    click(w, "device-switcher");
+    click(w, "gamepad-device-1");
+    assert!(w.debug_bounds(GENSHIN).is_some());
+    click(w, "device-switcher");
+    click(w, "gamepad-device-2");
+    assert!(w.debug_bounds("DualSense Wireless Controller").is_some());
+    assert!(w.debug_bounds(GENSHIN).is_none());
+    side_button(w, Back, "设备概览");
     w.update(|_, cx| assert_eq!(view.read(cx).device, Device::Gamepad(1)));
-    side_button(w, Forward, "gamepad-select-1");
+    side_button(w, Forward, "设备概览");
     snapshot.devices.remove(0);
     tx.try_send(Update::Gamepads(snapshot)).unwrap();
     w.run_until_parked();
     w.update(|_, cx| assert_eq!(view.read(cx).device, Device::Gamepad(2)));
-    side_button(w, Back, "gamepad-select-2");
+    side_button(w, Back, "设备概览");
     w.update(|_, cx| assert_eq!(view.read(cx).device, Device::Gamepad(4)));
-    side_button(w, Back, "gamepad-select-2");
+    side_button(w, Back, "设备概览");
     w.update(|_, cx| assert_eq!(view.read(cx).device, Device::Mouse));
     assert!(mouse.try_recv().is_err());
 }
 
 #[gpui::test]
-fn renaming_a_single_pad_preserves_its_edition_and_a_new_connection_cancels_the_edit(cx: &mut TestAppContext) {
+fn gamepad_pages_leave_refresh_in_the_device_menu_and_omit_the_name_editor(cx: &mut TestAppContext) {
     let (tx, rx) = async_channel::unbounded();
-    let (view, w, _) = setup_with_updates(cx, rx);
+    let (view, w, _mouse) = setup_with_updates(cx, rx);
     let (send, mut commands) = mpsc::channel(8);
     w.update(|_, cx| view.update(cx, |ui, _| ui.gamepads.send = send));
-    let mut snapshot = devices();
-    tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
+    tx.try_send(Update::Gamepads(devices())).unwrap();
     click(w, "device-switcher");
     click(w, "gamepad-device-1");
-    click(w, "gamepad-rename");
-    w.simulate_input("客厅");
-    click(w, "gamepad-save");
-    assert!(matches!(commands.try_recv(), Ok((11, GamepadCommand::Rename{id:1,name})) if name=="客厅"));
-    snapshot.devices[0].alias = Some("客厅".into());
-    snapshot.devices[0].name = "客厅".into();
-    tx.try_send(Update::GamepadResult(snapshot.clone(), Ok("已保存".into())))
-        .unwrap();
-    w.run_until_parked();
-    assert!(w.debug_bounds("客厅").is_some());
-    assert!(w.debug_bounds("《原神》限定版").is_some());
-    click(w, "gamepad-rename");
-    snapshot.devices[0].generation += 1;
-    tx.try_send(Update::Gamepads(snapshot)).unwrap();
-    w.run_until_parked();
-    assert!(w.debug_bounds("gamepad-save").is_none());
+    for page in ["设备概览", "手柄测试"] {
+        click(w, page);
+        assert!(w.debug_bounds("gamepad-refresh").is_none());
+        assert!(w.debug_bounds("gamepad-rename").is_none());
+        assert!(w.debug_bounds("一号").is_none());
+        assert_eq!(w.debug_bounds("titlebar-drag").unwrap().right(), px(1280. - 26.));
+    }
+    click(w, "device-switcher");
+    click(w, "devices-refresh");
+    assert!(matches!(commands.try_recv(), Ok((0, GamepadCommand::Refresh))));
     assert!(commands.try_recv().is_err());
 }
 
@@ -100,6 +229,7 @@ fn readings_are_isolated_and_cleared_on_disconnect_focus_loss_and_exit(cx: &mut 
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
     click(w, "device-switcher");
     click(w, "gamepad-device-2");
+    click(w, "手柄测试");
     let frame = |buttons| Reading {
         input: Some(Input {
             supported: u32::MAX,
@@ -125,16 +255,20 @@ fn readings_are_isolated_and_cleared_on_disconnect_focus_loss_and_exit(cx: &mut 
     assert!(w.debug_bounds("gamepad-held-L3").is_some());
     assert!(w.debug_bounds("gamepad-held-R2").unwrap().bottom() <= px(610.));
     assert!(w.debug_bounds("gamepad-held-East").is_none());
-    assert!(w.debug_bounds("gamepad-active-1").is_some());
-    assert!(w.debug_bounds("gamepad-active-2").is_some());
+    assert!(w.debug_bounds("gamepad-active-1").is_none());
+    assert!(w.debug_bounds("gamepad-active-2").is_none());
     snapshot.devices[1].connection = Connection::Missing;
     tx.try_send(Update::Gamepads(snapshot)).unwrap();
     w.run_until_parked();
     assert!(w.debug_bounds("gamepad-held-South").is_none());
-    assert!(w.debug_bounds("gamepad-active-2").is_none());
-    assert!(w.debug_bounds("gamepad-active-1").is_some());
-    w.update(|_, cx| assert_eq!(view.read(cx).device, Device::Gamepad(2)));
-    click(w, "gamepad-select-1");
+    w.update(|_, cx| {
+        let ui = view.read(cx);
+        assert_eq!(ui.device, Device::Gamepad(2));
+        assert!(ui.gamepads.readings.contains_key(&1));
+        assert!(!ui.gamepads.readings.contains_key(&2));
+    });
+    click(w, "device-switcher");
+    click(w, "gamepad-device-1");
     assert!(w.debug_bounds("gamepad-held-East").is_some());
     w.deactivate_window();
     w.update(|window, cx| {
@@ -168,8 +302,10 @@ fn xbox_links_only_compatible_offline_records_and_keeps_the_target_selected(cx: 
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
     click(w, "device-switcher");
     click(w, "gamepad-device-1");
+    click(w, "手柄测试");
     assert!(w.debug_bounds("gamepad-link").is_none());
-    click(w, "gamepad-select-3");
+    click(w, "device-switcher");
+    click(w, "gamepad-device-3");
     click(w, "gamepad-link");
     assert!(w.debug_bounds("gamepad-link-2").is_none());
     click(w, "gamepad-link-4");

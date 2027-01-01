@@ -268,7 +268,7 @@ impl Periph {
         .detach();
         Self {
             device: Device::Mouse,
-            gamepads: gamepad::Gamepads::new(gamepad_send, window, cx),
+            gamepads: gamepad::Gamepads::new(gamepad_send),
             keyboard: keyboard::Keyboard::new(keyboard_send, window, cx),
             key_tester: Default::default(),
             key_input: None,
@@ -452,19 +452,20 @@ impl Periph {
         } else if self.test_focus.is_focused(window) {
             window.blur(cx);
         }
-        if self.device != device {
+        let was_gamepad = matches!(self.device, Device::Gamepad(_));
+        let gamepad = matches!(device, Device::Gamepad(_));
+        let gamepad_page_changed = gamepad && self.gamepads.page != page;
+        if self.device != device || gamepad_page_changed {
             self.shortcut = None;
-            self.gamepads.renaming = false;
-            let gamepad = matches!(device, Device::Gamepad(_));
-            if gamepad != matches!(self.device, Device::Gamepad(_)) {
-                self.gamepads.monitor(gamepad && window.is_window_active(), cx);
-            }
             self.device = device;
         }
         match device {
             Device::Mouse => self.page = page,
             Device::Keyboard => self.keyboard.page = page,
-            Device::Gamepad(_) => {},
+            Device::Gamepad(_) => self.gamepads.page = page,
+        }
+        if gamepad != was_gamepad || gamepad_page_changed {
+            self.gamepads.monitor(gamepad && window.is_window_active(), cx);
         }
         cx.notify();
     }
@@ -645,7 +646,7 @@ impl Render for Periph {
         let (section_id, page, available) = match self.device {
             Device::Mouse => ("content", self.page, available),
             Device::Keyboard => ("keyboard-content", self.keyboard.page, self.keyboard.online()),
-            Device::Gamepad(_) => ("gamepad-content", 0, true),
+            Device::Gamepad(_) => ("gamepad-content", self.gamepads.page, true),
         };
         let key_test = self.device == Device::Keyboard && page == keyboard::TEST_PAGE;
         let main = column()

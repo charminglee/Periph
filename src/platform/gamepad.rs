@@ -9,7 +9,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Instant;
 
 use anyhow::Result;
 use device_core::Connection;
@@ -432,10 +431,9 @@ pub(crate) fn scan(previous: &[Endpoint], retry: bool) -> Result<Vec<Endpoint>> 
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Reading {
-    pub input:      Option<Input>,
-    pub last:       Option<Button>,
-    pub pressed_at: Option<Instant>,
-    pub error:      Option<String>,
+    pub input: Option<Input>,
+    pub last:  Option<Button>,
+    pub error: Option<String>,
 }
 
 impl Reading {
@@ -444,7 +442,6 @@ impl Reading {
             let pressed = input.buttons & !prev.buttons;
             if pressed != 0 {
                 self.last = Button::ALL.into_iter().find(|b| pressed & b.bit() != 0);
-                self.pressed_at = Some(Instant::now());
             }
         }
         self.input = Some(input);

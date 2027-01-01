@@ -1,16 +1,21 @@
+mod overview;
+
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 use device_core::gamepad::{Button as Key, Gamepad, GamepadSnapshot, Transport};
+pub(super) use overview::thumbnail;
 use periph::platform::gamepad::{Monitor, Reading};
 
 use super::*;
 
+pub(super) const PAGES: [&str; 2] = ["设备概览", "手柄测试"];
+pub(super) const TEST_PAGE: usize = 1;
+
 pub(super) struct Gamepads {
+    pub(super) page: usize,
     pub(super) snapshot: GamepadSnapshot,
     pub(super) pending: Option<GamepadCommand>,
-    pub(super) renaming: bool,
-    alias: Entity<InputState>,
     send: mpsc::Sender<(u64, GamepadCommand)>,
     monitor: Monitor,
     clock: Option<Task<()>>,
@@ -26,24 +31,12 @@ pub(super) fn status(pad: &Gamepad) -> &'static str {
 }
 
 impl Gamepads {
-    pub(super) fn new(
-        send: mpsc::Sender<(u64, GamepadCommand)>,
-        window: &mut Window,
-        cx: &mut Context<Periph>,
-    ) -> Self {
-        let alias = cx.new(|cx| InputState::new(window, cx).placeholder("留空恢复默认名称"));
-        cx.subscribe(&alias, |ui, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                ui.rename_gamepad(cx);
-            }
-        })
-        .detach();
+    pub(super) fn new(send: mpsc::Sender<(u64, GamepadCommand)>) -> Self {
         Self {
+            page: 0,
             send,
-            alias,
             pending: None,
             snapshot: GamepadSnapshot::default(),
-            renaming: false,
             monitor: Monitor::default(),
             clock: None,
             readings: BTreeMap::new(),
@@ -54,15 +47,9 @@ impl Gamepads {
         self.snapshot.devices.iter().find(|pad| pad.id == id)
     }
 
-    pub(super) fn active(&self, id: u64) -> bool {
-        self.readings
-            .get(&id)
-            .is_some_and(|r| r.pressed_at.is_some() || r.input.is_some_and(|input| input.buttons != 0))
-    }
-
     pub(super) fn monitor(&mut self, enabled: bool, cx: &mut Context<Periph>) {
         let devices = &self.snapshot.devices;
-        if !enabled || !devices.iter().any(|pad| pad.connection == Connection::Online) {
+        if self.page != TEST_PAGE || !enabled || !devices.iter().any(|pad| pad.connection == Connection::Online) {
             self.clock = None;
             self.monitor.sync(&[]);
             self.readings.clear();
@@ -81,12 +68,7 @@ impl Gamepads {
                 if this
                     .update(cx, |ui, cx| {
                         let pads = &mut ui.gamepads;
-                        let mut next = pads.monitor.readings();
-                        for reading in next.values_mut() {
-                            reading
-                                .pressed_at
-                                .take_if(|t| t.elapsed() >= Duration::from_millis(250));
-                        }
+                        let next = pads.monitor.readings();
                         if pads.readings != next {
                             pads.readings = next;
                             cx.notify();
@@ -130,7 +112,6 @@ impl Periph {
             if changed {
                 pads.readings.remove(&before.id);
                 if self.device == Device::Gamepad(before.id) {
-                    pads.renaming = false;
                     nyui::close_dialog(window, cx);
                 }
             }
@@ -144,9 +125,6 @@ impl Periph {
                         Toast::new("gamepad-error", ToastKind::Error, error.clone())
                     });
                 },
-                (GamepadCommand::Rename { id, .. }, Ok(_)) if self.device == Device::Gamepad(id) => {
-                    pads.renaming = false;
-                },
                 (GamepadCommand::Link { id, target }, Ok(_)) if self.device == Device::Gamepad(id) => {
                     self.device = Device::Gamepad(target);
                 },
@@ -158,150 +136,26 @@ impl Periph {
         }
     }
 
-    fn rename_gamepad(&mut self, cx: &mut Context<Self>) {
-        let Device::Gamepad(id) = self.device else { return };
-        let pads = &mut self.gamepads;
-        if pads.renaming
-            && let Some(pad) = pads.get(id)
-        {
-            let name = pads.alias.read(cx).value().trim().to_owned();
-            pads.submit(pad.generation, GamepadCommand::Rename { id, name }, cx);
+    fn gamepad_link_action(&self, pad: &Gamepad, cx: &Context<Self>) -> Option<AnyElement> {
+        if pad.temporary {
+            return Some(hint("临时设备 · 身份待确认", cx).into_any_element());
         }
-    }
-
-    pub(super) fn gamepad_list(&self, cx: &Context<Self>) -> Div {
-        let theme = ThemeManager::current(cx);
-        let c = theme.colors;
-        let pads = &self.gamepads;
-        let rows = pads.snapshot.devices.iter().map(|pad| {
-            let id = pad.id;
-            let active = pads.active(id);
-            let selected = self.device == Device::Gamepad(id);
-            let color = if active {
-                c.success
-            } else if selected {
-                c.text
-            } else {
-                c.text_muted
-            };
-            gpui::base::Button::new(format!("gamepad-select-{id}"))
-                .debug_selector(|| format!("gamepad-select-{id}"))
-                .aria_selected(selected)
-                .accessibility_label(format!("{} · {}", pad.name, status(pad)))
-                .flex()
-                .items_center()
-                .rounded(theme.metrics.radius.sm)
-                .gap(px(10.))
-                .px(px(10.))
-                .py(px(7.))
-                .cursor_pointer()
-                .when(selected, |el| el.bg(c.surface_muted))
-                .when(!selected, |el| el.hover(|s| s.bg(c.surface)))
-                .focus_visible(|s| s.shadow(theme.metrics.focus_ring(c.focus)))
-                .child(IconSource::from(IconName::Gamepad2).render(px(17.), color))
-                .child(
-                    column()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().truncate().text_color(color).child(pad.name.clone()))
-                        .child(hint(status(pad), cx).text_size(px(11.))),
-                )
-                .when(active, |el| {
-                    el.child(
-                        div()
-                            .debug_selector(|| format!("gamepad-active-{id}"))
-                            .size(px(6.))
-                            .rounded_full()
-                            .bg(c.success),
-                    )
-                })
-                .on_click(cx.listener(move |ui, _, window, cx| ui.navigate_to(&(Device::Gamepad(id), 0), window, cx)))
-        });
-        column()
-            .flex_1()
-            .min_h_0()
-            .mx(px(12.))
-            .pb(px(12.))
-            .gap(px(8.))
-            .child(hint("手柄", cx).pl(px(10.)))
-            .child(
-                ScrollArea::new("gamepad-list")
-                    .flex_1()
-                    .child(column().gap(px(4.)).children(rows)),
-            )
-    }
-
-    fn gamepad_info(&self, pad: &Gamepad, cx: &Context<Self>) -> Div {
         let pads = &self.gamepads;
         let busy = pads.pending.is_some();
         let id = pad.id;
         let generation = pad.generation;
-        let line = row().gap(px(8.)).min_h(px(32.));
-        if pads.renaming {
-            return line
-                .child(
-                    div()
-                        .flex_1()
-                        .child(TextInput::new(&pads.alias).surface(Surface::Inverse).disabled(busy)),
-                )
-                .child(
-                    primary_button("gamepad-save", "保存")
-                        .disabled(busy)
-                        .on_click(cx.listener(|ui, _, _, cx| ui.rename_gamepad(cx))),
-                )
-                .child(
-                    action_button("gamepad-cancel", "取消")
-                        .disabled(busy)
-                        .on_click(cx.listener(|ui, _, _, cx| {
-                            ui.gamepads.renaming = false;
-                            cx.notify();
-                        })),
-                );
-        }
-        let line = line
-            .child(
-                title(pad.name.clone(), cx)
-                    .min_w_0()
-                    .truncate()
-                    .debug_selector(|| pad.name.clone()),
-            )
-            .when_some(pad.alias.as_ref().and(pad.edition.as_ref()), |el, edition| {
-                el.child(
-                    hint(edition.clone(), cx)
-                        .flex_shrink_0()
-                        .debug_selector(|| edition.clone()),
-                )
-            })
-            .when(!pad.temporary, |el| {
-                el.child(
-                    Button::new("gamepad-rename")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Small)
-                        .icon_only(IconName::Pencil, "修改本机名称")
-                        .disabled(busy)
-                        .on_click(cx.listener(move |ui, _, window, cx| {
-                            let pads = &mut ui.gamepads;
-                            let Some(current) = pads.get(id) else { return };
-                            let name = current.alias.clone().unwrap_or_default();
-                            pads.renaming = true;
-                            pads.alias.update(cx, |input, cx| {
-                                input.set_value(name, window, cx);
-                                input.focus(window, cx);
-                                input.select_all(window, cx);
-                            });
-                            cx.notify();
-                        })),
-                )
-            })
-            .child(div().flex_1())
-            .when(pad.temporary, |el| el.child(hint("临时设备 · 身份待确认", cx)));
         if pad.linked {
-            return line.child(action_button("gamepad-unlink", "解除关联").disabled(busy).on_click(
-                cx.listener(move |ui, _, _, cx| ui.gamepads.submit(generation, GamepadCommand::Unlink { id }, cx)),
-            ));
+            return Some(
+                action_button("gamepad-unlink", "解除关联")
+                    .disabled(busy)
+                    .on_click(cx.listener(move |ui, _, _, cx| {
+                        ui.gamepads.submit(generation, GamepadCommand::Unlink { id }, cx)
+                    }))
+                    .into_any_element(),
+            );
         }
-        if pad.model.is_sony() || pad.temporary || pad.connection != Connection::Online {
-            return line;
+        if pad.model.is_sony() || pad.connection != Connection::Online {
+            return None;
         }
         let mut targets = pads
             .snapshot
@@ -318,9 +172,7 @@ impl Periph {
                     )
             })
             .peekable();
-        if targets.peek().is_none() {
-            return line;
-        }
+        targets.peek()?;
         let mut menu = SelectMenu::single(
             "gamepad-link-menu",
             id,
@@ -332,7 +184,11 @@ impl Periph {
         for target in targets {
             menu = menu.option(format!("gamepad-link-{}", target.id), target.name.clone(), target.id);
         }
-        line.child(Select::new(action_button("gamepad-link", "关联手柄").disabled(busy), "关联手柄").menu(menu))
+        Some(
+            Select::new(action_button("gamepad-link", "关联手柄").disabled(busy), "关联手柄")
+                .menu(menu)
+                .into_any_element(),
+        )
     }
 
     pub(super) fn gamepad_page(
@@ -344,34 +200,23 @@ impl Periph {
         cx: &Context<Self>,
     ) -> Div {
         let pads = &self.gamepads;
-        let pad = pads.get(id);
-        *actions = Some(
-            row()
-                .gap(px(12.))
-                .when_some(pad, |el, pad| {
-                    el.child(hint(format!("{} · {}", pad.model.label(), status(pad)), cx))
-                })
-                .child(
-                    action_button("gamepad-refresh", "刷新")
-                        .icon(IconName::RotateCw)
-                        .disabled(pads.pending.is_some())
-                        .on_click(cx.listener(|ui, _, _, cx| ui.gamepads.submit(0, GamepadCommand::Refresh, cx))),
-                )
-                .into_any_element(),
-        );
         let page = column()
             .gap(CARD_GAP)
             .when_some(pads.snapshot.error.as_ref(), |el, error| {
                 el.child(InlineNotice::new("gamepad-warning", error.clone()))
             });
-        let Some(pad) = pad else {
-            return page.child(EmptyState::new("手柄已断开").description("请重新连接手柄，或在左侧选择其他手柄。"));
+        let Some(pad) = pads.get(id) else {
+            return page.child(
+                EmptyState::new("手柄已断开").description("请重新连接手柄，或在左下角的设备菜单中选择其他手柄。"),
+            );
         };
-        let page = page
-            .child(self.gamepad_info(pad, cx))
-            .when_some(pad.error.as_ref(), |el, error| {
-                el.child(InlineNotice::new("gamepad-notice", error.clone()))
-            });
+        let page = page.when_some(pad.error.as_ref(), |el, error| {
+            el.child(InlineNotice::new("gamepad-notice", error.clone()))
+        });
+        if pads.page == 0 {
+            return page.child(overview::gamepad_overview(pad, compact, cx));
+        }
+        *actions = self.gamepad_link_action(pad, cx);
         let reading = pads.readings.get(&id);
         let Some(input) = reading.and_then(|r| r.input) else {
             let message = if pad.connection != Connection::Online {

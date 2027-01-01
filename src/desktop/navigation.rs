@@ -52,9 +52,9 @@ impl Periph {
                 Some(&self.macro_name),
                 self.pending,
             ),
-            Device::Gamepad(_) => (None, "手柄测试", None, false),
+            Device::Gamepad(_) => (None, gamepad::PAGES[self.gamepads.page], None, false),
         };
-        let help = if matches!(self.device, Device::Gamepad(_)) {
+        let help = if matches!(self.device, Device::Gamepad(_)) && self.gamepads.page == gamepad::TEST_PAGE {
             Some((
                 "手柄测试说明",
                 "仅在本页且窗口位于前台时读取输入。摇杆不做死区修正，灰色虚线表示当前连接无法读取该键。",
@@ -167,17 +167,17 @@ impl Periph {
             ),
             Device::Gamepad(id) => {
                 let pad = self.gamepads.get(id);
-                let color = if self.gamepads.active(id) {
-                    c.success
-                } else {
-                    c.text_muted
-                };
                 (
                     pad.map_or_else(|| "手柄".to_owned(), |pad| pad.name.clone()),
                     pad.map_or("已断开", gamepad::status),
-                    IconSource::from(IconName::Gamepad2)
-                        .render(px(17.), color)
-                        .into_any_element(),
+                    pad.map_or_else(
+                        || {
+                            IconSource::from(IconName::Gamepad2)
+                                .render(px(17.), c.text_muted)
+                                .into_any_element()
+                        },
+                        |pad| gamepad::thumbnail(pad).size_full().into_any_element(),
+                    ),
                 )
             },
         };
@@ -219,7 +219,7 @@ impl Periph {
                     let page = match device {
                         Device::Keyboard => ui.keyboard.page,
                         Device::Mouse => ui.page,
-                        Device::Gamepad(_) => 0,
+                        Device::Gamepad(_) => ui.gamepads.page,
                     };
                     ui.navigate_to(&(device, page), window, cx);
                 } else {
@@ -309,14 +309,15 @@ impl Periph {
         let (pages, current): (&[&str], _) = match self.device {
             Device::Keyboard => (&keyboard::PAGES, self.keyboard.page),
             Device::Mouse => (&PAGES, self.page),
-            Device::Gamepad(_) => (&[], 0),
+            Device::Gamepad(_) => (&gamepad::PAGES, self.gamepads.page),
         };
         let items = pages.iter().enumerate().map(|(i, &label)| {
             let active = i == current;
-            let icon = match (self.device == Device::Keyboard, i) {
-                (true, 1) => IconName::SlidersHorizontal,
-                (true, 2) => IconName::ArrowUpDown,
-                (true, keyboard::TEST_PAGE) => IconName::Keyboard,
+            let icon = match (self.device, i) {
+                (Device::Keyboard, 1) => IconName::SlidersHorizontal,
+                (Device::Keyboard, 2) => IconName::ArrowUpDown,
+                (Device::Keyboard, keyboard::TEST_PAGE) => IconName::Keyboard,
+                (Device::Gamepad(_), gamepad::TEST_PAGE) => IconName::Gamepad2,
                 _ => icons[i],
             };
             gpui::base::Button::new(label)
@@ -371,12 +372,7 @@ impl Periph {
                     .gap(px(2.))
                     .children(items),
             )
-            .when(matches!(self.device, Device::Gamepad(_)), |el| {
-                el.child(self.gamepad_list(cx))
-            })
-            .when(!matches!(self.device, Device::Gamepad(_)), |el| {
-                el.child(div().flex_1())
-            })
+            .child(div().flex_1())
             .child(
                 div().relative().mx(px(12.)).h(px(60.)).flex_shrink_0().child(
                     column()
