@@ -25,14 +25,14 @@ impl ProductCard {
 
     pub(super) fn connection(connection: &Connection, cx: &App) -> AnyElement {
         let c = ThemeManager::current(cx).colors;
-        let (state, tone, color) = match connection {
-            Connection::Online => ("已连接", StatusTone::Success, c.success),
-            Connection::Missing => ("已断开", StatusTone::Info, c.text_muted),
-            Connection::Unresponsive => ("暂不可用", StatusTone::Warning, c.warning),
+        let (state, dot, color) = match connection {
+            Connection::Online => ("已连接", c.success, c.success),
+            Connection::Missing => ("已断开", c.on_inverse_muted, c.text_muted),
+            Connection::Unresponsive => ("暂不可用", c.warning, c.warning),
         };
         row()
             .gap(px(8.))
-            .child(StatusDot::new("product-status-dot", state).tone(tone))
+            .child(StatusDot::new("product-status-dot", state).bg(dot))
             .child(hint(state, cx).text_color(color).debug_selector(|| state.to_owned()))
             .into_any_element()
     }
