@@ -222,18 +222,10 @@ impl Periph {
                     .child(file.to_owned()),
             )
             .child(
-                row()
+                hint(title.to_owned(), cx)
                     .min_w_0()
-                    .gap(px(6.))
-                    .child(
-                        hint(title.to_owned(), cx)
-                            .min_w_0()
-                            .truncate()
-                            .text_color(theme.colors.on_inverse_muted),
-                    )
-                    .when(item.version_rule.is_some(), |el| {
-                        el.child(Badge::new("版本目录").flex_shrink_0().line_height(px(14.)))
-                    }),
+                    .truncate()
+                    .text_color(theme.colors.on_inverse_muted),
             );
         let line = library_row(false, cx).py(px(8.)).px(px(10.)).gap(px(6.)).child(info);
         if let Some(p) = owner {
