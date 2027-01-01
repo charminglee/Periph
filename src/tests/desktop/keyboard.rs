@@ -800,7 +800,12 @@ fn overview_wordmarks_align_to_the_top_of_each_card(cx: &mut TestAppContext) {
         click(w, "current-device");
         let razer = measure(w, "razer-wordmark");
         let scale = w.update(|window, _| window.scale_factor());
-        let inset = gpui::point(px(21.), px(19.)).scale(scale);
+        let inset = if width < 980. {
+            gpui::point(px(25.), px(54.))
+        } else {
+            gpui::point(px(35.), px(50.5))
+        }
+        .scale(scale);
         assert_eq!(atk, (inset, px(14.).scale(scale)), "width={width}");
         assert_eq!(razer, atk, "width={width}");
         click(w, "device-switcher");

@@ -1,7 +1,7 @@
 use device_core::keyboard::{Params, Rollover};
 
 use super::*;
-use crate::desktop::overview::{device_info, metric};
+use crate::desktop::overview::{connection_label, device_info, metric, product_card};
 use crate::desktop::profiles::{library_header, library_row};
 
 const RATES: [u16; 4] = [1000, 2000, 4000, 8000];
@@ -29,14 +29,11 @@ impl Periph {
         let disabled = keyboard.pending.is_some();
         let params = state.params;
         let firmware = keyboard.snapshot.firmware.as_deref().unwrap_or("—");
-        let hero = card()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .bg(rgb(0x111111))
+        let hero = product_card(compact)
             .min_h(px(230.))
             .child(
                 device_info(
+                    compact,
                     svg()
                         .data(include_bytes!("../../../assets/atk-wordmark.svg"))
                         .id("atk-wordmark")
@@ -56,12 +53,7 @@ impl Periph {
                         .font_weight(FontWeight::BOLD)
                         .child(vendor_atk::MODEL),
                 )
-                .child(
-                    hint(format!("USB · 有线连接 · 固件 v{firmware}"), cx)
-                        .font_family(mono.clone())
-                        .text_size(px(14.))
-                        .line_height(px(21.)),
-                )
+                .child(connection_label(format!("USB · 有线连接 · 固件 v{firmware}"), cx))
                 .child(
                     row()
                         .mt(px(24.))

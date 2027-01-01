@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use device_core::gamepad::Model;
 
 use super::*;
-use crate::desktop::overview::device_info;
+use crate::desktop::overview::{connection_label, device_info, product_card};
 
 pub(super) fn picture(pad: &Gamepad) -> (Arc<Image>, bool) {
     macro_rules! photo {
@@ -103,15 +103,13 @@ pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &App) -> Card {
     } else {
         format!("{} 型号示意图", pad.model.label())
     };
-    card()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .bg(rgb(0x111111))
+    product_card(compact)
         .min_h(px(if compact { 222. } else { 252. }))
         .child(
             device_info(
+                compact,
                 div()
+                    .debug_selector(|| "gamepad-wordmark".to_owned())
                     .font_family(theme::DISPLAY)
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(color))
@@ -119,6 +117,8 @@ pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &App) -> Card {
                     .line_height(px(14.))
                     .child(brand),
             )
+            .self_center()
+            .pt(px(0.))
             .child(
                 div()
                     .debug_selector(|| product.clone())
@@ -131,19 +131,24 @@ pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &App) -> Card {
                     .font_weight(FontWeight::BOLD)
                     .child(product),
             )
+            .when(pad.connection != Connection::Missing, |el| {
+                let transport = match pad.transport {
+                    Transport::Usb => "USB · 有线连接",
+                    Transport::Bluetooth => "蓝牙 · 无线连接",
+                    Transport::Unknown => pad.transport.label(),
+                };
+                el.child(connection_label(transport, cx).debug_selector(|| transport.to_owned()))
+            })
             .child(
                 row()
-                    .mt(px(16.))
+                    .mt(px(24.))
                     .gap(px(8.))
                     .child(StatusDot::new("gamepad-status", state).tone(tone))
                     .child(
                         hint(state, cx)
                             .text_color(status_color)
                             .debug_selector(|| state.to_owned()),
-                    )
-                    .when(pad.connection != Connection::Missing, |el| {
-                        el.child(hint(pad.transport.label(), cx))
-                    }),
+                    ),
             ),
         )
         .child(

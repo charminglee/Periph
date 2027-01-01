@@ -2,13 +2,32 @@ use device_core::profiles::Edit;
 
 use super::*;
 
-pub(super) fn device_info(wordmark: impl IntoElement+Styled) -> Div {
+pub(super) fn product_card(compact: bool) -> Card {
+    Card::new()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(24.))
+        .bg(rgb(0x111111))
+        .px(px(if compact { 24. } else { 34. }))
+        .py(px(26.))
+}
+
+pub(super) fn device_info(compact: bool, wordmark: impl IntoElement+Styled) -> Div {
     column()
         .flex_1()
         .min_w_0()
         .self_start()
         .items_start()
+        .pt(px(if compact { 27. } else { 23.5 }))
         .child(wordmark.h(px(14.)).mb(px(2.)))
+}
+
+pub(super) fn connection_label(text: impl Into<SharedString>, cx: &App) -> Div {
+    hint(text, cx)
+        .font_family(ThemeManager::current(cx).typography.mono_family.clone())
+        .text_size(px(14.))
+        .line_height(px(21.))
 }
 
 impl Periph {
@@ -24,14 +43,11 @@ impl Periph {
         } else {
             32.
         };
-        let hero = card()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .bg(rgb(0x111111))
+        let hero = product_card(compact)
             .min_h(px(256.))
             .child(
                 device_info(
+                    compact,
                     img(self.razer_logo.clone())
                         .object_fit(ObjectFit::Contain)
                         .id("razer-wordmark")
@@ -50,19 +66,14 @@ impl Periph {
                         .font_weight(FontWeight::BOLD)
                         .child(self.device_name()),
                 )
-                .child(
-                    hint(
-                        if self.state.idle {
-                            "HyperSpeed · 等待唤醒"
-                        } else {
-                            "HyperSpeed · 2.4 GHz"
-                        },
-                        cx,
-                    )
-                    .font_family(mono.clone())
-                    .text_size(px(14.))
-                    .line_height(px(21.)),
-                )
+                .child(connection_label(
+                    if self.state.idle {
+                        "HyperSpeed · 等待唤醒"
+                    } else {
+                        "HyperSpeed · 2.4 GHz"
+                    },
+                    cx,
+                ))
                 .child(
                     gpui::base::Button::new("go-power")
                         .accessibility_label(format!(
@@ -87,6 +98,7 @@ impl Periph {
             .child(
                 img(self.mouse.clone())
                     .flex_shrink_0()
+                    .mx(px(10.))
                     .size(px(if compact { 194. } else { 240. }))
                     .object_fit(ObjectFit::Cover),
             );

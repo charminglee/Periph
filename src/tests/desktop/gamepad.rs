@@ -53,12 +53,34 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
     click(w, "device-switcher");
     click(w, "gamepad-device-1");
-    for (width, height) in [(1200., 780.), (870., 610.)] {
+    for (width, height) in [(1200., 780.), (980., 700.), (870., 610.)] {
         w.simulate_resize(size(px(width), px(height)));
         w.run_until_parked();
         let photo = w.debug_bounds("gamepad-photo").unwrap();
+        let brand = w.debug_bounds("gamepad-wordmark").unwrap();
+        let name = w.debug_bounds(GENSHIN).unwrap();
+        let transport = w.debug_bounds("USB · 有线连接").unwrap();
+        let state = w.debug_bounds("已连接").unwrap();
+        w.update(|window, _| {
+            let scale = window.scale_factor();
+            let card = window
+                .painted_quads()
+                .into_iter()
+                .find(|q| {
+                    q.bounds.contains(&brand.center().scale(scale))
+                        && q.background.as_solid() == Some(gpui::rgb(0x111111).into())
+                })
+                .unwrap();
+            let top = brand.top().scale(scale) - card.bounds.top();
+            let bottom = card.bounds.bottom() - state.bottom().scale(scale);
+            assert!((top - bottom).0.abs() <= scale, "width={width}, {top:?} != {bottom:?}");
+        });
         assert!(photo.size.width > px(200.) && photo.size.height > px(150.));
-        assert!(w.debug_bounds(GENSHIN).unwrap().right() <= photo.left());
+        assert!(name.right() <= photo.left());
+        assert_eq!(transport.left(), name.left());
+        assert_eq!(transport.top(), name.bottom() + px(8.));
+        assert_eq!(transport.size.height, px(21.));
+        assert!(state.top() >= transport.bottom() + px(24.));
         assert!(photo.bottom() <= px(height));
         assert!(w.debug_bounds("go-gamepad-test").is_none());
         assert!(w.debug_bounds("gamepad-rename").is_none());
@@ -86,6 +108,8 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
     w.run_until_parked();
     assert!(w.debug_bounds("Wireless Controller 《原神》限定版").is_some());
+    assert!(w.debug_bounds("蓝牙 · 无线连接").is_some());
+    assert!(w.debug_bounds("USB · 有线连接").is_none());
     assert!(w.debug_bounds("gamepad-model-image").is_none());
     click(w, "device-switcher");
     click(w, "gamepad-device-2");
@@ -119,6 +143,7 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
     tx.try_send(Update::Gamepads(snapshot)).unwrap();
     w.run_until_parked();
     assert!(w.debug_bounds("已断开").is_some());
+    assert!(w.debug_bounds("蓝牙 · 无线连接").is_none());
     assert!(w.debug_bounds("Xbox Wireless Controller").is_some());
 }
 
