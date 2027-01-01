@@ -103,7 +103,7 @@ fn state(file: &File) -> Result<[u8; 29]> {
     Ok(bytes)
 }
 
-fn parse(data: &[u8; 29]) -> Result<Input> {
+fn parse(data: &[u8; 29], mut supported: u32) -> Result<Input> {
     use Button::*;
     // 请求 1.1 布局时，驱动仍会返回自己的协议版本，例如 Xbox Series 蓝牙的 1.3。
     let version = u16::from_le_bytes([data[0], data[1]]);
@@ -111,7 +111,6 @@ fn parse(data: &[u8; 29]) -> Result<Input> {
     ensure!(data[2] == 1, "Xbox 蓝牙手柄已断开");
     let raw = u16::from_le_bytes([data[11], data[12]]);
     let mut buttons = 0;
-    let mut supported = 0;
     for (bit, key) in [
         (0x0001, Up),
         (0x0002, Down),
@@ -133,13 +132,20 @@ fn parse(data: &[u8; 29]) -> Result<Input> {
             buttons |= key.bit();
         }
     }
+    // 不同驱动可能过滤系统键。仅在本次连接实际收到相应位后标记可用。
+    if raw & 0x0400 != 0 {
+        buttons |= Home.bit();
+    }
+    if data[28] & 1 != 0 {
+        buttons |= Share.bit();
+    }
     let axis = |i: usize| {
         let v = i16::from_le_bytes([data[i], data[i + 1]]);
         f32::from(v) / if v < 0 { 32768. } else { 32767. }
     };
     Ok(Input {
         buttons,
-        supported,
+        supported: supported | buttons,
         left: [axis(15), axis(17)],
         right: [axis(19), axis(21)],
         triggers: [f32::from(data[13]) / 255., f32::from(data[14]) / 255.],
@@ -147,8 +153,10 @@ fn parse(data: &[u8; 29]) -> Result<Input> {
 }
 
 pub(super) fn monitor(file: File, stop: &AtomicBool, mut emit: impl FnMut(Input)) -> Result<()> {
+    let mut supported = 0;
     while !stop.load(Ordering::Relaxed) {
-        let input = parse(&state(&file)?)?;
+        let input = parse(&state(&file)?, supported)?;
+        supported = input.supported;
         if stop.load(Ordering::Relaxed) {
             break;
         }
