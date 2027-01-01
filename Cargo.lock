@@ -4684,7 +4684,7 @@ dependencies = [
 
 [[package]]
 name = "nyui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gpui-kit",
  "nyui-tokens",
@@ -4696,7 +4696,7 @@ dependencies = [
 
 [[package]]
 name = "nyui-lite"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "nyui-tokens",
  "nyui-win32",
@@ -4706,14 +4706,14 @@ dependencies = [
 
 [[package]]
 name = "nyui-tokens"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "nyui-win32"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "async-channel",
  "windows 0.62.2",
