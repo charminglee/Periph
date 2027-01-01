@@ -74,7 +74,7 @@ fn labels(devices: &[Snapshot], keyboard: &KeyboardSnapshot) -> Vec<Text> {
 }
 
 fn labels_with_pads(devices: &[Snapshot], keyboard: &KeyboardSnapshot, pads: &[Gamepad]) -> Vec<Text> {
-    let root = panel(&theme_tokens(), devices, keyboard, pads);
+    let root = panel(&theme_tokens(), devices, keyboard, pads, &CustomCards::default());
     let mut texts = Vec::new();
     layout(&root, Size::new(800., 1200.), |t, _| {
         texts.push(t.clone());
@@ -194,6 +194,58 @@ fn gamepad_cards_show_each_live_battery_and_drop_stale_values_on_disconnect() {
 }
 
 #[test]
+fn custom_cards_reload_names_share_thumbnails_and_fall_back_when_removed() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(".tmp")
+        .join(format!("custom-tray-{}", std::process::id()));
+    let image = DeviceImage {
+        file:  format!("{}.png", "a".repeat(64)),
+        cover: true,
+    };
+    let mut settings = Customizations::default();
+    settings.mouse.alias = Some("绘图鼠标".into());
+    settings.mouse.image = Some(image.clone());
+    settings.keyboard.alias = Some("工作键盘".into());
+    settings.keyboard.image = Some(image.clone());
+    settings.save(&dir).unwrap();
+    let path = dir.join(&image.file);
+    fs::write(&path, THUMBNAILS[0].1).unwrap();
+    fs::write(path.with_extension("thumb.png"), THUMBNAILS[0].1).unwrap();
+    let pad = Gamepad {
+        name: "一号".into(),
+        image: Some(image.clone()),
+        ..Default::default()
+    };
+    let mut view = Flyout::new().unwrap();
+    let pads = std::slice::from_ref(&pad);
+    view.custom.refresh(&mut view.window, &dir, pads);
+    let id = view.custom.thumbnail(Some(&image), MOUSE);
+    assert!(id.0 > (THUMBNAILS.len() + GAMEPAD_THUMBNAILS.len()) as u64);
+    assert_eq!(view.custom.images.len(), 1);
+    let root = panel(&view.theme, &[mouse(80)], &keyboard::snapshot(), pads, &view.custom);
+    let mut names = Vec::new();
+    layout(&root, Size::new(800., 1200.), |text, _| {
+        names.push(text.content.clone());
+        Ok(Size::new(50., text.style.line_height))
+    })
+    .unwrap();
+    for name in ["绘图鼠标", "工作键盘", "一号"] {
+        assert!(names.iter().any(|label| label == name));
+    }
+    let original = gamepad_card(&view.theme, &pad, &CustomCards::default());
+    assert_ne!(gamepad_card(&view.theme, &pad, &view.custom), original);
+    Customizations::default().save(&dir).unwrap();
+    view.custom.refresh(&mut view.window, &dir, pads);
+    assert!(view.custom.settings.mouse.alias.is_none());
+    assert_eq!(view.custom.thumbnail(Some(&image), MOUSE), id);
+    fs::remove_file(&path).unwrap();
+    view.custom.refresh(&mut view.window, &dir, pads);
+    assert!(view.custom.images.is_empty());
+    assert_eq!(gamepad_card(&view.theme, &pad, &view.custom), original);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn gamepad_thumbnail_depends_on_model_and_color_even_when_offline() {
     let theme = theme_tokens();
     let mut pad = Gamepad {
@@ -201,20 +253,20 @@ fn gamepad_thumbnail_depends_on_model_and_color_even_when_offline() {
         connection: Connection::Missing,
         ..Default::default()
     };
-    let standard = gamepad_card(&theme, &pad);
+    let standard = gamepad_card(&theme, &pad, &CustomCards::default());
     pad.color_code = Some("ZZ".into());
-    assert_eq!(gamepad_card(&theme, &pad), standard);
+    assert_eq!(gamepad_card(&theme, &pad, &CustomCards::default()), standard);
     pad.color_code = Some("ZE".into());
-    assert_ne!(gamepad_card(&theme, &pad), standard);
+    assert_ne!(gamepad_card(&theme, &pad, &CustomCards::default()), standard);
     pad.model = Model::XboxSeries;
-    let series = gamepad_card(&theme, &pad);
+    let series = gamepad_card(&theme, &pad, &CustomCards::default());
     pad.color_code = None;
-    assert_eq!(gamepad_card(&theme, &pad), series);
+    assert_eq!(gamepad_card(&theme, &pad, &CustomCards::default()), series);
     pad.model = Model::XboxElite2;
-    let elite = gamepad_card(&theme, &pad);
+    let elite = gamepad_card(&theme, &pad, &CustomCards::default());
     assert_ne!(elite, series);
     pad.model = Model::XboxOneS;
-    let one = gamepad_card(&theme, &pad);
+    let one = gamepad_card(&theme, &pad, &CustomCards::default());
     assert_ne!(one, series);
     assert_ne!(one, elite);
 }
@@ -248,7 +300,13 @@ fn gamepads_share_the_keyboard_header_and_render_their_own_thumbnails() {
     pads[1].name = pads[1].default_name();
     assert_eq!(pads[0].name, "DualSense 无线控制器 《原神》限定版");
     assert_eq!(pads[1].name, "Xbox Series X/S 无线控制器");
-    let root = panel(&theme_tokens(), &[mouse(80)], &keyboard::snapshot(), &pads);
+    let root = panel(
+        &theme_tokens(),
+        &[mouse(80)],
+        &keyboard::snapshot(),
+        &pads,
+        &CustomCards::default(),
+    );
     let size = Size::new(800., 800.);
     let tree = layout(&root, size, |t, _| Ok(Size::new(40., t.style.line_height))).unwrap();
     let icons: Vec<_> = tree
@@ -365,7 +423,13 @@ fn keyboard_shows_switches_only_in_the_menu_and_leaves_battery_to_the_mouse() {
 
 #[test]
 fn profile_uses_the_remaining_row_or_wraps_to_the_full_track_width() {
-    let root = panel(&theme_tokens(), &[mouse(41)], &keyboard::snapshot(), &[]);
+    let root = panel(
+        &theme_tokens(),
+        &[mouse(41)],
+        &keyboard::snapshot(),
+        &[],
+        &CustomCards::default(),
+    );
     for (dpi_width, expected_y) in [(52., 139.), (150., 167.)] {
         let result = layout(&root, Size::new(800., 600.), |t, _| {
             let width = match t.content.as_str() {
@@ -416,7 +480,7 @@ fn renders_at_both_scales_with_status_colored_progress() {
         (sleeping, 0xA1A1AA),
         (missing, 0x232327),
     ] {
-        let root = panel(&theme, &[device], &keyboard::snapshot(), &[]);
+        let root = panel(&theme, &[device], &keyboard::snapshot(), &[], &CustomCards::default());
         for dpi in [96, 120] {
             let frame = renderer
                 .render(&root, Size::new(800., 600.), dpi, Default::default())

@@ -1,15 +1,18 @@
-use std::io;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::time::{Duration, Instant};
+use std::{fs, io};
 
 use device_core::gamepad::{ChargeStatus, Gamepad, GamepadSnapshot, Model, Transport};
 use device_core::keyboard::KeyboardSnapshot;
-use device_core::{Connection, Snapshot};
+use device_core::{Connection, DeviceImage, Snapshot};
 use nyui_lite::presets::TrayFlyout;
 use nyui_lite::tokens::{Color, Shadow, ThemeTokens, TypeStyle};
 use nyui_lite::ui::{Align, FontRole, ImageFit, ImageId, Length, Node, Rect, Text};
 use nyui_lite::widgets::{battery_glyph, card, divider_h, flyout_shell, progress_bar, well};
 use nyui_win32::dpi::{ScreenRect, cursor_position};
 use nyui_win32::tray::{TrayEvent, TrayHandle};
+use periph::platform::custom::{self, Customizations};
 use periph::theme::{ATK_ORANGE, RAZER_GREEN, theme_tokens};
 use tokio::sync::watch;
 
@@ -42,9 +45,66 @@ fn gamepad_thumbnails() -> impl Iterator<Item=(&'static str, ImageId, &'static [
         .map(|(i, &(name, data))| (name, ImageId((THUMBNAILS.len() + 1 + i) as u64), data))
 }
 
+#[derive(Default)]
+struct CustomCards {
+    settings: Customizations,
+    images:   HashMap<String, ImageId>,
+}
+
+impl CustomCards {
+    fn refresh(&mut self, window: &mut TrayFlyout, dir: &Path, pads: &[Gamepad]) {
+        if let Ok(saved) = Customizations::load(dir) {
+            self.settings = saved;
+        }
+        let images = self
+            .settings
+            .mouse
+            .image
+            .iter()
+            .chain(&self.settings.keyboard.image)
+            .chain(pads.iter().filter_map(|pad| pad.image.as_ref()))
+            .filter(|image| image.valid_file())
+            .map(|image| image.file.as_str())
+            .collect::<HashSet<_>>();
+        self.images.retain(|file, &mut id| {
+            let keep = images.contains(file.as_str()) && dir.join(file).is_file();
+            if !keep {
+                window.remove_image(id);
+            }
+            keep
+        });
+        let mut next = self
+            .images
+            .values()
+            .map(|id| id.0)
+            .max()
+            .unwrap_or((THUMBNAILS.len() + GAMEPAD_THUMBNAILS.len()) as u64);
+        for file in images {
+            let path = dir.join(file);
+            if self.images.contains_key(file) || !path.is_file() {
+                continue;
+            }
+            if let Ok(bytes) = fs::read(path.with_extension("thumb.png"))
+                && window.load_image(ImageId(next + 1), &bytes).is_ok()
+            {
+                next += 1;
+                self.images.insert(file.to_owned(), ImageId(next));
+            }
+        }
+    }
+
+    fn thumbnail(&self, image: Option<&DeviceImage>, fallback: ImageId) -> ImageId {
+        image
+            .and_then(|i| self.images.get(&i.file))
+            .copied()
+            .unwrap_or(fallback)
+    }
+}
+
 pub(super) struct Flyout {
     window:   TrayFlyout,
     theme:    ThemeTokens,
+    custom:   CustomCards,
     deadline: Option<Instant>,
 }
 
@@ -60,6 +120,7 @@ impl Flyout {
         Ok(Self {
             window,
             theme: theme_tokens(),
+            custom: CustomCards::default(),
             deadline: None,
         })
     }
@@ -117,11 +178,16 @@ impl Flyout {
             None
         };
         if anchor.is_some() || (changed && self.window.is_visible()) {
+            let pads = pads.borrow();
+            if let Ok(dir) = custom::directory() {
+                self.custom.refresh(&mut self.window, &dir, &pads.devices);
+            }
             let root = panel(
                 &self.theme,
                 std::slice::from_ref(&state.borrow()),
                 &keyboard.borrow(),
-                &pads.borrow().devices,
+                &pads.devices,
+                &self.custom,
             );
             match anchor {
                 Some(rect) => self.window.show_at(&root, rect)?,
@@ -138,7 +204,13 @@ fn mono(theme: &ThemeTokens, content: impl Into<String>) -> Text {
         .style(theme.typography.hint)
 }
 
-fn panel(theme: &ThemeTokens, devices: &[Snapshot], keyboard: &KeyboardSnapshot, pads: &[Gamepad]) -> Node {
+fn panel(
+    theme: &ThemeTokens,
+    devices: &[Snapshot],
+    keyboard: &KeyboardSnapshot,
+    pads: &[Gamepad],
+    custom: &CustomCards,
+) -> Node {
     let mut sorted: Vec<_> = devices.iter().collect();
     sorted.sort_by_key(|s| TrayBattery::read(s).priority());
     let online = sorted.iter().filter(|s| s.connection == Connection::Online).count()
@@ -200,9 +272,9 @@ fn panel(theme: &ThemeTokens, devices: &[Snapshot], keyboard: &KeyboardSnapshot,
                 .width(FILL)
                 .padding(10., 10.)
                 .gap(8.)
-                .children(sorted.into_iter().map(|s| mouse_card(theme, s)))
-                .child(keyboard_card(theme, keyboard))
-                .children(pads.iter().map(|pad| gamepad_card(theme, pad))),
+                .children(sorted.into_iter().map(|s| mouse_card(theme, s, custom)))
+                .child(keyboard_card(theme, keyboard, custom))
+                .children(pads.iter().map(|pad| gamepad_card(theme, pad, custom))),
         )
 }
 
@@ -269,7 +341,7 @@ fn device_title(
         )
 }
 
-fn mouse_card(theme: &ThemeTokens, state: &Snapshot) -> Node {
+fn mouse_card(theme: &ThemeTokens, state: &Snapshot, custom: &CustomCards) -> Node {
     let c = theme.colors;
     let online = state.connection == Connection::Online;
     let connection = match state.connection {
@@ -278,14 +350,16 @@ fn mouse_card(theme: &ThemeTokens, state: &Snapshot) -> Node {
         Connection::Online if state.idle => "HyperSpeed · 等待唤醒",
         Connection::Online => "HyperSpeed · 2.4 GHz",
     };
-    let image = if online { MOUSE } else { MOUSE_OFFLINE };
+    let mouse = &custom.settings.mouse;
+    let name = mouse.alias.clone().unwrap_or_else(|| format!("{} 幻影白", state.model));
+    let image = custom.thumbnail(mouse.image.as_ref(), if online { MOUSE } else { MOUSE_OFFLINE });
     let title = device_title(
         theme,
         "RAZER",
         Color::rgb(RAZER_GREEN),
         online,
         connection,
-        &format!("{} 幻影白", state.model),
+        &name,
         (image, if state.idle { 0.65 } else { 1. }),
     );
     let battery = TrayBattery::read(state);
@@ -366,9 +440,13 @@ fn battery_header(
         .child(progress)
 }
 
-fn keyboard_card(theme: &ThemeTokens, state: &KeyboardSnapshot) -> Node {
+fn keyboard_card(theme: &ThemeTokens, state: &KeyboardSnapshot, custom: &CustomCards) -> Node {
     let online = state.connection == Connection::Online;
-    let image = if online { KEYBOARD } else { KEYBOARD_OFFLINE };
+    let keyboard = &custom.settings.keyboard;
+    let image = custom.thumbnail(
+        keyboard.image.as_ref(),
+        if online { KEYBOARD } else { KEYBOARD_OFFLINE },
+    );
     let connection = if online { "USB · 有线连接" } else { "USB · 有线" };
     let title = device_title(
         theme,
@@ -376,7 +454,7 @@ fn keyboard_card(theme: &ThemeTokens, state: &KeyboardSnapshot) -> Node {
         Color::rgb(ATK_ORANGE),
         online,
         connection,
-        vendor_atk::MODEL,
+        keyboard.alias.as_deref().unwrap_or(vendor_atk::MODEL),
         (image, 1.),
     );
     let labels = keyboard_tags(state, false);
@@ -391,7 +469,7 @@ fn keyboard_card(theme: &ThemeTokens, state: &KeyboardSnapshot) -> Node {
     device_card(theme).child(title).child(tags)
 }
 
-fn gamepad_card(theme: &ThemeTokens, pad: &Gamepad) -> Node {
+fn gamepad_card(theme: &ThemeTokens, pad: &Gamepad, custom: &CustomCards) -> Node {
     let image = match pad.model {
         Model::DualSense => &format!("dualsense-{}", pad.color_code.as_deref().unwrap_or("00")),
         Model::XboxSeries => "xbox-series",
@@ -421,7 +499,7 @@ fn gamepad_card(theme: &ThemeTokens, pad: &Gamepad) -> Node {
         pad.connection == Connection::Online,
         connection,
         &pad.name,
-        (thumbnail, 1.),
+        (custom.thumbnail(pad.image.as_ref(), thumbnail), 1.),
     );
     let Some((battery, percent, status)) = pad.battery_display() else {
         return device_card(theme).child(title);
