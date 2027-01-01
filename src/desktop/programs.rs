@@ -341,3 +341,7 @@ impl Periph {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/desktop/programs.rs"]
+mod tests;
