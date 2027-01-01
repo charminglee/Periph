@@ -1,5 +1,3 @@
-use device_core::profiles::Edit;
-
 use super::profiles::{library_header, library_row};
 use super::*;
 
@@ -58,11 +56,12 @@ impl Periph {
             .size(ButtonSize::Small)
             .icon_only(IconName::Check, "确认修改")
             .disabled(self.pending)
-            .on_click(cx.listener(|ui, _, _, cx| ui.confirm_program(cx)));
+            .on_click(cx.listener(|ui, _, window, cx| ui.confirm_program(window, cx)));
         let cancel = Button::new("cancel-program")
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Small)
             .icon_only(IconName::X, "取消修改")
+            .disabled(self.pending)
             .on_click(cx.listener(|ui, _, _, cx| {
                 ui.programs.editing = None;
                 cx.notify();
@@ -70,7 +69,7 @@ impl Periph {
         library_row(true, cx)
             .p(px(10.))
             .capture_key_down(cx.listener(|ui, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
+                if !ui.pending && event.keystroke.key == "escape" {
                     ui.programs.editing = None;
                     cx.stop_propagation();
                     cx.notify();
@@ -160,12 +159,15 @@ impl Periph {
             .icon_only(IconName::Pencil, "编辑规则")
             .disabled(disabled)
             .on_click(cx.listener(move |ui, _, window, cx| {
+                let Some(value) = ui.program_rules().get(index).cloned() else {
+                    return;
+                };
                 let programs = &mut ui.programs;
                 programs.editing = Some(index);
                 programs.edit_error = None;
                 programs.expanded = None;
                 programs.editor.update(cx, |input, cx| {
-                    input.set_value(programs.rules[index].clone(), window, cx);
+                    input.set_value(value, window, cx);
                     input.focus(window, cx);
                     input.select_all(window, cx);
                 });
@@ -180,11 +182,13 @@ impl Periph {
                 ..Default::default()
             })
             .disabled(disabled)
-            .on_click(cx.listener(move |ui, _, _, cx| {
-                ui.programs.rules.remove(index);
-                ui.programs.expanded = None;
-                ui.match_programs();
-                cx.notify();
+            .on_click(cx.listener(move |ui, _, window, cx| {
+                let mut next = ui.program_rules().to_vec();
+                if index >= next.len() {
+                    return;
+                }
+                next.remove(index);
+                ui.save_programs(next, Change::Remove, window, cx);
             }));
         library_row(false, cx)
             .debug_selector(|| format!("program-row-{index}"))
@@ -394,17 +398,17 @@ impl Periph {
             concat!(
                 "前台程序变化时自动切换到关联配置，未匹配时保持当前配置。同一规则只能关联一个配置。\n",
                 "优先匹配完整路径，其次是 re: 正则表达式，最后是程序名。多条正则匹配时优先使用靠前的配置。\n",
-                "点击规则可展开完整内容。删除全部规则并保存即可解除关联。"
+                "点击规则可展开完整内容。添加、删除或确认修改后自动保存，删除全部规则即可解除关联。"
             ),
             cx,
         );
         let Some(profile) = self.profile_id.and_then(|id| self.state.library.profile(id).ok()) else {
             return card().child(header).child(EmptyState::new("请先新建本地配置"));
         };
-        let count = programs.rules.len();
+        let count = profile.programs.len();
         let list = column().gap(px(8.)).pr(px(6.)).children(
-            programs
-                .rules
+            profile
+                .programs
                 .iter()
                 .enumerate()
                 .map(|(i, entry)| self.program_row(i, entry, cx)),
@@ -463,39 +467,12 @@ impl Periph {
                         ),
                 ),
             });
-        let dirty = programs.rules != profile.programs;
-        let actions = row()
-            .justify_end()
-            .gap(px(8.))
-            .child(
-                action_button("revert-programs", "取消")
-                    .disabled(self.pending || !programs.has_draft(profile, cx))
-                    .on_click(cx.listener(|ui, _, window, cx| ui.load_profile(ui.profile_id, window, cx))),
-            )
-            .child(
-                primary_button("save-programs", "保存")
-                    .disabled(self.pending || !dirty || programs.editing.is_some())
-                    .on_click(cx.listener(|ui, _, _, cx| {
-                        if let Some(id) = ui.profile_id {
-                            ui.edit(
-                                Edit::Programs {
-                                    id,
-                                    programs: ui.programs.rules.clone(),
-                                },
-                                cx,
-                            );
-                        }
-                    })),
-            );
-        card()
-            .child(header)
-            .child(
-                column()
-                    .gap(CARD_GAP)
-                    .when(!compact, |el| el.flex_row())
-                    .child(rules)
-                    .child(panel),
-            )
-            .child(actions)
+        card().child(header).child(
+            column()
+                .gap(CARD_GAP)
+                .when(!compact, |el| el.flex_row())
+                .child(rules)
+                .child(panel),
+        )
     }
 }

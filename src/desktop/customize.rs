@@ -68,7 +68,6 @@ pub(super) struct Editor {
     name:     Option<NameEdit>,
     picking:  bool,
     gamepads: HashMap<u64, Appearance>,
-    closing:  bool,
 }
 
 impl Editor {
@@ -91,8 +90,8 @@ impl Editor {
         }
     }
 
-    fn ready_to_close(&self) -> bool {
-        self.closing && self.gamepads.is_empty() && !self.picking
+    pub(super) fn ready_to_close(&self) -> bool {
+        self.gamepads.is_empty() && !self.picking
     }
 }
 
@@ -223,13 +222,13 @@ impl Periph {
                     },
                     Ok(None) => {},
                     Err(e) => {
-                        ui.custom.closing = false;
+                        ui.closing = false;
                         nyui::show_toast(window, cx, move || {
                             Toast::new("custom-pick-error", ToastKind::Error, format!("无法载入图片。{e:#}"))
                         });
                     },
                 }
-                ui.finish_custom_close(window);
+                ui.finish_close(window);
                 cx.notify();
             });
         })
@@ -260,7 +259,7 @@ impl Periph {
             {
                 Ok(()) => self.custom.saved = next,
                 Err(e) => {
-                    self.custom.closing = false;
+                    self.closing = false;
                     nyui::show_toast(window, cx, move || {
                         Toast::new("custom-error", ToastKind::Error, format!("保存失败。{e:#}"))
                     });
@@ -289,7 +288,7 @@ impl Periph {
                 }
             }
             self.custom.gamepads.remove(&id);
-            self.custom.closing = false;
+            self.closing = false;
             nyui::show_toast(window, cx, || {
                 Toast::new("custom-error", ToastKind::Error, "手柄暂不可用，未能保存自定义设置")
             });
@@ -309,10 +308,10 @@ impl Periph {
             self.custom.gamepads.remove(id);
         }
         if !success {
-            self.custom.closing = false;
+            self.closing = false;
         }
         self.send_custom_changes(window, cx);
-        self.finish_custom_close(window);
+        self.finish_close(window);
     }
 
     fn save_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -326,25 +325,15 @@ impl Periph {
         }
     }
 
+    pub(super) fn flush_custom_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.custom.name.as_ref().is_some_and(|edit| edit.debounce.is_some()) {
+            self.save_name(window, cx);
+        }
+    }
+
     pub(super) fn leave_custom_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.custom.name.as_ref().is_some_and(|edit| edit.debounce.is_some()) {
-            self.save_name(window, cx);
-        }
+        self.flush_custom_name(window, cx);
         self.custom.name = None;
-    }
-
-    pub(super) fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.custom.closing = true;
-        if self.custom.name.as_ref().is_some_and(|edit| edit.debounce.is_some()) {
-            self.save_name(window, cx);
-        }
-        self.custom.ready_to_close()
-    }
-
-    fn finish_custom_close(&mut self, window: &mut Window) {
-        if self.custom.ready_to_close() {
-            window.remove_window();
-        }
     }
 
     pub(super) fn customize_page(&mut self, compact: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -395,7 +384,7 @@ impl Periph {
         });
         value.alias.clone_from(&edit.alias);
         let busy = self.custom.picking
-            || self.custom.closing
+            || self.closing
             || match device {
                 Device::Gamepad(id) => {
                     self.gamepads.get(id).is_none_or(|p| p.temporary)

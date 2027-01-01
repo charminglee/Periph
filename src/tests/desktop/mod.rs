@@ -121,6 +121,34 @@ fn setup_with_devices(
     (view, w, commands)
 }
 
+pub(super) fn apply_programs(
+    view: &Entity<Periph>,
+    w: &mut VisualTestContext,
+    commands: &mut mpsc::Receiver<(u64, Command)>,
+    updates: &async_channel::Sender<crate::Update>,
+) -> Vec<String> {
+    use device_core::profiles::Edit;
+    let mut state = w.update(|_, cx| view.read(cx).state.clone());
+    let (generation, Command::Edit { revision, edit }) = commands.try_recv().unwrap() else {
+        panic!("没有收到关联保存命令")
+    };
+    assert_eq!(generation, state.generation);
+    assert_eq!(revision, state.library.revision);
+    assert!(matches!(edit, Edit::Programs { id: 1, .. }));
+    assert!(commands.try_recv().is_err());
+    state.library = Arc::new(state.library.edited(edit, None).unwrap());
+    let rules = state.library.profile(1).unwrap().programs.clone();
+    updates
+        .try_send(crate::Update::Result(
+            state,
+            Ok("已保存".into()),
+            crate::RequestKind::Other,
+        ))
+        .unwrap();
+    w.run_until_parked();
+    rules
+}
+
 pub(super) fn click(w: &mut VisualTestContext, selector: &'static str) {
     w.run_until_parked();
     let bounds = w.debug_bounds(selector).unwrap_or_else(|| panic!("找不到 {selector}"));

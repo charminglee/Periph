@@ -85,6 +85,7 @@ fn title(text: impl Into<SharedString>, cx: &App) -> Div {
 pub struct Periph {
     device:        Device,
     custom:        customize::Editor,
+    closing:       bool,
     gamepads:      gamepad::Gamepads,
     keyboard:      keyboard::Keyboard,
     key_tester:    key_tester::KeyTester,
@@ -157,6 +158,7 @@ impl Periph {
                             Update::Gamepads(state) => ui.sync_gamepads(state, None, window, cx),
                             Update::GamepadResult(state, result) => ui.sync_gamepads(state, Some(result), window, cx),
                             Update::Disconnected(reason) => {
+                                ui.finish_programs(false, window, cx);
                                 if ui.device == Device::Mouse {
                                     nyui::close_dialog(window, cx);
                                     ui.stop_recording(window, cx);
@@ -170,6 +172,8 @@ impl Periph {
                             Update::State(state) => ui.sync(state, false, window, cx),
                             Update::Result(state, message, request) => {
                                 ui.pending = false;
+                                let saving_programs = ui.programs.saving.is_some();
+                                ui.finish_programs(message.is_ok(), window, cx);
                                 if message.is_ok()
                                     && let RequestKind::SaveMacro(id) = request
                                     && ui.editing_macro == Some(id)
@@ -183,8 +187,7 @@ impl Periph {
                                     cx,
                                 );
                                 if !ui.pending {
-                                    if ui.device == Device::Mouse
-                                        && matches!(ui.page, 3 | 5 | 6)
+                                    if (saving_programs || ui.device == Device::Mouse && matches!(ui.page, 3 | 5 | 6))
                                         && let Err(error) = &message
                                     {
                                         let error = error.clone();
@@ -192,7 +195,9 @@ impl Periph {
                                             Toast::new("edit-error", ToastKind::Error, error.clone())
                                         });
                                     }
-                                    ui.message = message;
+                                    if !saving_programs || message.is_err() {
+                                        ui.message = message;
+                                    }
                                 }
                             },
                         }
@@ -276,6 +281,7 @@ impl Periph {
         Self {
             device: Device::Mouse,
             custom: customize::Editor::new(),
+            closing: false,
             gamepads: gamepad::Gamepads::new(gamepad_send),
             keyboard: keyboard::Keyboard::new(keyboard_send, window, cx),
             key_tester: Default::default(),
@@ -329,10 +335,26 @@ impl Periph {
         }
     }
 
+    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.closing = true;
+        self.flush_custom_name(window, cx);
+        self.ready_to_close()
+    }
+
+    fn ready_to_close(&self) -> bool {
+        self.closing && self.custom.ready_to_close() && self.programs.saving.is_none()
+    }
+
+    fn finish_close(&self, window: &mut Window) {
+        if self.ready_to_close() {
+            window.remove_window();
+        }
+    }
+
     fn sync(&mut self, state: Snapshot, reconcile: bool, window: &mut Window, cx: &mut Context<Self>) {
         let reset = !self.connected || state.generation != self.state.generation;
         if reset {
-            self.pending = false;
+            self.pending = self.programs.saving.is_some();
             self.message = Ok("".into());
             self.temporary_dpi = false;
         }
@@ -352,12 +374,7 @@ impl Periph {
             {
                 self.renaming = None;
             }
-            let editing = self.profile_id.is_some_and(|id| {
-                prev.library
-                    .profile(id)
-                    .or_else(|_| library.profile(id))
-                    .is_ok_and(|p| self.programs.has_draft(p, cx))
-            });
+            let editing = self.programs.has_draft(cx) || self.programs.saving.is_some();
             let profile = if !editing && !reset && library.profiles.len() > prev.library.profiles.len() {
                 library.profiles.last().map(|p| p.id)
             } else if switched && current.is_some() && self.renaming.is_none() && !editing {
@@ -368,14 +385,15 @@ impl Periph {
                     .or(current)
                     .or(library.manual)
             };
-            if profile != self.profile_id
-                || (!editing
-                    && profile
-                        .and_then(|id| library.profile(id).ok())
-                        .is_some_and(|p| p.programs != self.programs.rules))
-            {
+            if profile != self.profile_id {
                 self.load_profile(profile, window, cx);
             } else if library_changed {
+                if let Some(id) = profile
+                    && prev.library.profile(id).ok().map(|p| &p.programs)
+                        != library.profile(id).ok().map(|p| &p.programs)
+                {
+                    self.programs.reset_rule_selection();
+                }
                 self.match_programs();
             }
         }

@@ -437,8 +437,9 @@ fn local_macro_delete_requires_confirmation_even_after_escape(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn macro_and_program_drafts_survive_navigation_and_long_paths_expand_in_place(cx: &mut TestAppContext) {
-    let (view, w, mut commands) = setup(cx);
+fn macro_draft_survives_program_autosave_and_long_paths_expand_in_place(cx: &mut TestAppContext) {
+    let (tx, rx) = async_channel::unbounded();
+    let (view, w, mut commands) = setup_with_updates(cx, rx);
     click(w, "宏");
     click(w, "new-macro");
     click(w, "宏步骤输入框");
@@ -453,8 +454,14 @@ fn macro_and_program_drafts_survive_navigation_and_long_paths_expand_in_place(cx
     let path = format!(r"C:\Program Files\{}game.exe", r"Long Directory Name\".repeat(9));
     w.simulate_input(&path);
     w.simulate_keystrokes("enter");
+    assert_eq!(apply_programs(&view, w, &mut commands, &tx), [path.as_str()]);
+    click(w, "program-input");
     w.simulate_input("edit.exe");
     click(w, "add-manual");
+    assert_eq!(
+        apply_programs(&view, w, &mut commands, &tx),
+        [path.as_str(), "edit.exe"]
+    );
     let first = w.debug_bounds("program-row-0").unwrap();
     assert_eq!(first.size.height, w.debug_bounds("program-row-1").unwrap().size.height);
     click(w, "program-detail-0");
@@ -466,7 +473,10 @@ fn macro_and_program_drafts_survive_navigation_and_long_paths_expand_in_place(cx
     w.update(|_, cx| {
         let ui = view.read(cx);
         assert_eq!(ui.sequence.read(cx).value(), "Ctrl+C\nCtrl+V");
-        assert_eq!(ui.programs.rules, [path.as_str(), "edit.exe"]);
+        assert_eq!(
+            ui.state.library.profile(1).unwrap().programs,
+            [path.as_str(), "edit.exe"]
+        );
     });
     assert!(commands.try_recv().is_err());
 }
@@ -493,7 +503,6 @@ fn inline_rename_targets_its_row_and_keeps_the_program_draft(cx: &mut TestAppCon
     click(w, "program-source-segment-2");
     click(w, "program-input");
     w.simulate_input("edit.exe");
-    w.simulate_keystrokes("enter");
     assert!(w.debug_bounds("rename").is_none());
     click(w, "rename-profile-2");
     click(w, "cancel-rename");
@@ -509,7 +518,8 @@ fn inline_rename_targets_its_row_and_keeps_the_program_draft(cx: &mut TestAppCon
     w.update(|_, cx| {
         let ui = view.read(cx);
         assert_eq!(ui.profile_id, Some(1));
-        assert_eq!(ui.programs.rules, ["edit.exe"]);
+        assert!(ui.programs.has_draft(cx));
+        assert!(ui.state.library.profile(1).unwrap().programs.is_empty());
     });
 }
 

@@ -6,7 +6,8 @@ use nyui::gpui::test::TestQueryExt as _;
 use nyui::gpui::{self, TestAppContext, px, size};
 
 use super::{Candidate, RunningProgram};
-use crate::desktop::tests::{click, setup_with_updates};
+use crate::desktop::tests::{apply_programs, click, setup_with_updates};
+use crate::{RequestKind, Update};
 
 #[gpui::test]
 fn association_sources_reflow_and_long_rules_stay_inside_the_card(cx: &mut TestAppContext) {
@@ -14,7 +15,8 @@ fn association_sources_reflow_and_long_rules_stay_inside_the_card(cx: &mut TestA
     click(w, "配置文件");
     w.update(|_, cx| {
         view.update(cx, |ui, cx| {
-            ui.programs.rules = vec![format!(r"D:\{}\{}.exe", "重复路径".repeat(36), "x".repeat(70))];
+            Arc::make_mut(&mut ui.state.library).profiles[0].programs =
+                vec![format!(r"D:\{}\{}.exe", "重复路径".repeat(36), "x".repeat(70))];
             cx.notify();
         });
     });
@@ -47,7 +49,8 @@ fn association_sources_reflow_and_long_rules_stay_inside_the_card(cx: &mut TestA
         assert!(expanded.size.height > row.size.height, "{expanded:?}");
         assert_eq!(expanded.size.width, row.size.width);
         click(w, "program-detail-0");
-        assert!(w.debug_bounds("save-programs").unwrap().top() > w.debug_bounds("running-programs").unwrap().bottom());
+        assert!(w.debug_bounds("save-programs").is_none());
+        assert!(w.debug_bounds("revert-programs").is_none());
     }
     click(w, "program-source-segment-1");
     assert!(w.debug_bounds("browse-programs").is_some());
@@ -65,20 +68,22 @@ fn association_sources_reflow_and_long_rules_stay_inside_the_card(cx: &mut TestA
         source: gpui::ScrollSource::Pointer,
     });
     w.run_until_parked();
-    assert!(w.debug_bounds("save-programs").unwrap().bottom() <= px(610.));
+    assert!(w.debug_bounds("add-manual").unwrap().bottom() <= px(610.));
     assert!(w.debug_bounds("program-source").unwrap().top() > px(76.));
 }
 
 #[gpui::test]
-fn manual_rules_validate_before_editing_cancel_and_save(cx: &mut TestAppContext) {
-    let (view, w, mut commands) = setup_with_updates(cx, async_channel::unbounded().1);
+fn manual_rules_autosave_only_after_valid_add_edit_and_delete(cx: &mut TestAppContext) {
+    let (tx, rx) = async_channel::unbounded();
+    let (view, w, mut commands) = setup_with_updates(cx, rx);
     click(w, "配置文件");
-    click(w, "save-programs");
-    assert!(commands.try_recv().is_err());
     click(w, "program-source-segment-2");
     click(w, "program-input");
     w.simulate_input(r#""D:/Apps/Tool.exe""#);
+    assert!(commands.try_recv().is_err());
     w.simulate_keystrokes("enter");
+    assert_eq!(apply_programs(&view, w, &mut commands, &tx), [r"D:\Apps\Tool.exe"]);
+    click(w, "program-input");
     w.simulate_input(r"d:\apps\tool.exe");
     w.simulate_keystrokes("enter");
     w.run_until_parked();
@@ -94,6 +99,11 @@ fn manual_rules_validate_before_editing_cancel_and_save(cx: &mut TestAppContext)
     w.simulate_input(r"\\Games\\v\d+\\game\.exe$");
     click(w, "add-manual");
     assert!(w.debug_bounds("program-manual-error").is_none());
+    let regex = r"re:\\Games\\v\d+\\game\.exe$";
+    assert_eq!(
+        apply_programs(&view, w, &mut commands, &tx),
+        [r"D:\Apps\Tool.exe", regex]
+    );
     click(w, "edit-program-0");
     w.simulate_input("bad");
     w.simulate_keystrokes("enter");
@@ -102,42 +112,61 @@ fn manual_rules_validate_before_editing_cancel_and_save(cx: &mut TestAppContext)
     w.simulate_keystrokes("escape");
     w.run_until_parked();
     assert!(w.debug_bounds("program-editor").is_none());
-    w.update(|_, cx| assert_eq!(view.read(cx).programs.rules[0], r"D:\Apps\Tool.exe"));
+    w.update(|_, cx| assert_eq!(view.read(cx).program_rules()[0], r"D:\Apps\Tool.exe"));
+    click(w, "edit-program-0");
+    click(w, "confirm-program");
+    assert!(commands.try_recv().is_err());
     click(w, "edit-program-0");
     w.simulate_input("tool.exe");
     w.simulate_keystrokes("enter");
-    click(w, "save-programs");
-    let (_, Command::Edit { revision, edit }) = commands.try_recv().unwrap() else {
-        panic!()
-    };
-    assert_eq!(revision, 5);
-    assert!(matches!(&edit, Edit::Programs { id: 1, programs }
-        if programs == &["tool.exe", r"re:\\Games\\v\d+\\game\.exe$"]));
-    w.update(|window, cx| {
-        view.update(cx, |ui, cx| {
-            let mut state = ui.state.clone();
-            state.library = Arc::new(state.library.edited(edit, None).unwrap());
-            ui.pending = false;
-            ui.sync(state, false, window, cx);
-            cx.notify();
-        })
-    });
-    click(w, "save-programs");
-    assert!(commands.try_recv().is_err());
-    click(w, "remove-program-0");
-    click(w, "revert-programs");
-    assert!(w.debug_bounds("program-row-1").is_some());
+    assert_eq!(apply_programs(&view, w, &mut commands, &tx), ["tool.exe", regex]);
     click(w, "remove-program-1");
+    assert_eq!(apply_programs(&view, w, &mut commands, &tx), ["tool.exe"]);
     click(w, "remove-program-0");
-    click(w, "save-programs");
-    assert!(matches!(commands.try_recv(), Ok((_, Command::Edit {
-        revision: 6, edit: Edit::Programs { id: 1, programs }
-    })) if programs.is_empty()));
+    assert!(apply_programs(&view, w, &mut commands, &tx).is_empty());
+    assert!(w.debug_bounds("program-row-0").is_none());
 }
 
 #[gpui::test]
-fn running_windows_use_all_titles_and_preview_the_same_matching_order_as_the_agent(cx: &mut TestAppContext) {
-    let (view, w, mut commands) = setup_with_updates(cx, async_channel::unbounded().1);
+fn failed_program_writes_preserve_input_and_closing_waits_for_the_retry(cx: &mut TestAppContext) {
+    let (tx, rx) = async_channel::unbounded();
+    let (view, w, mut commands) = setup_with_updates(cx, rx);
+    click(w, "配置文件");
+    click(w, "program-source-segment-2");
+    click(w, "program-input");
+    w.simulate_input("demo.exe");
+    click(w, "add-manual");
+    assert!(matches!(
+        commands.try_recv(),
+        Ok((
+            _,
+            Command::Edit {
+                edit: Edit::Programs { id: 1, .. },
+                ..
+            }
+        ))
+    ));
+    let state = w.update(|window, cx| {
+        view.update(cx, |ui, cx| {
+            assert!(!ui.request_close(window, cx));
+            ui.state.clone()
+        })
+    });
+    tx.try_send(Update::Result(state, Err("写入失败".into()), RequestKind::Other))
+        .unwrap();
+    w.run_until_parked();
+    assert!(w.debug_bounds("program-row-0").is_none());
+    w.update(|_, cx| assert_eq!(view.read(cx).programs.manual.read(cx).value().as_ref(), "demo.exe"));
+    click(w, "add-manual");
+    w.update(|window, cx| assert!(!view.update(cx, |ui, cx| ui.request_close(window, cx))));
+    assert_eq!(apply_programs(&view, w, &mut commands, &tx), ["demo.exe"]);
+    assert!(w.windows().is_empty());
+}
+
+#[gpui::test]
+fn running_programs_and_version_rules_update_matches_after_autosave(cx: &mut TestAppContext) {
+    let (tx, rx) = async_channel::unbounded();
+    let (view, w, mut commands) = setup_with_updates(cx, rx);
     let versioned = r"C:\Program Files\WindowsApps\Demo.App_1.0.0.0_x64__publisher\app\demo.exe";
     let other = r"D:\Games\game.exe";
     click(w, "配置文件");
@@ -168,7 +197,11 @@ fn running_windows_use_all_titles_and_preview_the_same_matching_order_as_the_age
                 })
                 .into();
             ui.load_profile(Some(1), window, cx);
-            assert!(ui.validate_program("GAME.EXE", None).unwrap_err().contains("游戏"));
+            assert!(
+                ui.validate_program(ui.program_rules(), "GAME.EXE", None)
+                    .unwrap_err()
+                    .contains("游戏")
+            );
         });
     });
     w.run_until_parked();
@@ -179,52 +212,80 @@ fn running_windows_use_all_titles_and_preview_the_same_matching_order_as_the_age
     w.run_until_parked();
     assert!(w.debug_bounds("associated-elsewhere-1").is_none());
     click(w, "add-version-0");
+    assert_eq!(
+        apply_programs(&view, w, &mut commands, &tx),
+        [versioned_program(versioned).unwrap()]
+    );
     assert!(w.debug_bounds("associated-0").is_some());
     click(w, "program-search");
     w.simulate_keystrokes("ctrl-a backspace");
     click(w, "remove-program-0");
+    assert!(apply_programs(&view, w, &mut commands, &tx).is_empty());
     click(w, "add-running-0");
+    assert_eq!(apply_programs(&view, w, &mut commands, &tx), [versioned]);
     w.update(|window, cx| {
         view.update(cx, |ui, cx| {
-            assert_eq!(ui.programs.rules, [versioned]);
+            assert_eq!(ui.program_rules(), [versioned]);
             ui.add_programs(vec![other.into(), r"E:\Apps\Game.exe".into()], window, cx);
             let mut state = ui.state.clone();
             state.current_profile = Some(2);
             ui.sync(state, false, window, cx);
             assert_eq!(ui.profile_id, Some(1));
-            assert_eq!(ui.programs.rules.len(), 3);
+            assert_eq!(ui.program_rules(), [versioned]);
         });
     });
-    w.run_until_parked();
+    assert_eq!(apply_programs(&view, w, &mut commands, &tx).len(), 3);
     assert!(w.debug_bounds("associated-1").is_some());
     let label = w.update(|window, _| window.find_by_label("游戏").bounds());
     w.simulate_click(label.center(), Default::default());
     w.run_until_parked();
-    w.update(|window, cx| assert!(nyui::has_dialog(window, cx)));
-    click(w, "discard-programs-confirm");
+    w.update(|window, cx| assert!(!nyui::has_dialog(window, cx)));
     w.update(|_, cx| {
         let ui = view.read(cx);
         assert_eq!(ui.profile_id, Some(2));
-        assert_eq!(ui.programs.rules, ["game.exe"]);
+        assert_eq!(ui.program_rules(), ["game.exe"]);
+    });
+    click(w, "program-source-segment-2");
+    click(w, "program-input");
+    w.simulate_input("draft.exe");
+    w.update(|window, cx| {
+        view.update(cx, |ui, cx| ui.select_profile(1, window, cx));
+        assert!(nyui::has_dialog(window, cx));
+        assert_eq!(view.read(cx).profile_id, Some(2));
+    });
+    click(w, "discard-programs-confirm");
+    w.update(|_, cx| {
+        assert_eq!(view.read(cx).profile_id, Some(1));
+        assert!(!view.read(cx).programs.has_draft(cx));
     });
     assert!(commands.try_recv().is_err());
 }
 
 #[gpui::test]
 fn multiple_files_skip_duplicates_and_allow_edits_at_capacity(cx: &mut TestAppContext) {
-    let (view, w, mut commands) = setup_with_updates(cx, async_channel::unbounded().1);
+    let (tx, rx) = async_channel::unbounded();
+    let (view, w, mut commands) = setup_with_updates(cx, rx);
     click(w, "配置文件");
     w.update(|window, cx| {
         view.update(cx, |ui, cx| {
             let mut paths = vec![r"D:\Games\1.exe".into(), "wrong.txt".into()];
             paths.extend((0..=MAX_PROGRAMS).map(|i| format!(r"D:\Games\{i}.exe")));
             ui.add_programs(paths, window, cx);
-            assert_eq!(ui.programs.rules.len(), MAX_PROGRAMS);
-            assert!(ui.validate_program("extra.exe", None).unwrap_err().contains("32"));
-            assert!(ui.validate_program("extra.exe", Some(0)).is_ok());
-            assert!(ui.validate_program(r"D:\Games\1.exe", Some(0)).is_ok());
-            assert!(ui.validate_program(r"d:/games/1.exe", Some(1)).is_err());
         })
+    });
+    assert_eq!(apply_programs(&view, w, &mut commands, &tx).len(), MAX_PROGRAMS);
+    w.update(|_, cx| {
+        let ui = view.read(cx);
+        let rules = ui.program_rules();
+        assert_eq!(rules.len(), MAX_PROGRAMS);
+        assert!(
+            ui.validate_program(rules, "extra.exe", None)
+                .unwrap_err()
+                .contains("32")
+        );
+        assert!(ui.validate_program(rules, "extra.exe", Some(0)).is_ok());
+        assert!(ui.validate_program(rules, r"D:\Games\1.exe", Some(0)).is_ok());
+        assert!(ui.validate_program(rules, r"d:/games/1.exe", Some(1)).is_err());
     });
     w.run_until_parked();
     let list = w.debug_bounds("program-list").unwrap();
@@ -234,7 +295,5 @@ fn multiple_files_skip_duplicates_and_allow_edits_at_capacity(cx: &mut TestAppCo
         last.bottom() <= list.bottom() && last.top() >= list.top(),
         "{last:?}, {list:?}"
     );
-    click(w, "revert-programs");
-    w.update(|_, cx| assert!(view.read(cx).programs.rules.is_empty()));
     assert!(commands.try_recv().is_err());
 }

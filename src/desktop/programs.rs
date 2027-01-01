@@ -1,6 +1,6 @@
 mod view;
 
-use device_core::profiles::{MAX_PROGRAMS, Profile, program_key, versioned_program};
+use device_core::profiles::{Edit, MAX_PROGRAMS, program_key, versioned_program};
 use nyui::windows_shell::tray::window_hwnd;
 use periph::platform::programs::{FileKind, RunningProgram, pick, running};
 
@@ -22,22 +22,29 @@ struct Candidate {
     owner:        Option<u32>,
 }
 
+pub(super) enum Change {
+    Manual,
+    Add,
+    Edit,
+    Remove,
+}
+
 pub(super) struct Programs {
-    pub(super) rules: Vec<String>,
-    scroll:           ScrollHandle,
-    expanded:         Option<usize>,
-    editing:          Option<usize>,
-    editor:           Entity<InputState>,
-    edit_error:       Option<(SharedString, String)>,
-    source:           Source,
-    manual:           Entity<InputState>,
-    regex:            bool,
-    manual_error:     Option<(SharedString, String)>,
-    search:           Entity<InputState>,
-    running:          Vec<Candidate>,
-    refreshing:       bool,
-    running_error:    Option<String>,
-    picking:          bool,
+    pub(super) saving: Option<Change>,
+    scroll:            ScrollHandle,
+    expanded:          Option<usize>,
+    editing:           Option<usize>,
+    editor:            Entity<InputState>,
+    edit_error:        Option<(SharedString, String)>,
+    source:            Source,
+    manual:            Entity<InputState>,
+    regex:             bool,
+    manual_error:      Option<(SharedString, String)>,
+    search:            Entity<InputState>,
+    running:           Vec<Candidate>,
+    refreshing:        bool,
+    running_error:     Option<String>,
+    picking:           bool,
 }
 
 impl Programs {
@@ -55,7 +62,7 @@ impl Programs {
             cx.subscribe_in(input, window, |ui, input, event: &InputEvent, window, cx| {
                 let editing = *input == ui.programs.editor;
                 match event {
-                    InputEvent::PressEnter { .. } if editing => ui.confirm_program(cx),
+                    InputEvent::PressEnter { .. } if editing => ui.confirm_program(window, cx),
                     InputEvent::PressEnter { .. } => ui.add_manual_program(window, cx),
                     InputEvent::Change => {
                         let error = if editing {
@@ -78,7 +85,7 @@ impl Programs {
             .detach();
         }
         Self {
-            rules: Vec::new(),
+            saving: None,
             scroll: ScrollHandle::new(),
             expanded: None,
             editing: None,
@@ -96,11 +103,14 @@ impl Programs {
         }
     }
 
-    pub(super) fn has_draft(&self, profile: &Profile, cx: &App) -> bool {
-        self.rules != profile.programs
-            || self.editing.is_some()
-            || self.picking
-            || !self.manual.read(cx).value().trim().is_empty()
+    pub(super) fn reset_rule_selection(&mut self) {
+        self.expanded = None;
+        self.editing = None;
+        self.edit_error = None;
+    }
+
+    pub(super) fn has_draft(&self, cx: &App) -> bool {
+        self.editing.is_some() || self.picking || !self.manual.read(cx).value().trim().is_empty()
     }
 }
 
@@ -110,13 +120,13 @@ impl Periph {
             return;
         }
         if let Some(profile) = self.profile_id.and_then(|id| self.state.library.profile(id).ok())
-            && self.programs.has_draft(profile, cx)
+            && self.programs.has_draft(cx)
         {
             let discard = cx.listener(move |ui, _, window, cx| ui.load_profile(Some(id), window, cx));
             nyui::overlay::confirm(
                 "discard-programs",
-                "放弃未保存的程序关联？",
-                format!("选择其他配置将放弃「{}」的关联修改。", profile.name),
+                "放弃正在编辑的规则？",
+                format!("切换配置会丢弃「{}」中尚未确认的输入。", profile.name),
                 window,
                 cx,
                 discard,
@@ -128,12 +138,8 @@ impl Periph {
 
     pub(super) fn load_profile(&mut self, id: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
         self.profile_id = id;
-        let profile = id.and_then(|id| self.state.library.profile(id).ok());
         let programs = &mut self.programs;
-        programs.rules = profile.map(|p| p.programs.clone()).unwrap_or_default();
-        programs.expanded = None;
-        programs.editing = None;
-        programs.edit_error = None;
+        programs.reset_rule_selection();
         programs.manual_error = None;
         programs.manual.update(cx, |input, cx| input.set_value("", window, cx));
         programs.scroll.set_offset(Point::default());
@@ -142,20 +148,52 @@ impl Periph {
     }
 
     pub(super) fn match_programs(&mut self) {
-        if self.programs.running.is_empty() {
+        for candidate in &mut self.programs.running {
+            candidate.owner = self.state.library.for_program(&candidate.program.path);
+        }
+    }
+
+    fn program_rules(&self) -> &[String] {
+        self.profile_id
+            .and_then(|id| self.state.library.profile(id).ok())
+            .map_or(&[], |p| p.programs.as_slice())
+    }
+
+    fn save_programs(&mut self, programs: Vec<String>, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.profile_id else { return };
+        if self.pending || self.programs.saving.is_some() {
             return;
         }
-        let mut library = self.state.library.clone();
-        if let Some(index) = library.profiles.iter().position(|p| Some(p.id) == self.profile_id)
-            && library.profiles[index].programs != self.programs.rules
-        {
-            Arc::make_mut(&mut library).profiles[index]
-                .programs
-                .clone_from(&self.programs.rules);
+        self.edit(Edit::Programs { id, programs }, cx);
+        if self.pending {
+            self.programs.saving = Some(change);
+        } else {
+            nyui::show_toast(window, cx, || {
+                Toast::new("program-error", ToastKind::Error, "未能提交程序关联，请重试")
+            });
         }
-        for candidate in &mut self.programs.running {
-            candidate.owner = library.for_program(&candidate.program.path);
+    }
+
+    pub(super) fn finish_programs(&mut self, success: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(change) = self.programs.saving.take() else {
+            return;
+        };
+        if !success {
+            self.closing = false;
+            return;
         }
+        match change {
+            Change::Manual => {
+                self.programs
+                    .manual
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                self.programs.scroll.scroll_to_bottom();
+            },
+            Change::Add => self.programs.scroll.scroll_to_bottom(),
+            Change::Edit => self.programs.editing = None,
+            Change::Remove => self.programs.expanded = None,
+        }
+        self.finish_close(window);
     }
 
     pub(super) fn refresh_running(&mut self, cx: &mut Context<Self>) {
@@ -200,7 +238,7 @@ impl Periph {
         cx.notify();
     }
 
-    fn validate_program(&self, raw: &str, editing: Option<usize>) -> Result<String, String> {
+    fn validate_program(&self, rules: &[String], raw: &str, editing: Option<usize>) -> Result<String, String> {
         let raw = raw.trim();
         let entry = if let Some(pattern) = raw.strip_prefix("re:") {
             format!("re:{}", pattern.trim())
@@ -212,9 +250,7 @@ impl Periph {
             Some(pattern) => key.strip_prefix("re:") == Some(pattern.trim()),
             None => program_key(rule).is_ok_and(|k| k == key),
         };
-        if self
-            .programs
-            .rules
+        if rules
             .iter()
             .enumerate()
             .any(|(i, rule)| Some(i) != editing && duplicate(rule))
@@ -230,23 +266,26 @@ impl Periph {
         {
             return Err(format!("已被配置「{}」占用", profile.name));
         }
-        if editing.is_none() && self.programs.rules.len() >= MAX_PROGRAMS {
+        if editing.is_none() && rules.len() >= MAX_PROGRAMS {
             return Err(format!("每个配置最多关联 {MAX_PROGRAMS} 个程序"));
         }
         Ok(entry)
     }
 
-    fn confirm_program(&mut self, cx: &mut Context<Self>) {
+    fn confirm_program(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.programs.editing else { return };
         if self.pending {
             return;
         }
         let value = self.programs.editor.read(cx).value();
-        match self.validate_program(&value, Some(index)) {
+        let rules = self.program_rules();
+        let Some(original) = rules.get(index) else { return };
+        match self.validate_program(rules, &value, Some(index)) {
+            Ok(entry) if *original == entry => self.programs.editing = None,
             Ok(entry) => {
-                self.programs.rules[index] = entry;
-                self.programs.editing = None;
-                self.match_programs();
+                let mut next = rules.to_vec();
+                next[index] = entry;
+                self.save_programs(next, Change::Edit, window, cx);
             },
             Err(error) => self.programs.edit_error = Some((value, error)),
         }
@@ -262,16 +301,13 @@ impl Periph {
         if self.programs.regex && !raw.starts_with("re:") {
             raw.insert_str(0, "re:");
         }
-        match self.validate_program(&raw, None) {
+        let rules = self.program_rules();
+        match self.validate_program(rules, &raw, None) {
             Ok(entry) => {
+                let mut next = rules.to_vec();
+                next.push(entry);
                 self.programs.manual_error = None;
-                self.programs
-                    .manual
-                    .update(cx, |input, cx| input.set_value("", window, cx));
-                self.programs.rules.push(entry);
-                self.programs.scroll.scroll_to_bottom();
-                self.match_programs();
-                self.message = Ok("已添加 1 条关联，请保存".into());
+                self.save_programs(next, Change::Manual, window, cx);
             },
             Err(error) => self.programs.manual_error = Some((value, error)),
         }
@@ -279,37 +315,38 @@ impl Periph {
     }
 
     fn add_programs(&mut self, paths: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let before = self.programs.rules.len();
+        if self.pending || self.programs.editing.is_some() {
+            return;
+        }
+        let mut next = self.program_rules().to_vec();
+        let before = next.len();
         let total = paths.len();
         let mut first_error = None;
         for path in paths {
-            if self.programs.rules.len() == MAX_PROGRAMS {
+            if next.len() == MAX_PROGRAMS {
                 first_error.get_or_insert_with(|| format!("每个配置最多关联 {MAX_PROGRAMS} 个程序"));
                 break;
             }
-            match self.validate_program(&path, None) {
-                Ok(entry) => self.programs.rules.push(entry),
+            match self.validate_program(&next, &path, None) {
+                Ok(entry) => next.push(entry),
                 Err(error) => {
                     first_error.get_or_insert(error);
                 },
             }
         }
-        let added = self.programs.rules.len() - before;
+        let added = next.len() - before;
         if added > 0 {
-            self.programs.scroll.scroll_to_bottom();
-            self.match_programs();
+            self.save_programs(next, Change::Add, window, cx);
         }
         if let Some(error) = first_error {
             let message = if total == 1 {
                 error
             } else {
-                format!("已添加 {added} 项，跳过 {} 项。{error}", total - added)
+                format!("跳过 {} 项。{error}", total - added)
             };
             nyui::show_toast(window, cx, move || {
                 Toast::new("program-error", ToastKind::Error, message.clone())
             });
-        } else if added > 0 {
-            self.message = Ok(format!("已添加 {added} 条关联，请保存"));
         }
         cx.notify();
     }
