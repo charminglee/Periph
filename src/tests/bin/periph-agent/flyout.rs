@@ -103,11 +103,11 @@ fn gamepad_cards_count_each_controller_and_keep_its_edition_when_disconnected() 
     assert!(labels.iter().any(|t| t.content == "6/6 在线"));
     let names: Vec<_> = labels.iter().map(|t| t.content.as_str()).collect();
     assert!(names.ends_with(&[
-        "PlayStation",
+        "PS5",
         "·",
         "USB · 有线连接",
         "DualSense 无线控制器 《原神》限定版",
-        "PlayStation",
+        "PS5",
         "·",
         "蓝牙 · 无线连接",
         "DualSense 无线控制器",
@@ -123,7 +123,7 @@ fn gamepad_cards_count_each_controller_and_keep_its_edition_when_disconnected() 
     pads[0].connection = Connection::Missing;
     let labels = labels_with_pads(&[mouse(80)], &keyboard::snapshot(), &pads);
     assert!(labels.iter().any(|t| t.content == "5/6 在线"));
-    let brand = labels.iter().position(|t| t.content == "PlayStation").unwrap();
+    let brand = labels.iter().position(|t| t.content == "PS5").unwrap();
     assert_eq!(labels[brand].color, theme_tokens().colors.control_thumb);
     assert_eq!(labels[brand + 2].content, "离线");
     let name = labels.iter().find(|t| t.content == vendor_atk::MODEL).unwrap();

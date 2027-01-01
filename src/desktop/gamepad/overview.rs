@@ -72,13 +72,12 @@ pub(in crate::desktop) fn thumbnail(pad: &Gamepad) -> Img {
 pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &App) -> ProductCard {
     let wordmark = if pad.model.is_sony() {
         svg()
-            .data(include_bytes!("../../../assets/playstation-wordmark.svg"))
-            .id("playstation-wordmark")
-            .debug_selector(|| "playstation-wordmark".to_owned())
+            .data(include_bytes!("../../../assets/ps5-wordmark.svg"))
+            .id("ps5-wordmark")
+            .debug_selector(|| "ps5-wordmark".to_owned())
             .role(Role::Image)
-            .aria_label("PlayStation")
-            .w(px(97.5))
-            .h(px(19.5))
+            .aria_label("PS5")
+            .aspect_ratio(127.332 / 27.212)
             .text_color(rgb(0x88B9FF))
             .into_any_element()
     } else {
@@ -87,7 +86,6 @@ pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &App) -> Produc
             .font_weight(FontWeight::BOLD)
             .text_color(rgb(0x79C745))
             .text_size(px(19.))
-            .line_height(px(14.))
             .child("XBOX")
             .into_any_element()
     };

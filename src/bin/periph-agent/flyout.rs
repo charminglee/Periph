@@ -392,7 +392,7 @@ fn gamepad_card(theme: &ThemeTokens, pad: &Gamepad) -> Node {
         .or_else(|| gamepad_thumbnails().find(|(name, _, _)| *name == "dualsense-00"))
         .expect("缺少手柄默认缩略图");
     let (brand, color) = if pad.model.is_sony() {
-        ("PlayStation", Color::rgb(0x88B9FF))
+        ("PS5", Color::rgb(0x88B9FF))
     } else {
         ("XBOX", Color::rgb(0x79C745))
     };

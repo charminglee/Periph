@@ -781,6 +781,11 @@ fn overview_wordmarks_align_to_the_top_of_each_card(cx: &mut TestAppContext) {
     let measure = |w: &mut VisualTestContext, name, model, info| {
         w.run_until_parked();
         let bounds = w.debug_bounds(name).unwrap();
+        let area = w.debug_bounds("product-wordmark").unwrap();
+        assert_eq!(bounds.origin, area.origin);
+        assert_eq!(bounds.size.height, area.size.height);
+        let width = if name == "atk-wordmark" { 41.5 } else { 88.5 };
+        assert!((bounds.size.width - px(width)).abs() <= px(0.5), "{bounds:?}");
         let title = w.debug_bounds(model).unwrap();
         let info = w.debug_bounds(info).unwrap();
         let photo = w.debug_bounds("product-photo").unwrap();
@@ -788,7 +793,7 @@ fn overview_wordmarks_align_to_the_top_of_each_card(cx: &mut TestAppContext) {
         assert_eq!(bounds.left(), title.left());
         assert_eq!(title.left(), info.left());
         assert_eq!(info.left(), state.left());
-        assert_eq!(title.top(), bounds.top() + px(26.));
+        assert_eq!(title.top(), area.bottom() + px(12.));
         assert_eq!(info.top(), title.bottom() + px(8.));
         assert_eq!(state.top(), info.bottom() + px(24.));
         assert!((photo.left() - title.right() - px(24.)).abs() <= px(0.5));

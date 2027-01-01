@@ -37,8 +37,7 @@ impl Periph {
                 .debug_selector(|| "atk-wordmark".to_owned())
                 .role(Role::Image)
                 .aria_label("ATK")
-                .w(px(42.))
-                .h(px(14.))
+                .aspect_ratio(30.5937 / 10.3127)
                 .text_color(rgb(ATK_ORANGE))
                 .into_any_element(),
             name: vendor_atk::MODEL.into(),

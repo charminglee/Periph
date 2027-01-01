@@ -91,13 +91,15 @@ fn controller_card_matches_the_mouse_and_keeps_its_layout_when_disconnected(cx: 
     let name = w.debug_bounds(GENSHIN).unwrap();
     let photo = w.debug_bounds("product-photo").unwrap();
     let status = w.debug_bounds("已连接").unwrap();
-    assert_eq!(w.debug_bounds("playstation-wordmark").unwrap().origin, logo.origin);
+    let ps5 = w.debug_bounds("ps5-wordmark").unwrap();
+    assert_eq!(ps5.origin, logo.origin);
+    assert_eq!(ps5.size.height, logo.size.height);
     assert_eq!(name.origin, title.origin);
     assert!(name.size.height <= title.size.height * 2. + px(0.5));
     snapshot.devices[0].connection = Connection::Missing;
     tx.try_send(Update::Gamepads(snapshot)).unwrap();
     w.run_until_parked();
-    assert_eq!(w.debug_bounds("playstation-wordmark").unwrap().origin, logo.origin);
+    assert_eq!(w.debug_bounds("ps5-wordmark"), Some(ps5));
     assert_eq!(w.debug_bounds(GENSHIN), Some(name));
     assert_eq!(w.debug_bounds("product-photo"), Some(photo));
     assert_eq!(w.debug_bounds("已断开").unwrap().origin, status.origin);
@@ -125,7 +127,7 @@ fn an_oversized_product_name_keeps_the_logo_and_status_in_view(cx: &mut TestAppC
     let status = w.debug_bounds("已连接").unwrap();
     assert!(photo.size.width > photo.size.height);
     assert_eq!(photo.left(), title.right() + px(24.));
-    assert!(photo.top() > w.debug_bounds("playstation-wordmark").unwrap().top());
+    assert!(photo.top() > w.debug_bounds("ps5-wordmark").unwrap().top());
     assert!(photo.bottom() < status.bottom());
     assert!(status.bottom() < px(610.));
     assert!(title.bottom() > status.top());
@@ -160,7 +162,7 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
         w.simulate_resize(size(px(width), px(height)));
         w.run_until_parked();
         let photo = w.debug_bounds("product-photo").unwrap();
-        let brand = w.debug_bounds("playstation-wordmark").unwrap();
+        let brand = w.debug_bounds("ps5-wordmark").unwrap();
         let name = w.debug_bounds(GENSHIN).unwrap();
         let transport = w.debug_bounds("USB · 有线连接").unwrap();
         let state = w.debug_bounds("已连接").unwrap();
@@ -183,8 +185,11 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
         });
         assert!(photo.size.width >= px(229.) && photo.size.width <= px(304.));
         assert!((photo.size.width / photo.size.height - 304. / 212.).abs() < 0.01);
-        assert_eq!(brand.size, size(px(97.5), px(19.5)));
-        assert_eq!(name.top(), brand.top() + px(26.));
+        let area = w.debug_bounds("product-wordmark").unwrap();
+        assert_eq!(brand.origin, area.origin);
+        assert_eq!(brand.size.height, area.size.height);
+        assert!((brand.size.width - px(65.5)).abs() <= px(0.5), "{brand:?}");
+        assert_eq!(name.top(), area.bottom() + px(12.));
         assert!(name.size.height <= px(77.), "width={width} name={name:?}");
         assert_eq!(brand.left(), name.left());
         assert!((photo.left() - name.right() - px(24.)).abs() <= px(0.5));
@@ -219,7 +224,7 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
     w.run_until_parked();
     assert!(w.debug_bounds(GENSHIN).is_some());
-    assert!(w.debug_bounds("playstation-wordmark").is_some());
+    assert!(w.debug_bounds("ps5-wordmark").is_some());
     assert!(w.debug_bounds("蓝牙 · 无线连接").is_some());
     assert!(w.debug_bounds("USB · 有线连接").is_none());
     assert!(w.debug_bounds("gamepad-model-image").is_none());
@@ -255,10 +260,16 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
     click(w, "device-switcher");
     click(w, "gamepad-device-4");
     assert!(w.debug_bounds("Xbox Wireless Controller").is_some());
-    assert!(w.debug_bounds("playstation-wordmark").is_none());
+    assert!(w.debug_bounds("ps5-wordmark").is_none());
     for width in [870., 1280.] {
         w.simulate_resize(size(px(width), px(610.)));
         w.run_until_parked();
+        let area = w.debug_bounds("product-wordmark").unwrap();
+        assert_eq!(area.size.height, px(14.));
+        assert_eq!(
+            w.debug_bounds("Xbox Wireless Controller").unwrap().top(),
+            area.bottom() + px(12.)
+        );
         let photo = w.debug_bounds("product-photo").unwrap();
         let label = w.debug_bounds("gamepad-model-image").unwrap();
         assert!(photo.size.width >= px(229.) && photo.size.height >= px(159.));

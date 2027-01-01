@@ -78,12 +78,23 @@ impl RenderOnce for ProductCard {
                     .text_size(px(14.))
                     .line_height(px(21.)),
             );
+        let wordmark_height = px(14.);
         let details = column()
             .flex_1()
             .min_w_0()
             .py(padding_y)
             .items_start()
-            .child(div().w_full().h(px(26.)).flex_shrink_0().child(self.wordmark))
+            .child(
+                row()
+                    .debug_selector(|| "product-wordmark".to_owned())
+                    .w_full()
+                    .h(wordmark_height)
+                    .line_height(wordmark_height)
+                    .items_stretch()
+                    .flex_shrink_0()
+                    .mb(px(12.))
+                    .child(self.wordmark),
+            )
             .child(description)
             .child(
                 div()
@@ -145,14 +156,17 @@ impl Periph {
         let v = &self.state.values;
         let hero = ProductCard {
             compact,
-            wordmark: img(self.razer_logo.clone())
-                .object_fit(ObjectFit::Contain)
-                .id("razer-wordmark")
-                .debug_selector(|| "razer-wordmark".to_owned())
-                .role(Role::Image)
-                .aria_label("RAZER")
-                .w(px(89.))
-                .h(px(14.))
+            wordmark: div()
+                .aspect_ratio(329. / 52.)
+                .child(
+                    img(self.razer_logo.clone())
+                        .object_fit(ObjectFit::Contain)
+                        .id("razer-wordmark")
+                        .debug_selector(|| "razer-wordmark".to_owned())
+                        .role(Role::Image)
+                        .aria_label("RAZER")
+                        .size_full(),
+                )
                 .into_any_element(),
             name: self.device_name().into(),
             info: if self.state.idle {

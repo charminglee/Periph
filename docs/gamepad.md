@@ -91,7 +91,7 @@
 
 ### 产品图来源
 
-DualSense 概览使用 [PlayStation 官方图标库](https://www.playstation.com/etc.clientlibs/global_pdc/clientlibs/auto-clientlibs/pdc.designkit/resources/ps-icons-map__dig__brand.svg#ps-icon_brand_playstation-family_logo) 中的 [PlayStation 文字商标](../assets/playstation-wordmark.svg)，仅保留字母的原始矢量路径。
+DualSense 概览使用 [PS5 官方快速入门指南](https://www.playstation.com/content/dam/global_pdc/en/corporate/support/manuals/ps5-docs/1200a/CFI-12XXA_PS5_Quick_Start_Guide%24en-gb.pdf#page=1) 封面的 [PS5 字标](../assets/ps5-wordmark.svg)，仅取 P、S、5 三个字符的矢量路径。托盘卡片的品牌显示为 PS5。
 
 DualSense 文件以 `dualsense-` 加小写配色码命名。下表记录图片出处，配色判定仍以手柄读取结果为准。
 
