@@ -175,6 +175,16 @@ DualSense 文件以 `dualsense-` 加小写配色码命名。下表记录图片�
 
 第一按键字节低四位表示八向方向键，8 为中立，高四位分别为 □、×、○、△。第二字节从低到高为 L1、R1、L2、R2、Create、Options、L3、R3。第三字节低两位为 PS 和触摸板按下，完整报告的第 2 位（从 0 起）为静音键，简报不提供该键。摇杆和扳机原值均为 0～255，摇杆 Y 轴显示时反向一次。仅被动接收已经启用的增强报告，校验包尾 CRC32，丢弃校验失败、截断及未知格式的包。
 
+### Xbox 固件与电量
+
+蓝牙按当前手柄的地址查找在线 BLE 设备，参考 [XBatteryStatus](https://github.com/tommaier123/XBatteryStatus) 使用电池服务。直接读取电量特征 `180F/2A19` 和固件版本特征 `180A/2A26`，不采用已配对设备的离线缓存。电量只接受 0～100 的单字节值。蓝牙没有上报充电状态时，满格显示「电量已满」，其他读数显示「充电状态未知」。
+
+USB 从 [Windows.Gaming.Input 电池报告](https://learn.microsoft.com/en-us/uwp/api/windows.gaming.input.rawgamecontroller.trygetbatteryreport) 获取充电状态及剩余容量与满电容量之比，从 [IGameControllerProvider](https://learn.microsoft.com/en-us/uwp/api/windows.gaming.input.custom.igamecontrollerprovider) 获取四段固件号。只读取设备信息，不创建自定义控制器。全零固件号、驱动版本和 USB 修订号均不作为固件版本显示。
+
+同型号有线设备和 Windows 数据源都唯一时才使用该来源。电池报告不可用或同款有线手柄无法区分时，按每只手柄的 HID 实例查询 XUSB 的 `GET_BATTERY_INFORMATION`。仅接受标准电池或可充电电池，四档电量按 [SDL 的换算](https://github.com/libsdl-org/SDL/blob/main/src/joystick/windows/SDL_xinputjoystick.c#L188-L207) 显示为约 10%、40%、70%、100%。USB 两种来源均标明估算，插线本身不代表正在充电。无法确认归属时不显示固件号。
+
+概览电量条和「电池」页复用 DualSense 组件。有效电量保留 30 秒，刷新、断开或切换连接时重新判断。电量不可用时只显示连接状态，手柄测试保持可用。
+
 ### DualSense 固件与电量
 
 USB 身份查询复用 Feature `0x20`。[Linux 驱动](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c#L1100-L1109)区分内部固件构建号和更新版本。概览采用 [SDL 读取的版本字段](https://github.com/libsdl-org/SDL/blob/main/src/joystick/hidapi/SDL_hidapi_ps5.c#L409-L411)，偏移 44、45 按小端读取并保留四位十六进制，例如 `30 06` 显示为 `v0630`。蓝牙只沿用同一实体上次通过 USB 读到的版本。
@@ -193,7 +203,7 @@ USB 身份查询复用 Feature `0x20`。[Linux 驱动](https://github.com/torval
 | --- | --- |
 | `crates/device-core/src/gamepad.rs` | 定义通用输入状态和动态设备列表。每项区分 `model_id` 和 `device_id`，包含显示名、连接方式、在线状态、身份是否确认、连接代次和错误。临时 ID 只在当前会话有效 |
 | `src/platform/gamepad.rs` | 负责 Windows 接口枚举、父节点查询、设备通知和查找型号表。保持[键鼠事件处理](../src/platform.rs)不变 |
-| `src/platform/gamepad/xbox.rs`、`xusb.rs`、`dualsense.rs` | 按协议集中实现身份读取和输入解析，由同一协议的所有型号复用。每次打开接口都创建独立的读取状态，型号定义不保存任何手柄的实时数据 |
+| `src/platform/gamepad/xbox.rs`、`xbox_status.rs`、`xusb.rs`、`dualsense.rs` | 按协议集中实现身份、固件、电量读取和输入解析，由同一协议的所有型号复用。每次打开接口都创建独立的读取状态，型号定义不保存任何手柄的实时数据 |
 | `src/desktop/gamepad.rs` | 在独立线程调用读取逻辑，把按键变化和最新轴值分别交给通用检测页。按 `device_id` 和连接代次更新显示，不按型号分支 |
 | `src/worker/gamepad.rs` | 按 `device_id` 管理动态列表和关联，禁止用 `model_id` 去重。每只手柄切换连接时独立递增代次，丢弃旧连接迟到的结果。单只读取失败只更新该项。整轮枚举失败时报告列表过期，保留上次快照 |
 | [IPC](../src/ipc.rs) 和 [Agent](../src/bin/periph-agent.rs) | 增加独立的 `\\.\pipe\Periph.Gamepad.v4`，复用 `DeviceClient`、首帧和 `watch` 变更推送，保持原键鼠报文。通过同用户管道提供本次连接的接口路径和容器，供桌面匹配输入源。改名、关联和解除关联校验目标 ID 和代次 |
@@ -216,6 +226,7 @@ USB 身份查询复用 Feature `0x20`。[Linux 驱动](https://github.com/torval
 | 同一只 DualSense 通过蓝牙接入 | 使用上次 USB 实测的隔离配置，后台与 Release 版 `pad inspect` 均认回 1 号手柄，显示「DualSense 《原神》限定版」。色码 `ZE` 来自 USB 缓存。无缓存时显示「DualSense」 |
 | 有缓存和无缓存的蓝牙输入对照 | 两组均收到 ×、○、□、△、方向键四向、L1、R1、L3、R3 的按下与松开。左右摇杆四个轴均覆盖 −100% 到 +100%，L2 和 R2 可同时达到 100% 并回零 |
 | 本机 GameInput v4 | 最终版模块可初始化运行库并注册设备通知，传入无法匹配的设备时在 3 秒后报告找不到输入源 |
+| 两只 Xbox Series X\|S 同时读取电量和固件 | 同一轮连接中，USB `0B12` 的电池报告为 700/1000、充电中，固件为 `5.23.6.0`。蓝牙 `0B13` 的电池服务返回 100%，固件为 `5.17.3202.0`。Periph 连续三次读取结果一致。USB 的 SDL 对照读数为低电量档（约 40%），与 Windows 容量估值不同。两者都不能当作精确电量 |
 | 首只 Xbox 蓝牙接入 | [SDL 3.4.22](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.22) 和 Periph 均识别为 Xbox Series 系列，蓝牙 `045E:0B13`。本机 GameInput 未列出此设备，Periph 通过同一节点的 XUSB 接口读取。两边记录的 14 个常规按键按下和松开顺序一致，左右摇杆四轴均覆盖 −100% 到 +100%，LT 和 RT 均覆盖 0 到 100%，同时压到底后都归零。当时仅 SDL 读到了 Guide，后续补充的 XUSB 系统键解析已在第二只上实测 |
 | 首只 Xbox 有线接入 | 后置 USB 直连保持在线。SDL 显示兼容接口 `045E:02FF`，Periph 沿设备树识别实体 `045E:0B12`，与蓝牙共用 Xbox Series X\|S 型号。SDL 与 Release 版 `pad test` 均收到 14 个常规按键的按下和松开，包括 LS 和 RS。摇杆四轴均覆盖 −100% 到 +100%，单压 RT、单压 LT 和同时压满时分别读到 `[0, 100]`、`[100, 0]`、`[100, 100]`，松开后两侧归零 |
 | 第二只 Xbox 有线接入 | 与首只使用同一 USB 口，实体同为 `045E:0B12`，兼容接口为 `045E:02FF`。沿用 `xbox_series`，无需新增适配。隔离配置中首只保持离线，第二只获得独立编号。SDL 和 Periph 记录的 14 个常规按键按下和松开顺序一致，摇杆四轴正负方向的峰值绝对值均在 94%～100% 之间。LT、RT 单压及同时压满均可到 100%，松开后归零 |
