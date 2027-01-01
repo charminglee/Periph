@@ -7,6 +7,7 @@ use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use device_core::gamepad::GamepadCommand;
 use device_core::keyboard::{KeyboardCommand, KeyboardSnapshot};
 use device_core::{Command, Connection, Snapshot};
 use flyout::Flyout;
@@ -516,11 +517,14 @@ fn run() -> Result<()> {
         .build()?;
     let (queue, mut state, thread) = worker::start(true);
     let (keyboard_queue, mut keyboard, keyboard_thread) = worker::keyboard::start(true)?;
+    let (pad_queue, mut pads, pad_thread) = worker::gamepad::start()?;
+    let mut pad_server = runtime.spawn(ipc::serve_gamepads(pad_queue.clone(), pads.clone()));
     let mut server = runtime.spawn(ipc::serve(queue.clone(), state.clone()));
     let mut keyboard_server = runtime.spawn(ipc::serve_keyboard(keyboard_queue.clone(), keyboard.clone()));
     let menu = Menu::new();
     let summary = MenuItem::new("RAZER · 正在读取…", false, None);
     let keyboard_summary = MenuItem::new("ATK · 正在读取…", false, None);
+    let pad_summary = MenuItem::new("手柄 · 正在读取…", false, None);
     let open = MenuItem::new("打开 Periph", true, None);
     let refresh = MenuItem::new("刷新设备", true, None);
     let auto = CheckMenuItem::new("登录时启动", true, state.borrow().autostart, None);
@@ -528,6 +532,7 @@ fn run() -> Result<()> {
     menu.append_items(&[
         &summary,
         &keyboard_summary,
+        &pad_summary,
         &PredefinedMenuItem::separator(),
         &open,
         &refresh,
@@ -543,6 +548,7 @@ fn run() -> Result<()> {
     let mut last_hover = Instant::now();
     let mut pending = Vec::new();
     let mut pending_keyboard = Vec::new();
+    let mut pending_pads = Vec::new();
     let mut initial = true;
     loop {
         let mut msg = MSG::default();
@@ -556,6 +562,8 @@ fn run() -> Result<()> {
             || server.is_finished()
             || keyboard_thread.is_finished()
             || keyboard_server.is_finished()
+            || pad_thread.is_finished()
+            || pad_server.is_finished()
         {
             break;
         }
@@ -588,6 +596,15 @@ fn run() -> Result<()> {
                 }
             } else if item.id == refresh.id() {
                 action = Some(Command::Refresh);
+                let (tx, rx) = oneshot::channel();
+                if pad_queue
+                    .try_send((Request::new(1, 0, GamepadCommand::Refresh), tx))
+                    .is_ok()
+                {
+                    pending_pads.push(rx);
+                } else {
+                    tray.notify("Periph", "手柄正在忙，请稍后重试");
+                }
                 let (tx, rx) = oneshot::channel();
                 let request = KeyboardRequest::new(1, 0, KeyboardCommand::Refresh);
                 if keyboard_queue.try_send((request, tx)).is_ok() {
@@ -626,7 +643,20 @@ fn run() -> Result<()> {
             Err(oneshot::error::TryRecvError::Empty) => true,
             _ => false,
         });
-        let changed = initial || state.has_changed().unwrap_or(false) || keyboard.has_changed().unwrap_or(false);
+        pending_pads.retain_mut(|rx| match rx.try_recv() {
+            Ok(reply) => {
+                if let Some(error) = reply.error.or(reply.state.error) {
+                    tray.notify("Periph", &error);
+                }
+                false
+            },
+            Err(oneshot::error::TryRecvError::Empty) => true,
+            _ => false,
+        });
+        let changed = initial
+            || state.has_changed().unwrap_or(false)
+            || keyboard.has_changed().unwrap_or(false)
+            || pads.has_changed().unwrap_or(false);
         if changed {
             initial = false;
             let s = state.borrow_and_update();
@@ -649,6 +679,13 @@ fn run() -> Result<()> {
             let keys = keyboard_tags(&keyboard.borrow_and_update(), true).join("  ·  ");
             summary.set_text(format!("RAZER  ·  {status}"));
             keyboard_summary.set_text(format!("ATK  ·  {}", keys.replace('&', "&&")));
+            let online = pads
+                .borrow_and_update()
+                .devices
+                .iter()
+                .filter(|p| p.connection == Connection::Online)
+                .count();
+            pad_summary.set_text(format!("手柄  ·  {online} 只在线"));
             auto.set_checked(s.autostart);
             let size = tray_icon_size();
             let tooltip = if flyout.is_some() {
@@ -664,7 +701,7 @@ fn run() -> Result<()> {
             }
         }
         if let Some(view) = &mut flyout
-            && let Err(e) = view.poll(&tray, &state, &keyboard, changed)
+            && let Err(e) = view.poll(&tray, &state, &keyboard, &pads, changed)
         {
             eprintln!("托盘浮窗 {e}");
             view.hide();
@@ -680,15 +717,21 @@ fn run() -> Result<()> {
     if keyboard_server.is_finished() {
         runtime.block_on(&mut keyboard_server)??;
     }
+    if pad_server.is_finished() {
+        runtime.block_on(&mut pad_server)??;
+    }
     std::thread::sleep(Duration::from_millis(120));
     server.abort();
     keyboard_server.abort();
+    pad_server.abort();
+    drop(pad_queue);
     drop(queue);
     drop(keyboard_queue);
     drop(tray);
     drop(runtime);
     let _ = thread.join();
     let _ = keyboard_thread.join();
+    let _ = pad_thread.join();
     Ok(())
 }
 

@@ -69,7 +69,11 @@ fn clicks_and_taskbar_restarts_cancel_pending_hover() {
 }
 
 fn labels(devices: &[Snapshot], keyboard: &KeyboardSnapshot) -> Vec<Text> {
-    let root = panel(&theme_tokens(), devices, keyboard);
+    labels_with_pads(devices, keyboard, &[])
+}
+
+fn labels_with_pads(devices: &[Snapshot], keyboard: &KeyboardSnapshot, pads: &[Gamepad]) -> Vec<Text> {
+    let root = panel(&theme_tokens(), devices, keyboard, pads);
     let mut texts = Vec::new();
     layout(&root, Size::new(800., 1200.), |t, _| {
         texts.push(t.clone());
@@ -77,6 +81,29 @@ fn labels(devices: &[Snapshot], keyboard: &KeyboardSnapshot) -> Vec<Text> {
     })
     .unwrap();
     texts
+}
+
+#[test]
+fn gamepad_rows_count_each_controller_and_keep_its_edition_when_disconnected() {
+    let mut pads = [
+        "DualSense 《原神》限定版",
+        "DualSense",
+        "Xbox Series X|S",
+        "Xbox Series X|S 2",
+    ]
+    .map(|name| Gamepad {
+        name: name.into(),
+        connection: Connection::Online,
+        ..Default::default()
+    });
+    let labels = labels_with_pads(&[mouse(80)], &keyboard::snapshot(), &pads);
+    assert!(labels.iter().any(|t| t.content == "6/6 在线"));
+    pads[0].connection = Connection::Missing;
+    let labels = labels_with_pads(&[mouse(80)], &keyboard::snapshot(), &pads);
+    assert!(labels.iter().any(|t| t.content == "5/6 在线"));
+    for pad in &pads {
+        assert!(labels.iter().any(|t| t.content == pad.name));
+    }
 }
 
 #[test]
@@ -145,7 +172,7 @@ fn keyboard_shows_switches_only_in_the_menu_and_leaves_battery_to_the_mouse() {
 
 #[test]
 fn profile_uses_the_remaining_row_or_wraps_to_the_full_track_width() {
-    let root = panel(&theme_tokens(), &[mouse(41)], &keyboard::snapshot());
+    let root = panel(&theme_tokens(), &[mouse(41)], &keyboard::snapshot(), &[]);
     for (dpi_width, expected_y) in [(52., 139.), (150., 167.)] {
         let result = layout(&root, Size::new(800., 600.), |t, _| {
             let width = match t.content.as_str() {
@@ -196,7 +223,7 @@ fn renders_at_both_scales_with_status_colored_progress() {
         (sleeping, 0xA1A1AA),
         (missing, 0x232327),
     ] {
-        let root = panel(&theme, &[device], &keyboard::snapshot());
+        let root = panel(&theme, &[device], &keyboard::snapshot(), &[]);
         for dpi in [96, 120] {
             let frame = renderer
                 .render(&root, Size::new(800., 600.), dpi, Default::default())

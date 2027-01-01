@@ -1,6 +1,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
+use device_core::gamepad::{Gamepad, GamepadSnapshot};
 use device_core::keyboard::KeyboardSnapshot;
 use device_core::{Connection, Snapshot};
 use nyui_lite::presets::TrayFlyout;
@@ -86,6 +87,7 @@ impl Flyout {
         tray: &TrayHandle,
         state: &watch::Receiver<Snapshot>,
         keyboard: &watch::Receiver<KeyboardSnapshot>,
+        pads: &watch::Receiver<GamepadSnapshot>,
         changed: bool,
     ) -> io::Result<()> {
         self.window.poll()?;
@@ -103,7 +105,12 @@ impl Flyout {
             None
         };
         if anchor.is_some() || (changed && self.window.is_visible()) {
-            let root = panel(&self.theme, std::slice::from_ref(&state.borrow()), &keyboard.borrow());
+            let root = panel(
+                &self.theme,
+                std::slice::from_ref(&state.borrow()),
+                &keyboard.borrow(),
+                &pads.borrow().devices,
+            );
             match anchor {
                 Some(rect) => self.window.show_at(&root, rect)?,
                 None => self.window.update(&root)?,
@@ -119,11 +126,12 @@ fn mono(theme: &ThemeTokens, content: impl Into<String>) -> Text {
         .style(theme.typography.hint)
 }
 
-fn panel(theme: &ThemeTokens, devices: &[Snapshot], keyboard: &KeyboardSnapshot) -> Node {
+fn panel(theme: &ThemeTokens, devices: &[Snapshot], keyboard: &KeyboardSnapshot, pads: &[Gamepad]) -> Node {
     let mut sorted: Vec<_> = devices.iter().collect();
     sorted.sort_by_key(|s| TrayBattery::read(s).priority());
     let online = sorted.iter().filter(|s| s.connection == Connection::Online).count()
-        + usize::from(keyboard.connection == Connection::Online);
+        + usize::from(keyboard.connection == Connection::Online)
+        + pads.iter().filter(|p| p.connection == Connection::Online).count();
     let c = theme.colors;
     let header = Node::row()
         .width(FILL)
@@ -144,7 +152,7 @@ fn panel(theme: &ThemeTokens, devices: &[Snapshot], keyboard: &KeyboardSnapshot)
                 .width(FILL),
         )
         .child(
-            mono(theme, format!("{online}/{} 在线", sorted.len() + 1))
+            mono(theme, format!("{online}/{} 在线", sorted.len() + 1 + pads.len()))
                 .color(c.control_thumb)
                 .node(),
         );
@@ -181,7 +189,26 @@ fn panel(theme: &ThemeTokens, devices: &[Snapshot], keyboard: &KeyboardSnapshot)
                 .padding(10., 10.)
                 .gap(8.)
                 .children(sorted.into_iter().map(|s| mouse_card(theme, s)))
-                .child(keyboard_card(theme, keyboard)),
+                .child(keyboard_card(theme, keyboard))
+                .children(pads.iter().map(|pad| {
+                    let connected = pad.connection == Connection::Online;
+                    let label = if connected { pad.transport.label() } else { "离线" };
+                    let color = if connected { c.text } else { c.control_thumb };
+                    card(theme).width(FILL).padding(13., 9.).child(
+                        Node::row()
+                            .width(FILL)
+                            .align(Align::Start, Align::Center)
+                            .gap(6.)
+                            .child(
+                                Text::new(theme, &pad.name)
+                                    .style(theme.typography.caption)
+                                    .color(color)
+                                    .node()
+                                    .width(FILL),
+                            )
+                            .child(mono(theme, label).color(c.control_thumb).node()),
+                    )
+                })),
         )
 }
 
