@@ -283,10 +283,7 @@ impl Devices {
         let mut names = BTreeMap::<String, usize>::new();
         for pad in pads.values_mut() {
             pad.edition = pad.color_code.as_deref().and_then(gamepad::edition).map(str::to_owned);
-            pad.name = pad.alias.clone().unwrap_or_else(|| match &pad.edition {
-                Some(edition) => format!("{} {edition}", pad.model.label()),
-                None => pad.model.label().to_owned(),
-            });
+            pad.name = pad.alias.clone().unwrap_or_else(|| pad.default_name());
             let n = names.entry(pad.name.clone()).or_default();
             *n += 1;
             if *n > 1 {

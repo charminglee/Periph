@@ -86,8 +86,8 @@ fn labels_with_pads(devices: &[Snapshot], keyboard: &KeyboardSnapshot, pads: &[G
 #[test]
 fn gamepad_cards_count_each_controller_and_keep_its_edition_when_disconnected() {
     let mut pads = [
-        ("DualSense 《原神》限定版", Model::DualSense, Transport::Usb),
-        ("DualSense", Model::DualSense, Transport::Bluetooth),
+        ("DualSense 无线控制器 《原神》限定版", Model::DualSense, Transport::Usb),
+        ("DualSense 无线控制器", Model::DualSense, Transport::Bluetooth),
         ("Xbox Series X|S", Model::XboxSeries, Transport::Usb),
         ("Xbox Series X|S 2", Model::XboxSeries, Transport::Bluetooth),
     ]
@@ -106,11 +106,11 @@ fn gamepad_cards_count_each_controller_and_keep_its_edition_when_disconnected() 
         "PlayStation",
         "·",
         "USB · 有线连接",
-        "DualSense 《原神》限定版",
+        "DualSense 无线控制器 《原神》限定版",
         "PlayStation",
         "·",
         "蓝牙 · 无线连接",
-        "DualSense",
+        "DualSense 无线控制器",
         "XBOX",
         "·",
         "USB · 有线连接",
@@ -168,9 +168,10 @@ fn gamepads_share_the_keyboard_header_and_render_their_own_thumbnails() {
     for (_, id, bytes) in gamepad_thumbnails() {
         renderer.load_image(id, bytes).unwrap();
     }
-    let pads = [
+    let mut pads = [
         Gamepad {
-            name: "DualSense 《原神》限定版".into(),
+            product_name: Some("DualSense Wireless Controller".into()),
+            edition: Some("《原神》限定版".into()),
             color_code: Some("ZE".into()),
             transport: Transport::Usb,
             connection: Connection::Online,
@@ -184,6 +185,8 @@ fn gamepads_share_the_keyboard_header_and_render_their_own_thumbnails() {
             ..Default::default()
         },
     ];
+    pads[0].name = pads[0].default_name();
+    assert_eq!(pads[0].name, "DualSense 无线控制器 《原神》限定版");
     let root = panel(&theme_tokens(), &[mouse(80)], &keyboard::snapshot(), &pads);
     let size = Size::new(800., 800.);
     let tree = layout(&root, size, |t, _| Ok(Size::new(40., t.style.line_height))).unwrap();

@@ -70,7 +70,7 @@ fn editions_follow_the_controller_across_transports_and_never_the_model() {
     let before = list.state.devices.clone();
     assert_eq!(before.len(), 3);
     assert!(before.iter().all(|p| p.model == Model::DualSense && !p.temporary));
-    assert_eq!(before[0].name, "DualSense 《原神》限定版");
+    assert_eq!(before[0].name, "DualSense 无线控制器 《原神》限定版");
     assert_eq!(before[1].edition.as_deref(), Some("午夜黑"));
     assert_eq!(before[2].edition, None);
     let config = serde_json::to_string(&list.book).unwrap();
@@ -105,6 +105,8 @@ fn product_names_are_per_device_and_follow_the_latest_reading_independently_of_a
     first.pad.product_name = Some("DualSense Wireless Controller".into());
     let other = pad("bt2", Some("two"), Transport::Bluetooth, None);
     list.update(vec![first, other], list.book.clone());
+    assert_eq!(list.state.devices[0].name, "DualSense 无线控制器 《原神》限定版");
+    assert_eq!(list.state.devices[1].name, "DualSense 无线控制器");
     assert!(list.state.devices[1].product_name.is_none());
     let mut config = serde_json::to_value(&list.book).unwrap();
     config["records"][1].as_object_mut().unwrap().remove("product_name");
@@ -128,6 +130,47 @@ fn product_names_are_per_device_and_follow_the_latest_reading_independently_of_a
         Some("Wireless Controller")
     );
     assert_eq!(list.state.devices[0].edition.as_deref(), Some("《原神》限定版"));
+    assert_eq!(list.state.devices[0].name, "客厅");
+    list.command(
+        list.state.devices[0].generation,
+        GamepadCommand::Rename {
+            id:   1,
+            name: String::new(),
+        },
+    )
+    .unwrap();
+    assert_eq!(list.state.devices[0].name, "DualSense 无线控制器 《原神》限定版");
+    list.update(vec![], list.book.clone());
+    assert_eq!(list.state.devices[0].name, "DualSense 无线控制器 《原神》限定版");
+}
+
+#[test]
+fn default_names_only_append_limited_editions_once_and_number_identical_products() {
+    let mut list = devices();
+    let mut limited = pad("one", Some("one"), Transport::Usb, Some("ZE"));
+    limited.pad.product_name = Some("DualSense Wireless Controller 《原神》限定版".into());
+    let mut standard = pad("two", Some("two"), Transport::Usb, Some("01"));
+    standard.pad.product_name = Some("DualSense Wireless Controller".into());
+    let mut third = pad("three", Some("three"), Transport::Usb, Some("30"));
+    third.pad.product_name = standard.pad.product_name.clone();
+    let mut xbox = pad("four", Some("four"), Transport::Bluetooth, None);
+    xbox.pad.model = Model::XboxSeries;
+    xbox.pad.product_name = Some("Xbox Wireless Controller".into());
+    let mut other = pad("five", Some("five"), Transport::Usb, None);
+    other.pad.model = Model::XboxSeries;
+    other.pad.product_name = xbox.pad.product_name.clone();
+    list.update(vec![limited, standard, third, xbox, other], list.book.clone());
+    let names: Vec<_> = list.state.devices.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "DualSense 无线控制器 《原神》限定版",
+            "DualSense 无线控制器",
+            "DualSense 无线控制器 PlayStation 30 周年纪念版",
+            "Xbox Wireless Controller",
+            "Xbox Wireless Controller 2",
+        ]
+    );
 }
 
 #[test]

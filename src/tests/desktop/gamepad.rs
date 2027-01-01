@@ -6,7 +6,8 @@ use tokio::sync::mpsc;
 use super::{Connection, Device, Gamepad, GamepadCommand, GamepadSnapshot, Key, Reading, Transport, Update};
 use crate::desktop::tests::{click, setup_with_updates, side_button};
 
-const GENSHIN: &str = "DualSense Wireless Controller 《原神》限定版";
+const GENSHIN: &str = "DualSense 无线控制器 《原神》限定版";
+const WOLVERINE: &str = "DualSense 无线控制器 《漫威金刚狼》艾德曼合金限定版";
 
 fn devices() -> GamepadSnapshot {
     let pad = |id, model: Model, transport| Gamepad {
@@ -186,29 +187,27 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
     snapshot.devices[0].product_name = Some("Wireless Controller".into());
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
     w.run_until_parked();
-    assert!(w.debug_bounds("Wireless Controller 《原神》限定版").is_some());
+    assert!(w.debug_bounds(GENSHIN).is_some());
     assert!(w.debug_bounds("playstation-wordmark").is_some());
     assert!(w.debug_bounds("蓝牙 · 无线连接").is_some());
     assert!(w.debug_bounds("USB · 有线连接").is_none());
     assert!(w.debug_bounds("gamepad-model-image").is_none());
     click(w, "device-switcher");
     click(w, "gamepad-device-2");
-    assert!(w.debug_bounds("DualSense Wireless Controller").is_some());
+    assert!(w.debug_bounds("DualSense 无线控制器").is_some());
     assert!(w.debug_bounds("gamepad-model-image").is_some());
     snapshot.devices[1].color_code = Some("01".into());
     snapshot.devices[1].edition = Some("午夜黑".into());
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
     w.run_until_parked();
-    assert!(w.debug_bounds("DualSense Wireless Controller").is_some());
+    assert!(w.debug_bounds("DualSense 无线控制器").is_some());
     assert!(w.debug_bounds("gamepad-model-image").is_none());
     let standard = w.debug_bounds("product-photo").unwrap();
     snapshot.devices[1].color_code = Some("ZK".into());
     snapshot.devices[1].edition = Some("《漫威金刚狼》艾德曼合金限定版".into());
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
     w.run_until_parked();
-    let long_title = w
-        .debug_bounds("DualSense Wireless Controller 《漫威金刚狼》艾德曼合金限定版")
-        .unwrap();
+    let long_title = w.debug_bounds(WOLVERINE).unwrap();
     let photo = w.debug_bounds("product-photo").unwrap();
     let transport = w.debug_bounds("蓝牙 · 无线连接").unwrap();
     assert!(long_title.size.height > px(29.));
@@ -221,7 +220,7 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
     snapshot.devices[1].product_name = None;
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
     w.run_until_parked();
-    assert!(w.debug_bounds("DualSense 《漫威金刚狼》艾德曼合金限定版").is_some());
+    assert!(w.debug_bounds(WOLVERINE).is_some());
     click(w, "device-switcher");
     click(w, "gamepad-device-4");
     assert!(w.debug_bounds("Xbox Wireless Controller").is_some());
@@ -307,7 +306,7 @@ fn gamepad_history_tracks_instances_and_skips_removed_devices(cx: &mut TestAppCo
     assert!(w.debug_bounds(GENSHIN).is_some());
     click(w, "device-switcher");
     click(w, "gamepad-device-2");
-    assert!(w.debug_bounds("DualSense Wireless Controller").is_some());
+    assert!(w.debug_bounds("DualSense 无线控制器").is_some());
     assert!(w.debug_bounds(GENSHIN).is_none());
     side_button(w, Back, "设备概览");
     w.update(|_, cx| assert_eq!(view.read(cx).device, Device::Gamepad(1)));

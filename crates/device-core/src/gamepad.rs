@@ -68,6 +68,36 @@ pub struct Gamepad {
     pub hid_pid:      u16,
 }
 
+impl Gamepad {
+    pub fn default_name(&self) -> String {
+        let product = self
+            .product_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| self.model.label());
+        let limited = self
+            .color_code
+            .as_deref()
+            .is_some_and(|code| code == "30" || code.starts_with('Z'));
+        let edition = self.edition.as_deref().filter(|_| limited);
+        let base = edition
+            .and_then(|s| product.strip_suffix(s))
+            .unwrap_or(product)
+            .trim_end();
+        let name = match (self.model, base) {
+            (Model::DualSense, "DualSense" | "Wireless Controller" | "DualSense Wireless Controller") => {
+                "DualSense 无线控制器"
+            },
+            _ => base,
+        };
+        match edition {
+            Some(edition) => format!("{name} {edition}"),
+            None => name.to_owned(),
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GamepadSnapshot {
     pub devices: Vec<Gamepad>,

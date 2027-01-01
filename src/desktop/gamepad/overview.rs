@@ -70,22 +70,6 @@ pub(in crate::desktop) fn thumbnail(pad: &Gamepad) -> Img {
 }
 
 pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &App) -> ProductCard {
-    let limited = pad
-        .color_code
-        .as_deref()
-        .is_some_and(|s| s == "30" || s.starts_with('Z'));
-    let mut product = pad
-        .product_name
-        .as_deref()
-        .unwrap_or_else(|| pad.model.label())
-        .to_owned();
-    if let Some(edition) = pad.edition.as_deref()
-        && limited
-        && !product.ends_with(edition)
-    {
-        product.push(' ');
-        product.push_str(edition);
-    }
     let wordmark = if pad.model.is_sony() {
         svg()
             .data(include_bytes!("../../../assets/playstation-wordmark.svg"))
@@ -117,7 +101,7 @@ pub(super) fn gamepad_overview(pad: &Gamepad, compact: bool, cx: &App) -> Produc
     ProductCard {
         compact,
         wordmark,
-        name: product.into(),
+        name: pad.default_name().into(),
         info: info.into(),
         status: ProductCard::connection(&pad.connection, cx),
         image: img(image).object_fit(ObjectFit::Contain),
