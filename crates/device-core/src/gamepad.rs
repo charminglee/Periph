@@ -107,6 +107,7 @@ impl Gamepad {
             (Model::DualSense, "DualSense" | "Wireless Controller" | "DualSense Wireless Controller") => {
                 "DualSense 无线控制器"
             },
+            (Model::XboxSeries, _) => "Xbox Series X/S 无线控制器",
             _ => base,
         };
         match edition {

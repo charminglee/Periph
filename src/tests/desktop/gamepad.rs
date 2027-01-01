@@ -9,6 +9,7 @@ use crate::desktop::tests::{click, setup_with_updates, side_button};
 
 const GENSHIN: &str = "DualSense 无线控制器 《原神》限定版";
 const WOLVERINE: &str = "DualSense 无线控制器 《漫威金刚狼》艾德曼合金限定版";
+const XBOX: &str = "Xbox Series X/S 无线控制器";
 
 fn devices() -> GamepadSnapshot {
     let pad = |id, model: Model, transport| Gamepad {
@@ -18,6 +19,8 @@ fn devices() -> GamepadSnapshot {
         product_name: Some(
             if model.is_sony() {
                 "DualSense Wireless Controller"
+            } else if transport == Transport::Usb {
+                "Controller (Xbox One For Windows)"
             } else {
                 "Xbox Wireless Controller"
             }
@@ -221,7 +224,7 @@ fn dualsense_battery_uses_the_mouse_layout_and_never_follows_another_device(cx: 
     click(w, "电池");
     click(w, "device-switcher");
     click(w, "gamepad-device-3");
-    assert!(w.debug_bounds("Xbox Wireless Controller").is_some());
+    assert!(w.debug_bounds(XBOX).is_some());
     assert!(w.debug_bounds("电池").is_none());
     assert_eq!(w.debug_bounds("关联手柄").unwrap().origin, battery_page.origin);
     assert!(w.debug_bounds("关联手柄").unwrap().bottom() <= w.debug_bounds("手柄测试").unwrap().top());
@@ -448,7 +451,7 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
     assert!(w.debug_bounds(WOLVERINE).is_some());
     click(w, "device-switcher");
     click(w, "gamepad-device-4");
-    assert!(w.debug_bounds("Xbox Wireless Controller").is_some());
+    assert!(w.debug_bounds(XBOX).is_some());
     assert!(w.debug_bounds("ps5-wordmark").is_none());
     for width in [870., 1280.] {
         w.simulate_resize(size(px(width), px(610.)));
@@ -459,10 +462,7 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
         assert_eq!(logo.size.height, area.size.height);
         assert!((logo.size.width - area.size.height * (713.6 / 201.2)).abs() < px(1.));
         assert_eq!(area.size.height, px(14.));
-        assert_eq!(
-            w.debug_bounds("Xbox Wireless Controller").unwrap().top(),
-            area.bottom() + px(12.)
-        );
+        assert_eq!(w.debug_bounds(XBOX).unwrap().top(), area.bottom() + px(12.));
         let photo = w.debug_bounds("product-photo").unwrap();
         let label = w.debug_bounds("gamepad-model-image").unwrap();
         assert!(photo.size.width >= px(229.) && photo.size.height >= px(159.));
@@ -479,7 +479,7 @@ fn overview_uses_the_reported_product_and_keeps_test_readings_out_of_the_overvie
     w.run_until_parked();
     assert!(w.debug_bounds("已断开").is_some());
     assert!(w.debug_bounds("蓝牙 · 无线连接").is_none());
-    assert!(w.debug_bounds("Xbox Wireless Controller").is_some());
+    assert!(w.debug_bounds(XBOX).is_some());
 }
 
 #[test]
@@ -672,11 +672,11 @@ fn xbox_links_only_compatible_offline_records_and_keeps_the_target_selected(cx: 
     let mut snapshot = devices();
     snapshot.devices[1].connection = Connection::Missing;
     snapshot.devices[3].connection = Connection::Missing;
-    snapshot.devices[3].name = "Xbox Wireless Controller".into();
+    snapshot.devices[3].name = format!("{XBOX} 2");
     snapshot.devices.push(Gamepad {
         id: 5,
         generation: 15,
-        name: "Xbox Wireless Controller 2".into(),
+        name: format!("{XBOX} 3"),
         ..snapshot.devices[3].clone()
     });
     tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();

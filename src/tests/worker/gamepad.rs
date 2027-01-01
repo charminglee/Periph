@@ -168,7 +168,7 @@ fn default_names_only_append_limited_editions_once_and_number_identical_products
     xbox.pad.product_name = Some("Xbox Wireless Controller".into());
     let mut other = pad("five", Some("five"), Transport::Usb, None);
     other.pad.model = Model::XboxSeries;
-    other.pad.product_name = xbox.pad.product_name.clone();
+    other.pad.product_name = Some("Controller (Xbox One For Windows)".into());
     list.update(vec![limited, standard, third, xbox, other], list.book.clone());
     let names: Vec<_> = list.state.devices.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(
@@ -177,10 +177,18 @@ fn default_names_only_append_limited_editions_once_and_number_identical_products
             "DualSense 无线控制器 《原神》限定版",
             "DualSense 无线控制器",
             "DualSense 无线控制器 PlayStation 30 周年纪念版",
-            "Xbox Wireless Controller",
-            "Xbox Wireless Controller 2",
+            "Xbox Series X/S 无线控制器",
+            "Xbox Series X/S 无线控制器 2",
         ]
     );
+    list.update(vec![], list.book.clone());
+    for (pad, raw) in list.state.devices[3..]
+        .iter()
+        .zip(["Xbox Wireless Controller", "Controller (Xbox One For Windows)"])
+    {
+        assert_eq!(pad.product_name.as_deref(), Some(raw));
+        assert_eq!(pad.default_name(), "Xbox Series X/S 无线控制器");
+    }
 }
 
 #[test]

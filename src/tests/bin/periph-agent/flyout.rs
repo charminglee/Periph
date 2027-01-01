@@ -88,8 +88,8 @@ fn gamepad_cards_count_each_controller_and_keep_its_edition_when_disconnected() 
     let mut pads = [
         ("DualSense 无线控制器 《原神》限定版", Model::DualSense, Transport::Usb),
         ("DualSense 无线控制器", Model::DualSense, Transport::Bluetooth),
-        ("Xbox Series X|S", Model::XboxSeries, Transport::Usb),
-        ("Xbox Series X|S 2", Model::XboxSeries, Transport::Bluetooth),
+        ("Xbox Series X/S 无线控制器", Model::XboxSeries, Transport::Usb),
+        ("Xbox Series X/S 无线控制器 2", Model::XboxSeries, Transport::Bluetooth),
     ]
     .map(|(name, model, transport)| Gamepad {
         model,
@@ -114,11 +114,11 @@ fn gamepad_cards_count_each_controller_and_keep_its_edition_when_disconnected() 
         "XBOX",
         "·",
         "USB · 有线连接",
-        "Xbox Series X|S",
+        "Xbox Series X/S 无线控制器",
         "XBOX",
         "·",
         "蓝牙 · 无线连接",
-        "Xbox Series X|S 2",
+        "Xbox Series X/S 无线控制器 2",
     ]));
     pads[0].connection = Connection::Missing;
     let labels = labels_with_pads(&[mouse(80)], &keyboard::snapshot(), &pads);
@@ -178,7 +178,6 @@ fn gamepads_share_the_keyboard_header_and_render_their_own_thumbnails() {
             ..Default::default()
         },
         Gamepad {
-            name: "Xbox Series X|S".into(),
             model: Model::XboxSeries,
             transport: Transport::Bluetooth,
             connection: Connection::Online,
@@ -186,7 +185,9 @@ fn gamepads_share_the_keyboard_header_and_render_their_own_thumbnails() {
         },
     ];
     pads[0].name = pads[0].default_name();
+    pads[1].name = pads[1].default_name();
     assert_eq!(pads[0].name, "DualSense 无线控制器 《原神》限定版");
+    assert_eq!(pads[1].name, "Xbox Series X/S 无线控制器");
     let root = panel(&theme_tokens(), &[mouse(80)], &keyboard::snapshot(), &pads);
     let size = Size::new(800., 800.);
     let tree = layout(&root, size, |t, _| Ok(Size::new(40., t.style.line_height))).unwrap();
