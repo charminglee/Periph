@@ -1,9 +1,7 @@
-use device_core::{
-    Readings, Setting,
-    buttons::{Action, Button},
-    macros::{Macro, Playback, Shortcut},
-    profiles::{Edit, Library, Preset, parse_programs},
-};
+use device_core::buttons::{Action, Button};
+use device_core::macros::{Macro, Playback, Shortcut};
+use device_core::profiles::{Edit, Library, Preset, parse_programs, versioned_program};
+use device_core::{Readings, Setting};
 
 fn save(lib: &Library, name: &str) -> Library {
     lib.edited(
@@ -185,6 +183,31 @@ fn versioned_windows_apps_match_without_claiming_other_executables() {
     ] {
         assert_eq!(lib.for_program(&path), None, "{path}");
     }
+}
+
+#[test]
+fn generated_program_rule_only_relaxes_the_version_number() {
+    let mut lib = save(&Library::default(), "桌面");
+    for path in [
+        r"C:\Program Files\WindowsApps\OpenAI.Codex_1.2.3.4_x64__publisher\app\ChatGPT.exe",
+        r"D:\Tools (x86)\name+test\app-1.2.3.4\name.exe",
+    ] {
+        let rule = versioned_program(path).unwrap();
+        lib.profiles[0].programs = vec![rule];
+        lib.validate().unwrap();
+        assert_eq!(lib.for_program(path), Some(1));
+        assert_eq!(lib.for_program(&path.replace("1.2.3.4", "12.13.0.99")), Some(1));
+        for other in [
+            path.replace("1.2.3.4", "beta"),
+            path.replace(".exe", "-helper.exe"),
+            path.replace("publisher", "another").replace("name+", "name"),
+            format!("{path}.bak"),
+        ] {
+            assert_eq!(lib.for_program(&other), None, "{other}");
+        }
+    }
+    assert!(versioned_program(r"D:\Games\v1.2.3\game.exe").is_none());
+    assert!(versioned_program(r"C:\Apps\app-tools\tool.exe").is_none());
 }
 
 #[test]

@@ -1,13 +1,16 @@
-use crate::{
-    DisabledStage, Preferences, Readings, Setting,
-    buttons::{Action, Bindings, Board, Button},
-    lighting::Lighting,
-    macros::{Macro, parse_sequence},
-};
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
 use anyhow::{Context, Result, ensure};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+
+use crate::buttons::{Action, Bindings, Board, Button};
+use crate::lighting::Lighting;
+use crate::macros::{Macro, parse_sequence};
+use crate::{DisabledStage, Preferences, Readings, Setting};
+
+pub const MAX_PROGRAMS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Power {
@@ -230,7 +233,7 @@ fn program_regex(pattern: &str) -> Result<Regex> {
         })
 }
 
-fn program_key(entry: &str) -> Result<String> {
+pub fn program_key(entry: &str) -> Result<String> {
     if let Some(pattern) = entry.strip_prefix("re:") {
         program_regex(pattern)?;
         return Ok(format!("re:{}", pattern.trim()));
@@ -246,6 +249,16 @@ fn program_key(entry: &str) -> Result<String> {
         "请填写 .exe 文件名、完整路径或以 re: 开头的正则表达式"
     );
     Ok(name)
+}
+
+pub fn versioned_program(path: &str) -> Option<String> {
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\\(?:WindowsApps\\[^\\_]+_|app-)([0-9]+(?:\.[0-9]+)+)(?:_[^\\]+)?\\").unwrap()
+    });
+    let version = VERSION.captures(path)?.get(1)?;
+    let prefix = regex::escape(&path[..version.start()]);
+    let suffix = regex::escape(&path[version.end()..]);
+    Some(format!(r"re:^{prefix}[0-9]+(?:\.[0-9]+)+{suffix}$"))
 }
 
 pub fn parse_programs(text: &str) -> Result<Vec<String>> {
@@ -317,7 +330,10 @@ impl Library {
             );
             check_name(&profile.name)?;
             ensure!(names.insert(profile.name.to_lowercase()), "配置名称重复");
-            ensure!(profile.programs.len() <= 32, "每个配置最多关联 32 个程序");
+            ensure!(
+                profile.programs.len() <= MAX_PROGRAMS,
+                "每个配置最多关联 {MAX_PROGRAMS} 个程序"
+            );
             for (i, entry) in profile.programs.iter().enumerate() {
                 let line = i + 1;
                 let key = program_key(entry)
