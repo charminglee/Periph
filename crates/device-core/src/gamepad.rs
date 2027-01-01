@@ -79,6 +79,8 @@ pub struct Gamepad {
     pub connection:   Connection,
     pub temporary:    bool,
     pub linked:       bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_from:  Option<u64>,
     pub error:        Option<String>,
     pub path:         String,
     pub container:    Option<u128>,

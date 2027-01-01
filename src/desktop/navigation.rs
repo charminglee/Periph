@@ -82,7 +82,7 @@ impl Periph {
         } else if matches!(self.device, Device::Gamepad(_)) && self.gamepads.page == gamepad::LINK_PAGE {
             Some((
                 "关联手柄说明",
-                "只关联同一只手柄的 USB 和蓝牙记录。关联时一条记录在线，另一条已断开。关联后，切换连接方式时只显示一项。随时可以解除关联。",
+                "Xbox Series X/S 会按序列号自动关联 USB 和蓝牙记录。未能自动识别时，可将在线手柄与同一只手柄的离线记录手动关联。解除关联后需手动重新关联。",
             ))
         } else if self.device == Device::Keyboard && keyboard.page == keyboard::TEST_PAGE {
             Some((

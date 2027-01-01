@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn series_serial_must_encode_the_usb_instance_exactly() {
+    assert_eq!(
+        usb_identity(b"01A23456789bCD").as_deref(),
+        Some("usb-3031413233343536373839624344")
+    );
+    for value in [
+        &b""[..],
+        b"00000000000000",
+        b"FFFFFFFFFFFFFF",
+        b"0123456789012",
+        b"012345678901234",
+        b"0123456789012\0",
+        b"0123456789012\xff",
+    ] {
+        assert!(usb_identity(value).is_none());
+    }
+}
+
+#[test]
 fn bluetooth_accepts_only_the_battery_percentage_and_firmware_string() {
     for level in [0, 17, 100] {
         let value = ble_battery(&[level]).unwrap();

@@ -270,9 +270,10 @@ fn classify(vid: u16, hid_pid: u16, parents: &[String]) -> Option<(Model, Transp
 
 #[derive(Clone)]
 pub(crate) struct Endpoint {
-    pub pad:      Gamepad,
+    pub pad: Gamepad,
     pub identity: Option<String>,
-    pub arrival:  u64,
+    pub xbox_usb_identity: Option<String>,
+    pub arrival: u64,
 }
 
 pub(crate) fn edition(code: &str) -> Option<&'static str> {
@@ -342,6 +343,7 @@ fn detect(hid: &DeviceInfo, previous: &[Endpoint], retry: bool) -> Option<Endpoi
     Some(Endpoint {
         pad,
         identity,
+        xbox_usb_identity: None,
         arrival: loc.arrival,
     })
 }
@@ -405,6 +407,7 @@ fn add_usb_xbox(devices: &mut Vec<Endpoint>) {
         devices.push(Endpoint {
             pad,
             identity,
+            xbox_usb_identity: None,
             arrival: loc.arrival,
         });
     }
@@ -454,6 +457,7 @@ pub(crate) fn scan(previous: &[Endpoint], retry: bool) -> Result<Vec<Endpoint>> 
             }
         } else {
             ep.pad.firmware = last.and_then(|old| old.pad.firmware.clone());
+            ep.xbox_usb_identity = last.and_then(|old| old.xbox_usb_identity.clone());
         }
     }
     xbox_status::refresh(&mut devices);

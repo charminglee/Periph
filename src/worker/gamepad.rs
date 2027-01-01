@@ -25,6 +25,32 @@ struct Record {
     other:        Option<String>,
     alias:        Option<String>,
     color_code:   Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    xbox_usb:     Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    manual_only:  bool,
+}
+
+impl Record {
+    fn matches(&self, key: &str) -> bool {
+        self.key == key || self.other.as_deref() == Some(key)
+    }
+
+    fn activate(&mut self, key: &str, pad: &Gamepad) {
+        if self.key != key {
+            std::mem::swap(&mut self.key, self.other.as_mut().unwrap());
+        }
+        if pad.color_code.is_some() {
+            self.color_code.clone_from(&pad.color_code);
+        }
+        if pad.product_name.is_some() {
+            self.product_name.clone_from(&pad.product_name);
+        }
+        if pad.firmware.is_some() {
+            self.firmware.clone_from(&pad.firmware);
+        }
+        self.transport = pad.transport;
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -64,54 +90,121 @@ impl Book {
                     "无效或重复的手柄标识"
                 );
             }
+            if let Some(usb) = &record.xbox_usb {
+                ensure!(
+                    record.model == Model::XboxSeries && usb.len() == 64 && usb.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "无效的 Xbox 序列号摘要"
+                );
+            }
         }
         Ok(book)
     }
 
-    fn fingerprint(&self, ep: &Endpoint) -> Option<String> {
-        let identity = ep.identity.as_ref()?;
+    fn fingerprint(&self, model: Model, identity: &str) -> String {
         let mut hash = Sha256::new();
         hash.update(self.salt);
-        hash.update(serde_json::to_vec(&ep.pad.model).ok()?);
+        hash.update(serde_json::to_vec(&model).unwrap());
         hash.update(identity);
-        Some(format!("{:x}", hash.finalize()))
+        format!("{:x}", hash.finalize())
     }
 
-    fn register(&mut self, pad: &Gamepad, key: String) -> u64 {
-        if let Some(record) = self
-            .records
-            .iter_mut()
-            .find(|r| r.model == pad.model && (r.key == key || r.other.as_ref() == Some(&key)))
-        {
-            if record.key != key {
-                std::mem::swap(&mut record.key, record.other.as_mut().unwrap());
-            }
-            if pad.color_code.is_some() {
-                record.color_code.clone_from(&pad.color_code);
-            }
-            if pad.product_name.is_some() {
-                record.product_name.clone_from(&pad.product_name);
-            }
-            if pad.firmware.is_some() {
-                record.firmware.clone_from(&pad.firmware);
-            }
-            record.transport = pad.transport;
-            return record.id;
+    fn register(&mut self, model: Model, transport: Transport, key: &str) -> &mut Record {
+        if let Some(index) = self.records.iter().position(|r| r.model == model && r.matches(key)) {
+            return &mut self.records[index];
         }
         let id = self.next;
         self.next += 1;
         self.records.push(Record {
             id,
-            model: pad.model,
-            product_name: pad.product_name.clone(),
-            firmware: pad.firmware.clone(),
-            transport: pad.transport,
-            key,
+            model,
+            transport,
+            key: key.to_owned(),
             other: None,
+            product_name: None,
+            firmware: None,
             alias: None,
-            color_code: pad.color_code.clone(),
+            color_code: None,
+            xbox_usb: None,
+            manual_only: false,
         });
-        id
+        self.records.last_mut().unwrap()
+    }
+
+    fn associate_xbox(&mut self, conflicts: &BTreeSet<&str>) -> BTreeMap<u64, u64> {
+        // 先统计所有已知蓝牙身份的序列号，再做一对一匹配，避免枚举顺序决定归属。
+        let mut claims = BTreeMap::new();
+        for usb in self.records.iter().filter_map(|r| r.xbox_usb.clone()) {
+            *claims.entry(usb).or_insert(0) += 1;
+        }
+        let mut split = Vec::new();
+        for record in &mut self.records {
+            let (Some(other), Some(usb)) = (&record.other, &record.xbox_usb) else {
+                continue;
+            };
+            let (wired, bt) = if record.transport == Transport::Usb {
+                (&record.key, other)
+            } else {
+                (other, &record.key)
+            };
+            if claims[usb] != 1 || wired != usb {
+                // 仅拆分与新读数冲突的自动关联。旧版和手动关联没有 xbox_usb。
+                split.push((bt.clone(), usb.clone()));
+                record.key = wired.clone();
+                record.transport = Transport::Usb;
+                record.other = None;
+                record.xbox_usb = None;
+                record.product_name = None;
+                record.firmware = None;
+            }
+        }
+        for (bt, usb) in split {
+            self.register(Model::XboxSeries, Transport::Bluetooth, &bt).xbox_usb = Some(usb);
+        }
+
+        let mut merged = BTreeMap::new();
+        for (usb, count) in claims {
+            if count != 1 || conflicts.contains(usb.as_str()) {
+                continue;
+            }
+            let Some(bt) = self.records.iter().position(|r| {
+                r.xbox_usb.as_ref() == Some(&usb)
+                    && r.transport == Transport::Bluetooth
+                    && r.other.is_none()
+                    && !r.manual_only
+                    && !conflicts.contains(r.key.as_str())
+            }) else {
+                continue;
+            };
+            let Some(wired) = self.records.iter().position(|r| {
+                r.key == usb
+                    && r.model == Model::XboxSeries
+                    && r.transport == Transport::Usb
+                    && r.other.is_none()
+                    && !r.manual_only
+            }) else {
+                continue;
+            };
+            if self.records[bt].alias.is_some()
+                && self.records[wired].alias.is_some()
+                && self.records[bt].alias != self.records[wired].alias
+            {
+                continue;
+            }
+            // 保留较早的编号，避免切换连接后设备选择和别名丢失。
+            let (keep, remove) = if self.records[bt].id < self.records[wired].id {
+                (bt, wired)
+            } else {
+                (wired, bt)
+            };
+            self.records[keep].other = Some(self.records[remove].key.clone());
+            if self.records[keep].alias.is_none() {
+                self.records[keep].alias = self.records[remove].alias.take();
+            }
+            self.records[keep].xbox_usb = Some(usb);
+            merged.insert(self.records[keep].id, self.records[remove].id);
+            self.records.remove(remove);
+        }
+        merged
     }
 
     fn edit(&mut self, state: &GamepadSnapshot, generation: u64, command: GamepadCommand) -> Result<()> {
@@ -166,9 +259,12 @@ impl Book {
                 saved.transport = source.transport;
                 saved.product_name = source.product_name.or(saved.product_name.take());
                 saved.alias = saved.alias.take().or(source.alias);
+                saved.xbox_usb = None;
             },
             Unlink { .. } => {
                 ensure!(self.records[index].other.take().is_some(), "手柄没有关联");
+                self.records[index].xbox_usb = None;
+                self.records[index].manual_only = current.model == Model::XboxSeries;
             },
             Refresh => unreachable!(),
         }
@@ -213,7 +309,42 @@ impl Devices {
 
     fn update(&mut self, endpoints: Vec<Endpoint>, mut book: Book) {
         let prev = &self.state.devices;
-        let keys: Vec<_> = endpoints.iter().map(|ep| book.fingerprint(ep)).collect();
+        let keys: Vec<_> = endpoints
+            .iter()
+            .map(|ep| ep.identity.as_deref().map(|s| book.fingerprint(ep.pad.model, s)))
+            .collect();
+        let mut seen = BTreeSet::new();
+        let mut conflicts = BTreeSet::new();
+        for (ep, key) in endpoints.iter().zip(&keys) {
+            if let Some(key) = key.as_deref()
+                && !seen.insert((key, ep.pad.transport == Transport::Usb))
+            {
+                conflicts.insert(key);
+            }
+        }
+        let merged = if self.config_error.is_none() {
+            for (ep, key) in endpoints.iter().zip(&keys) {
+                let Some(key) = key.as_deref().filter(|k| !conflicts.contains(k)) else {
+                    continue;
+                };
+                let usb = ep
+                    .xbox_usb_identity
+                    .as_deref()
+                    .map(|s| book.fingerprint(ep.pad.model, s));
+                let record = book.register(ep.pad.model, ep.pad.transport, key);
+                if ep.pad.model == Model::XboxSeries
+                    && ep.pad.transport == Transport::Bluetooth
+                    && !record.manual_only
+                    && (record.other.is_none() || record.xbox_usb.is_some())
+                    && usb.is_some()
+                {
+                    record.xbox_usb = usb;
+                }
+            }
+            book.associate_xbox(&conflicts)
+        } else {
+            BTreeMap::new()
+        };
         let mut pads = BTreeMap::new();
         for (i, ep) in endpoints.iter().enumerate() {
             let mut pad = ep.pad.clone();
@@ -223,21 +354,15 @@ impl Devices {
                     && e.pad.container == pad.container
                     && e.identity == ep.identity
             });
-            let conflict = keys[i].is_some()
-                && keys
-                    .iter()
-                    .enumerate()
-                    .any(|(j, k)| j != i && keys[i] == *k && endpoints[j].pad.transport == pad.transport);
-            if let Some(key) = keys[i].clone().filter(|_| !conflict && self.config_error.is_none()) {
+            let conflict = keys[i].as_deref().is_some_and(|key| conflicts.contains(key));
+            if let Some(key) = keys[i].as_deref().filter(|_| !conflict && self.config_error.is_none()) {
                 // USB 排在蓝牙前面。切换时两条有效连接重叠，只保留一份读数。
-                if book
-                    .records
-                    .iter()
-                    .any(|r| pads.contains_key(&r.id) && (r.key == key || r.other.as_ref() == Some(&key)))
-                {
+                let record = book.records.iter_mut().find(|r| r.matches(key)).unwrap();
+                if pads.contains_key(&record.id) {
                     continue;
                 }
-                pad.id = book.register(&pad, key);
+                record.activate(key, &pad);
+                pad.id = record.id;
             } else {
                 pad.temporary = true;
                 pad.id = prev
@@ -287,6 +412,10 @@ impl Devices {
             }
             pad.alias.clone_from(&record.alias);
             pad.linked = record.other.is_some();
+            pad.merged_from = merged
+                .get(&record.id)
+                .copied()
+                .filter(|id| prev.iter().any(|p| p.id == *id));
         }
         let mut names = BTreeMap::<String, usize>::new();
         for pad in pads.values_mut() {

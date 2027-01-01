@@ -3,7 +3,7 @@ use std::sync::{Mutex, Once, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use device_core::gamepad::{Battery, ChargeStatus, Gamepad, Transport};
+use device_core::gamepad::{Battery, ChargeStatus, Gamepad, Model, Transport};
 use windows::Devices::Bluetooth::GenericAttributeProfile::{
     GattCharacteristicUuids,
     GattCommunicationStatus,
@@ -86,12 +86,30 @@ fn ble_firmware(bytes: &[u8]) -> Option<String> {
     (nonzero && (2..=4).contains(&count)).then(|| value.to_owned())
 }
 
-fn bluetooth(pad: &mut Gamepad, address: &str) -> Option<()> {
+fn usb_identity(serial: &[u8]) -> Option<String> {
+    // Series 的 USB 实例名是蓝牙序列号 14 个字节的十六进制表示。
+    let serial: &[u8; 14] = serial.try_into().ok()?;
+    if !serial.iter().all(u8::is_ascii_alphanumeric) || serial.iter().all(|&b| b == serial[0]) {
+        return None;
+    }
+    Some(format!("usb-{}", serial.map(|b| format!("{b:02X}")).concat()))
+}
+
+fn bluetooth(ep: &mut Endpoint) -> Option<()> {
     let deadline = Instant::now() + Duration::from_millis(750);
-    let addr = u64::from_str_radix(address, 16).ok()?;
+    let addr = u64::from_str_radix(ep.identity.as_deref()?, 16).ok()?;
     let device = wait(BluetoothLEDevice::FromBluetoothAddressAsync(addr).ok()?, deadline)?;
     if device.ConnectionStatus().ok()? != BluetoothConnectionStatus::Connected {
         return None;
+    }
+    let pad = &mut ep.pad;
+    if pad.model == Model::XboxSeries && ep.xbox_usb_identity.is_none() {
+        let serial_deadline = deadline.min(Instant::now() + Duration::from_millis(250));
+        ep.xbox_usb_identity = GattServiceUuids::DeviceInformation()
+            .ok()
+            .zip(GattCharacteristicUuids::SerialNumberString().ok())
+            .and_then(|(service, serial)| read(&device, service, serial, serial_deadline))
+            .and_then(|data| usb_identity(&data));
     }
     if pad.battery.is_none() {
         pad.battery = read(
@@ -218,14 +236,14 @@ fn usb(pad: &mut Gamepad, deadline: Instant) {
 pub(super) fn refresh(devices: &mut [Endpoint]) {
     let mut wired = BTreeMap::new();
     for ep in devices.iter_mut().filter(|ep| !ep.pad.model.is_sony()) {
-        let pad = &mut ep.pad;
-        if pad.transport == Transport::Usb {
-            wired.entry(pad.pid).or_insert_with(Vec::new).push(pad);
-        } else if pad.transport == Transport::Bluetooth
-            && (pad.battery.is_none() || pad.firmware.is_none())
-            && let Some(addr) = ep.identity.as_deref()
+        if ep.pad.transport == Transport::Usb {
+            wired.entry(ep.pad.pid).or_insert_with(Vec::new).push(&mut ep.pad);
+        } else if ep.pad.transport == Transport::Bluetooth
+            && (ep.pad.battery.is_none()
+                || ep.pad.firmware.is_none()
+                || (ep.pad.model == Model::XboxSeries && ep.xbox_usb_identity.is_none()))
         {
-            bluetooth(pad, addr);
+            bluetooth(ep);
         }
     }
 

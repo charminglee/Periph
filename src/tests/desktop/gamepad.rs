@@ -663,6 +663,23 @@ fn readings_are_isolated_and_cleared_on_disconnect_focus_loss_and_exit(cx: &mut 
 }
 
 #[gpui::test]
+fn xbox_automatic_merge_keeps_the_selected_controller_in_view(cx: &mut TestAppContext) {
+    let (tx, rx) = async_channel::unbounded();
+    let (view, w, _) = setup_with_updates(cx, rx);
+    let mut snapshot = devices();
+    tx.try_send(Update::Gamepads(snapshot.clone())).unwrap();
+    click(w, "device-switcher");
+    click(w, "gamepad-device-4");
+    snapshot.devices.pop();
+    snapshot.devices[2].linked = true;
+    snapshot.devices[2].merged_from = Some(4);
+    tx.try_send(Update::Gamepads(snapshot)).unwrap();
+    w.run_until_parked();
+    w.update(|_, cx| assert_eq!(view.read(cx).device, Device::Gamepad(3)));
+    assert!(w.debug_bounds("手柄已断开").is_none());
+}
+
+#[gpui::test]
 fn xbox_links_only_compatible_offline_records_and_keeps_the_target_selected(cx: &mut TestAppContext) {
     let (tx, rx) = async_channel::unbounded();
     let (view, w, _) = setup_with_updates(cx, rx);

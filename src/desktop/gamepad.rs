@@ -145,6 +145,11 @@ impl Periph {
                 _ => {},
             }
         }
+        if let Device::Gamepad(id) = self.device
+            && let Some(merged) = pads.snapshot.devices.iter().find(|p| p.merged_from == Some(id))
+        {
+            self.device = Device::Gamepad(merged.id);
+        }
         if let Device::Gamepad(id) = self.device {
             if !pads.has_page(id, pads.page) {
                 pads.page = 0;
