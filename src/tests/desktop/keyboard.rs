@@ -243,7 +243,7 @@ fn device_switcher_keeps_views_independent_and_refreshes_both(cx: &mut TestAppCo
     click(w, "device-switcher");
     click(w, "keyboard-device");
     assert!(w.debug_bounds("触发").is_some());
-    assert!(w.debug_bounds("电源").is_none());
+    assert!(w.debug_bounds("电池").is_none());
     click(w, "keyboard-reconnect");
     assert!(matches!(mouse.try_recv(), Ok((3, Command::Refresh))));
     assert_eq!(commands.try_recv().unwrap(), (0, KeyboardCommand::Refresh));

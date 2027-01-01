@@ -9,9 +9,9 @@ use periph::platform::gamepad::{Monitor, Reading};
 
 use super::*;
 
-pub(super) const PAGES: [&str; 3] = ["设备概览", "手柄测试", "电量"];
-pub(super) const TEST_PAGE: usize = 1;
-pub(super) const BATTERY_PAGE: usize = 2;
+pub(super) const PAGES: [&str; 3] = ["设备概览", BATTERY_TITLE, "手柄测试"];
+pub(super) const BATTERY_PAGE: usize = 1;
+pub(super) const TEST_PAGE: usize = 2;
 
 pub(super) struct Gamepads {
     pub(super) page: usize,
@@ -48,12 +48,8 @@ impl Gamepads {
         self.snapshot.devices.iter().find(|pad| pad.id == id)
     }
 
-    pub(super) fn pages(&self, id: u64) -> &'static [&'static str] {
-        if self.get(id).is_some_and(|pad| pad.model.is_sony()) {
-            &PAGES
-        } else {
-            &PAGES[..BATTERY_PAGE]
-        }
+    pub(super) fn has_page(&self, id: u64, page: usize) -> bool {
+        page < PAGES.len() && (page != BATTERY_PAGE || self.get(id).is_some_and(|pad| pad.model.is_sony()))
     }
 
     pub(super) fn monitor(&mut self, enabled: bool, cx: &mut Context<Periph>) {
@@ -141,7 +137,7 @@ impl Periph {
             }
         }
         if let Device::Gamepad(id) = self.device {
-            if pads.page >= pads.pages(id).len() {
+            if !pads.has_page(id, pads.page) {
                 pads.page = 0;
             }
             pads.monitor(window.is_window_active(), cx);

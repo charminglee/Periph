@@ -31,6 +31,7 @@ use widgets::*;
 
 use crate::{RequestKind, Update};
 
+const BATTERY_TITLE: &str = "电池";
 const PAGES: [&str; 9] = [
     "设备概览",
     "性能",
@@ -39,7 +40,7 @@ const PAGES: [&str; 9] = [
     "灯光",
     "宏",
     "配置文件",
-    "电源",
+    BATTERY_TITLE,
     "鼠标测试",
 ];
 const TRAJECTORY_PAGE: usize = 8;
@@ -431,7 +432,7 @@ impl Periph {
 
     fn navigate_to(&mut self, &(device, page): &(Device, usize), window: &mut Window, cx: &mut Context<Self>) {
         let page = match device {
-            Device::Gamepad(id) if page >= self.gamepads.pages(id).len() => 0,
+            Device::Gamepad(id) if !self.gamepads.has_page(id, page) => 0,
             _ => page,
         };
         self.stop_recording(window, cx);
@@ -551,7 +552,7 @@ impl BatteryView {
     fn shortcut(&self, page: usize, cx: &Context<Periph>) -> AnyElement {
         let theme = ThemeManager::current(cx);
         gpui::base::Button::new("go-power")
-            .accessibility_label(format!("电量 {}，{}，查看电量", self.label(), self.status))
+            .accessibility_label(format!("电量 {}，{}，查看{BATTERY_TITLE}", self.label(), self.status))
             .debug_selector(|| "go-power".to_string())
             .flex()
             .flex_col()

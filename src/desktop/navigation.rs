@@ -342,9 +342,13 @@ impl Periph {
         let (pages, current): (&[&str], _) = match self.device {
             Device::Keyboard => (&keyboard::PAGES, self.keyboard.page),
             Device::Mouse => (&PAGES, self.page),
-            Device::Gamepad(id) => (self.gamepads.pages(id), self.gamepads.page),
+            Device::Gamepad(_) => (&gamepad::PAGES, self.gamepads.page),
         };
-        let items = pages.iter().enumerate().map(|(i, &label)| {
+        let visible = pages.iter().enumerate().filter(|(i, _)| match self.device {
+            Device::Gamepad(id) => self.gamepads.has_page(id, *i),
+            _ => true,
+        });
+        let items = visible.map(|(i, &label)| {
             let active = i == current;
             let icon = match (self.device, i) {
                 (Device::Keyboard, 1) => IconName::SlidersHorizontal,

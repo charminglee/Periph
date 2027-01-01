@@ -298,7 +298,7 @@ fn disabling_the_current_stage_preserves_the_last_enabled_stage(cx: &mut TestApp
 #[gpui::test]
 fn power_readouts_accept_exact_values_and_reject_invalid_steps(cx: &mut TestAppContext) {
     let (view, w, mut commands) = setup(cx);
-    click(w, "电源");
+    click(w, "电池");
     click(w, "硬件低能耗阈值-value");
     w.simulate_input("23");
     w.simulate_keystrokes("enter");
@@ -371,7 +371,7 @@ fn wheel_levels_fit_the_minimum_window_and_change_only_the_selected_setting(cx: 
 #[gpui::test]
 fn clicking_the_slider_discards_the_uncommitted_text(cx: &mut TestAppContext) {
     let (view, w, mut commands) = setup(cx);
-    click(w, "电源");
+    click(w, "电池");
     click(w, "低电量提醒-value");
     w.simulate_input("32");
     let row = w.debug_bounds("低电量提醒").unwrap();

@@ -236,7 +236,7 @@ fn device_menu_and_offline_recovery_work_at_minimum_size(cx: &mut TestAppContext
     click(w, "宏");
     click(w, "new-macro");
     assert!(w.debug_bounds("record").is_some());
-    click(w, "电源");
+    click(w, "电池");
     assert!(w.debug_bounds("reconnect").is_some());
 }
 
