@@ -26,6 +26,7 @@ use windows_sys::core::w;
 use winreg::RegKey;
 use winreg::enums::*;
 
+pub mod gamepad;
 mod start_menu;
 
 #[cfg(feature = "desktop")]

@@ -5303,7 +5303,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-channel",
+ "crc32fast",
  "device-core",
+ "getrandom 0.3.4",
+ "hidapi",
  "jiff 1.1.1",
  "muda",
  "nyui",
@@ -5311,6 +5314,7 @@ dependencies = [
  "nyui-win32",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "tracing",
  "tracing-subscriber",

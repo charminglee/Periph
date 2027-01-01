@@ -37,6 +37,45 @@ async fn truncated_messages_do_not_produce_commands() {
 }
 
 #[tokio::test]
+async fn gamepad_pipe_preserves_full_container_ids_and_isolates_metadata_from_input() {
+    let name = format!(r"\\.\pipe\Periph.test.gamepad.{}", std::process::id());
+    let server = create(&name, true).unwrap();
+    let pipe = ClientOptions::new().open(&name).unwrap();
+    server.connect().await.unwrap();
+    let (queue, mut jobs) = mpsc::channel::<Job<GamepadCommand, GamepadSnapshot>>(2);
+    let (states, watcher) = watch::channel(GamepadSnapshot::default());
+    let _session = tokio::spawn(session(server, queue, watcher));
+    let mut client = GamepadClient::from_pipe(pipe).await.unwrap();
+    states.send_modify(|s| {
+        s.devices.push(device_core::gamepad::Gamepad {
+            id: 2,
+            generation: 17,
+            container: Some(u128::MAX - 1),
+            color_code: Some("ZE".into()),
+            ..Default::default()
+        })
+    });
+    client.update().await.unwrap();
+    assert_eq!(client.state.devices[0].container, Some(u128::MAX - 1));
+    let (reply, ()) = tokio::join!(
+        client.command(
+            17,
+            GamepadCommand::Rename {
+                id:   2,
+                name: "一号".into(),
+            }
+        ),
+        async {
+            let (request, tx) = jobs.recv().await.unwrap();
+            assert_eq!(request.generation, 17);
+            assert!(matches!(request.command, GamepadCommand::Rename { id: 2, .. }));
+            let _ = tx.send(Reply::new(request.id, states.borrow().clone(), None));
+        }
+    );
+    assert_eq!(reply.unwrap().state.devices[0].color_code.as_deref(), Some("ZE"));
+}
+
+#[tokio::test]
 async fn keyboard_delivers_snapshots_and_correlated_replies_on_a_separate_pipe() {
     let name = format!(r"\\.\pipe\Periph.test.keyboard.{}", std::process::id());
     let server = create(&name, true).unwrap();

@@ -2,6 +2,7 @@ use std::ptr::null_mut;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
+use device_core::gamepad::{GamepadCommand, GamepadSnapshot};
 use device_core::keyboard::{KeyboardCommand, KeyboardSnapshot};
 use device_core::{Command, Snapshot};
 use serde::de::DeserializeOwned;
@@ -19,6 +20,7 @@ use crate::launch::user_sid;
 
 const NAME: &str = r"\\.\pipe\Periph.v2";
 const KEYBOARD_NAME: &str = r"\\.\pipe\Periph.Keyboard.v4";
+const GAMEPAD_NAME: &str = r"\\.\pipe\Periph.Gamepad.v4";
 const VERSION: u8 = 4;
 const MAX_FRAME: usize = 1024 * 1024;
 
@@ -65,6 +67,7 @@ pub type Queue<C=Command, S=Snapshot> = mpsc::Sender<Job<C, S>>;
 pub type KeyboardRequest = Request<KeyboardCommand>;
 pub type KeyboardReply = Reply<KeyboardSnapshot>;
 pub type KeyboardQueue = Queue<KeyboardCommand, KeyboardSnapshot>;
+pub type GamepadQueue = Queue<GamepadCommand, GamepadSnapshot>;
 
 async fn send(stream: &mut (impl AsyncWrite+Unpin), value: &impl Serialize) -> Result<()> {
     let data = serde_json::to_vec(value)?;
@@ -144,6 +147,10 @@ pub async fn serve_keyboard(queue: KeyboardQueue, state: watch::Receiver<Keyboar
     serve_pipe(KEYBOARD_NAME, queue, state).await
 }
 
+pub async fn serve_gamepads(queue: GamepadQueue, state: watch::Receiver<GamepadSnapshot>) -> Result<()> {
+    serve_pipe(GAMEPAD_NAME, queue, state).await
+}
+
 async fn serve_pipe<C, S>(name: &str, queue: Queue<C, S>, state: watch::Receiver<S>) -> Result<()>
 where
     C: DeserializeOwned+Send+'static,
@@ -166,6 +173,28 @@ where
 
 pub type Client = DeviceClient<Command, Snapshot>;
 pub type KeyboardClient = DeviceClient<KeyboardCommand, KeyboardSnapshot>;
+pub type GamepadClient = DeviceClient<GamepadCommand, GamepadSnapshot>;
+
+impl GamepadClient {
+    pub async fn connect() -> Result<Self> {
+        Self::from_pipe(ClientOptions::new().open(GAMEPAD_NAME)?).await
+    }
+
+    pub async fn list() -> Result<GamepadSnapshot> {
+        match ClientOptions::new().open(GAMEPAD_NAME) {
+            Ok(pipe) => {
+                let mut client = Self::from_pipe(pipe).await?;
+                let reply = client.command(0, GamepadCommand::Refresh).await?;
+                if let Some(error) = reply.error {
+                    bail!("{error}")
+                }
+                Ok(reply.state)
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => crate::worker::gamepad::list(),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
 
 enum Transport<C, S> {
     Pipe {

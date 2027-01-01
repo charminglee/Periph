@@ -1,0 +1,185 @@
+use super::*;
+
+fn devices() -> Devices {
+    Devices {
+        path:         None,
+        book:         Book {
+            salt:    [3; 16],
+            next:    1,
+            records: vec![],
+        },
+        config_error: None,
+        endpoints:    vec![],
+        state:        GamepadSnapshot::default(),
+        generation:   100,
+    }
+}
+
+fn pad(path: &str, identity: Option<&str>, transport: Transport, code: Option<&str>) -> Endpoint {
+    Endpoint {
+        pad:      Gamepad {
+            path: path.into(),
+            transport,
+            connection: Connection::Online,
+            color_code: code.map(str::to_string),
+            ..Default::default()
+        },
+        identity: identity.map(str::to_string),
+        arrival:  1,
+    }
+}
+
+#[test]
+fn two_of_each_model_can_mix_transports_and_disconnect_independently() {
+    let mut list = devices();
+    let mut usb = pad("x-usb", Some("usb-one"), Transport::Usb, None);
+    let mut bt = pad("x-bt", Some("aa1100220033"), Transport::Bluetooth, None);
+    usb.pad.model = Model::XboxSeries;
+    bt.pad.model = Model::XboxSeries;
+    let ds = pad("d-usb", Some("aa1100220033"), Transport::Usb, Some("ZE"));
+    let anonymous = pad("d-bt", None, Transport::Bluetooth, None);
+    list.update(vec![ds, usb.clone(), bt.clone(), anonymous.clone()], list.book.clone());
+    let initial = list.state.devices.clone();
+    assert_eq!(initial.len(), 4);
+    assert_eq!(initial[0].edition.as_deref(), Some("《原神》限定版"));
+    assert!(initial[1..].iter().all(|d| d.edition.is_none()));
+    assert!(initial[3].temporary);
+    assert_ne!(initial[1].name, initial[2].name);
+    list.update(vec![usb, anonymous, bt], list.book.clone());
+    assert_eq!(list.state.devices[0].connection, Connection::Missing);
+    assert_eq!(list.state.devices[1..], initial[1..]);
+    assert!(
+        list.command(
+            initial[2].generation,
+            GamepadCommand::Link {
+                id:     initial[2].id,
+                target: initial[0].id,
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn editions_follow_the_controller_across_transports_and_never_the_model() {
+    let mut list = devices();
+    let one = pad("usb1", Some("AABBCC000001"), Transport::Usb, Some("ZE"));
+    let two = pad("usb2", Some("AABBCC000002"), Transport::Usb, Some("01"));
+    let three = pad("bt3", Some("AABBCC000003"), Transport::Bluetooth, None);
+    list.update(vec![one.clone(), two.clone(), three.clone()], list.book.clone());
+    let before = list.state.devices.clone();
+    assert_eq!(before.len(), 3);
+    assert!(before.iter().all(|p| p.model == Model::DualSense && !p.temporary));
+    assert_eq!(before[0].name, "DualSense 《原神》限定版");
+    assert_eq!(before[1].edition.as_deref(), Some("午夜黑"));
+    assert_eq!(before[2].edition, None);
+    let config = serde_json::to_string(&list.book).unwrap();
+    assert!(!config.contains("AABBCC"));
+    assert!(!config.contains("usb1"));
+    let bt = pad("bt1", Some("AABBCC000001"), Transport::Bluetooth, None);
+    list.update(vec![one, two.clone(), bt.clone(), three.clone()], list.book.clone());
+    assert_eq!(list.state.devices, before);
+    list.update(vec![two, three, bt], serde_json::from_str(&config).unwrap());
+    let after = &list.state.devices;
+    assert_eq!(after[0].id, before[0].id);
+    assert_eq!(after[0].name, before[0].name);
+    assert_ne!(after[0].generation, before[0].generation);
+    assert_eq!(after[0].transport, Transport::Bluetooth);
+    assert_eq!(after[1..], before[1..]);
+    assert!(
+        list.command(
+            before[0].generation,
+            GamepadCommand::Rename {
+                id:   1,
+                name: "过期".into(),
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn missing_conflicting_or_invalid_identities_do_not_disable_detection() {
+    let mut list = devices();
+    let pads = vec![
+        pad("a", Some("duplicated"), Transport::Usb, Some("ZZ")),
+        pad("b", Some("duplicated"), Transport::Usb, None),
+        pad("c", None, Transport::Bluetooth, None),
+    ];
+    list.update(pads.clone(), list.book.clone());
+    assert!(list.book.records.is_empty());
+    let before = list.state.devices.clone();
+    assert_eq!(before.len(), 3);
+    assert!(
+        before
+            .iter()
+            .all(|p| p.temporary && p.connection == Connection::Online && p.edition.is_none())
+    );
+    assert_ne!(before[0].name, before[1].name);
+    assert!(before[0].error.is_some());
+    list.update(pads, list.book.clone());
+    assert_eq!(list.state.devices, before);
+    list.config_error = Some("原文件无效".into());
+    list.update(
+        vec![pad("x", Some("new"), Transport::Usb, Some("ZE"))],
+        list.book.clone(),
+    );
+    assert!(list.book.records.is_empty());
+    assert!(list.state.devices[0].temporary);
+    assert!(list.state.devices[0].edition.is_some());
+}
+
+#[test]
+fn reusing_a_port_invalidates_only_the_old_reading_and_pending_edits() {
+    let mut list = devices();
+    let mut first = pad("port1", Some("a"), Transport::Usb, Some("ZE"));
+    let second = pad("port2", Some("b"), Transport::Usb, None);
+    list.update(vec![first.clone(), second.clone()], list.book.clone());
+    let before = list.state.devices.clone();
+    first.arrival += 1;
+    first.pad.color_code = None;
+    list.update(vec![first, second], list.book.clone());
+    assert_ne!(list.state.devices[0].generation, before[0].generation);
+    assert_eq!(list.state.devices[0].name, before[0].name);
+    assert_eq!(list.state.devices[1], before[1]);
+    list.update(vec![], list.book.clone());
+    assert!(
+        list.state
+            .devices
+            .iter()
+            .all(|p| p.connection == Connection::Missing && p.path.is_empty())
+    );
+}
+
+#[test]
+fn xbox_link_requires_a_matching_offline_peer_and_can_be_removed() {
+    let mut list = devices();
+    let mut usb = pad("one", Some("usb-a"), Transport::Usb, None);
+    let mut bt = pad("two", Some("bt-a"), Transport::Bluetooth, None);
+    usb.pad.model = Model::XboxSeries;
+    bt.pad.model = Model::XboxSeries;
+    list.update(vec![usb.clone(), bt.clone()], list.book.clone());
+    let generation = list.state.devices[1].generation;
+    list.command(
+        generation,
+        GamepadCommand::Rename {
+            id:   2,
+            name: " 一号 ".into(),
+        },
+    )
+    .unwrap();
+    let link = GamepadCommand::Link { id: 2, target: 1 };
+    assert!(list.command(generation, link.clone()).is_err());
+    list.update(vec![bt.clone()], list.book.clone());
+    list.command(generation, link).unwrap();
+    assert_eq!(list.state.devices.len(), 1);
+    assert_eq!(list.state.devices[0].name, "一号");
+    assert!(list.state.devices[0].linked);
+    list.update(vec![usb.clone(), bt.clone()], list.book.clone());
+    assert_eq!(list.state.devices.len(), 1);
+    assert_eq!(list.state.devices[0].transport, Transport::Usb);
+    list.command(list.state.devices[0].generation, GamepadCommand::Unlink { id: 1 })
+        .unwrap();
+    assert_eq!(list.state.devices.len(), 2);
+    assert!(list.state.devices.iter().all(|p| !p.linked));
+}

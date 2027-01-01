@@ -12,6 +12,7 @@ use std::{
 use tokio::sync::{mpsc, watch};
 use vendor_razer::{MODEL, Mouse};
 
+pub mod gamepad;
 pub mod keyboard;
 mod lamps;
 mod playback;
