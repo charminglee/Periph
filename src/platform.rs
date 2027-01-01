@@ -27,6 +27,8 @@ use winreg::RegKey;
 use winreg::enums::*;
 
 pub mod gamepad;
+#[cfg(feature = "desktop")]
+pub mod programs;
 mod start_menu;
 
 #[cfg(feature = "desktop")]

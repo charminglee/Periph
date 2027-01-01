@@ -18,7 +18,7 @@ default-run = "periph"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:nyui", "dep:async-channel", "dep:jiff"]
+desktop = ["dep:nyui", "dep:async-channel", "dep:jiff", "windows/Win32_UI_Shell_Common"]
 
 [[bin]]
 name = "periph"
