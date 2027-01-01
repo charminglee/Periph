@@ -227,7 +227,7 @@ USB 身份查询复用 Feature `0x20`。[Linux 驱动](https://github.com/torval
 | [桌面同步](../src/main.rs)与[设备菜单](../src/desktop/navigation.rs) | 选择和前进后退历史改为 `Mouse / Keyboard / Gamepad(id)` 加页码。手柄按只列出，选中后可查看产品名和连接状态。断线时留在原手柄的离线页，不跳到另一只 |
 | [托盘浮窗](../src/bin/periph-agent/flyout.rs) | 按实体显示已登记的手柄和当前临时手柄，在线数和总数从列表计算。沿用鼠标电量图标，刷新覆盖三类设备 |
 
-持久数据放在 `%LOCALAPPDATA%\Periph\gamepads.json`，由后台复用[现有保存流程](../src/platform.rs)，记录本机编号、型号、上次连接方式、名称、配色码和已验证的标识对应关系。只需判等的标识存本机加盐摘要。诊断输出用代号，隐藏地址、序列号和完整路径。配置损坏时保留原文件，仍可临时识别。
+持久数据放在 `%USERPROFILE%\.periph\gamepads.json`，由后台复用[现有保存流程](../src/platform.rs)，记录本机编号、型号、上次连接方式、名称、配色码和已验证的标识对应关系。只需判等的标识存本机加盐摘要。诊断输出用代号，隐藏地址、序列号和完整路径。配置损坏时保留原文件，仍可临时识别。
 
 身份查询不得卡住设备列表。[hidapi-rs 的 Windows Feature 读取](https://github.com/ruabmbua/hidapi-rs/blob/main/src/windows_native/mod.rs)可能无限等待。USB 身份探测使用有超时、可取消的独立 I/O，取消后等待完成再释放缓冲。超时先显示临时身份，不在每次刷新时重发。平时只推送列表变化，不持续传输按键或摇杆数据。
 

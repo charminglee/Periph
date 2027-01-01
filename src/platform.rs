@@ -494,12 +494,11 @@ fn process_path(pid: u32) -> Option<String> {
     }
 }
 
-pub(crate) fn settings_path(file: &str) -> Result<PathBuf> {
-    Ok(
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").context("缺少 LOCALAPPDATA")?)
-            .join("Periph")
-            .join(file),
-    )
+pub(crate) fn settings_path(name: &str) -> Result<PathBuf> {
+    Ok(std::env::home_dir()
+        .context("无法获取用户主目录")?
+        .join(".periph")
+        .join(name))
 }
 
 pub fn load() -> Result<Preferences> {

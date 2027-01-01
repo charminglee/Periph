@@ -1,20 +1,17 @@
+use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::{env, fs};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use device_core::{Appearance, DeviceImage};
 use serde::{Deserialize, Serialize};
 
-use super::save_json;
+use super::{save_json, settings_path};
 
 const FILE: &str = "devices.json";
 
 pub fn directory() -> Result<PathBuf> {
-    Ok(env::home_dir()
-        .context("无法获取用户主目录")?
-        .join(".periph")
-        .join("custom"))
+    settings_path("custom")
 }
 
 #[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]

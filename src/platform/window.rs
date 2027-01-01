@@ -1,8 +1,5 @@
-use std::io::ErrorKind;
-use std::path::PathBuf;
-use std::{env, fs};
+use std::fs;
 
-use anyhow::{Context, Result};
 use nyui::gpui::{App, Bounds, Pixels, Size, Window, point, px, size};
 use nyui::windows_shell::placement::{RestoredWindow, SavedPlacement, capture, plan_restore};
 use serde::{Deserialize, Serialize};
@@ -42,27 +39,16 @@ impl From<SavedPlacement> for SavedWindow {
     }
 }
 
-fn window_path() -> Result<PathBuf> {
-    Ok(env::home_dir()
-        .context("无法获取用户主目录")?
-        .join(".periph")
-        .join(FILE))
-}
-
 pub fn save(window: &Window, cx: &App) {
     if let Some(saved) = capture(window, cx)
-        && let Err(error) = window_path().and_then(|path| save_json(path, &SavedWindow::from(saved)))
+        && let Err(error) = settings_path(FILE).and_then(|path| save_json(path, &SavedWindow::from(saved)))
     {
         tracing::warn!("保存窗口位置失败 {error:#}");
     }
 }
 
 fn read_saved() -> Option<SavedPlacement> {
-    let bytes = match fs::read(window_path().ok()?) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == ErrorKind::NotFound => fs::read(settings_path(FILE).ok()?).ok()?,
-        Err(_) => return None,
-    };
+    let bytes = fs::read(settings_path(FILE).ok()?).ok()?;
     serde_json::from_slice::<SavedWindow>(&bytes).ok().map(Into::into)
 }
 
