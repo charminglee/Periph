@@ -19,6 +19,7 @@ use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows_sys::Win32::Devices::HumanInterfaceDevice::GUID_DEVINTERFACE_HID;
 use windows_sys::Win32::Devices::Properties::*;
 use windows_sys::Win32::Foundation::DEVPROPKEY;
+pub(crate) use xbox_status::cached_series_identities;
 
 static CHANGED: AtomicBool = AtomicBool::new(false);
 
@@ -348,18 +349,23 @@ fn detect(hid: &DeviceInfo, previous: &[Endpoint], retry: bool) -> Option<Endpoi
     })
 }
 
-// 部分 Xbox 驱动只公开 GIP 设备。使用实际 USB 容器匹配 GameInput，不能按玩家槽位推断。
-fn add_usb_xbox(devices: &mut Vec<Endpoint>) {
-    let filter = windows_sys::core::w!("USB");
+fn instance_ids(bus: &str) -> Vec<u16> {
+    let filter: Vec<_> = bus.encode_utf16().chain([0]).collect();
     let flags = CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT;
     let mut count = 0;
-    if unsafe { CM_Get_Device_ID_List_SizeW(&mut count, filter, flags) } != CR_SUCCESS || count == 0 {
-        return;
+    if unsafe { CM_Get_Device_ID_List_SizeW(&mut count, filter.as_ptr(), flags) } != CR_SUCCESS || count == 0 {
+        return vec![];
     }
     let mut list = vec![0u16; count as usize];
-    if unsafe { CM_Get_Device_ID_ListW(filter, list.as_mut_ptr(), count, flags) } != CR_SUCCESS {
-        return;
+    if unsafe { CM_Get_Device_ID_ListW(filter.as_ptr(), list.as_mut_ptr(), count, flags) } != CR_SUCCESS {
+        return vec![];
     }
+    list
+}
+
+// 部分 Xbox 驱动只公开 GIP 设备。使用实际 USB 容器匹配 GameInput，不能按玩家槽位推断。
+fn add_usb_xbox(devices: &mut Vec<Endpoint>) {
+    let list = instance_ids("USB");
     for id in list.split_inclusive(|&unit| unit == 0) {
         let Some((&0, raw)) = id.split_last() else { continue };
         let instance = String::from_utf16_lossy(raw).to_ascii_uppercase();

@@ -41,15 +41,18 @@ fn wait<T: RuntimeType+Send+'static>(op: IAsyncOperation<T>, deadline: Instant) 
     }
 }
 
-fn read(device: &BluetoothLEDevice, service: GUID, characteristic: GUID, deadline: Instant) -> Option<Vec<u8>> {
+fn read(
+    device: &BluetoothLEDevice,
+    service: GUID,
+    characteristic: GUID,
+    mode: BluetoothCacheMode,
+    deadline: Instant,
+) -> Option<Vec<u8>> {
     let services = wait(device.GetGattServicesForUuidAsync(service).ok()?, deadline)?;
     let service = services.Services().ok()?.GetAt(0).ok()?;
     let chars = wait(service.GetCharacteristicsForUuidAsync(characteristic).ok()?, deadline)?;
     let value = chars.Characteristics().ok()?.GetAt(0).ok()?;
-    let result = wait(
-        value.ReadValueWithCacheModeAsync(BluetoothCacheMode::Uncached).ok()?,
-        deadline,
-    )?;
+    let result = wait(value.ReadValueWithCacheModeAsync(mode).ok()?, deadline)?;
     if result.Status().ok()? != GattCommunicationStatus::Success {
         return None;
     }
@@ -95,6 +98,35 @@ fn usb_identity(serial: &[u8]) -> Option<String> {
     Some(format!("usb-{}", serial.map(|b| format!("{b:02X}")).concat()))
 }
 
+// 只为旧版登记过的离线蓝牙记录补全身份。缓存不提供连接状态、电量或固件。
+pub(crate) fn cached_series_identities(known: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+    let deadline = Instant::now() + Duration::from_millis(350);
+    super::instance_ids("BTHLE")
+        .split(|&u| u == 0)
+        .filter_map(|id| {
+            let name = String::from_utf16_lossy(id).to_ascii_uppercase();
+            super::address(name.strip_prefix("BTHLE\\DEV_")?.split('\\').next()?)
+        })
+        .filter(|addr| known(addr))
+        .take_while(|_| Instant::now() < deadline)
+        .filter_map(|addr| {
+            let address = u64::from_str_radix(&addr, 16).ok()?;
+            let device = wait(BluetoothLEDevice::FromBluetoothAddressAsync(address).ok()?, deadline)?;
+            if device.ConnectionStatus().ok()? != BluetoothConnectionStatus::Disconnected {
+                return None;
+            }
+            let service = GattServiceUuids::DeviceInformation().ok()?;
+            let cached = |uuid| read(&device, service, uuid, BluetoothCacheMode::Cached, deadline);
+            let id = cached(GattCharacteristicUuids::PnpId().ok()?)?;
+            if !matches!(id.as_slice(), [2, 0x5E, 0x04, 0x13, 0x0B, _, _]) {
+                return None;
+            }
+            let serial = cached(GattCharacteristicUuids::SerialNumberString().ok()?)?;
+            Some((addr, usb_identity(&serial)?))
+        })
+        .collect()
+}
+
 fn bluetooth(ep: &mut Endpoint) -> Option<()> {
     let deadline = Instant::now() + Duration::from_millis(750);
     let addr = u64::from_str_radix(ep.identity.as_deref()?, 16).ok()?;
@@ -108,7 +140,7 @@ fn bluetooth(ep: &mut Endpoint) -> Option<()> {
         ep.xbox_usb_identity = GattServiceUuids::DeviceInformation()
             .ok()
             .zip(GattCharacteristicUuids::SerialNumberString().ok())
-            .and_then(|(service, serial)| read(&device, service, serial, serial_deadline))
+            .and_then(|(service, serial)| read(&device, service, serial, BluetoothCacheMode::Uncached, serial_deadline))
             .and_then(|data| usb_identity(&data));
     }
     if pad.battery.is_none() {
@@ -116,6 +148,7 @@ fn bluetooth(ep: &mut Endpoint) -> Option<()> {
             &device,
             GattServiceUuids::Battery().ok()?,
             GattCharacteristicUuids::BatteryLevel().ok()?,
+            BluetoothCacheMode::Uncached,
             deadline,
         )
         .and_then(|data| ble_battery(&data));
@@ -125,6 +158,7 @@ fn bluetooth(ep: &mut Endpoint) -> Option<()> {
             &device,
             GattServiceUuids::DeviceInformation().ok()?,
             GattCharacteristicUuids::FirmwareRevisionString().ok()?,
+            BluetoothCacheMode::Uncached,
             deadline,
         )
         .and_then(|data| ble_firmware(&data));

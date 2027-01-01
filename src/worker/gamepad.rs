@@ -130,6 +130,43 @@ impl Book {
         self.records.last_mut().unwrap()
     }
 
+    fn recover_xbox(&mut self, endpoints: &[Endpoint]) {
+        let wired: BTreeSet<_> = endpoints
+            .iter()
+            .filter(|ep| ep.pad.model == Model::XboxSeries && ep.pad.transport == Transport::Usb)
+            .filter_map(|ep| ep.identity.as_deref())
+            .collect();
+        if wired.is_empty() {
+            return;
+        }
+        let pending: BTreeSet<_> = self
+            .records
+            .iter()
+            .filter(|r| {
+                r.model == Model::XboxSeries
+                    && r.transport == Transport::Bluetooth
+                    && r.other.is_none()
+                    && r.xbox_usb.is_none()
+                    && !r.manual_only
+            })
+            .map(|r| r.key.as_str())
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let known = |addr: &str| pending.contains(self.fingerprint(Model::XboxSeries, addr).as_str());
+        for (addr, usb) in gamepad::cached_series_identities(known) {
+            if !wired.contains(usb.as_str()) {
+                continue;
+            }
+            let bt = self.fingerprint(Model::XboxSeries, &addr);
+            let hint = self.fingerprint(Model::XboxSeries, &usb);
+            if let Some(record) = self.records.iter_mut().find(|r| r.key == bt) {
+                record.xbox_usb = Some(hint);
+            }
+        }
+    }
+
     fn associate_xbox(&mut self, conflicts: &BTreeSet<&str>) -> BTreeMap<u64, u64> {
         // 先统计所有已知蓝牙身份的序列号，再做一对一匹配，避免枚举顺序决定归属。
         let mut claims = BTreeMap::new();
@@ -444,8 +481,12 @@ impl Devices {
     fn refresh(&mut self, retry: bool) -> Result<()> {
         let endpoints = gamepad::scan(&self.endpoints, retry)?;
         let previous = self.book.clone();
+        let mut next = previous.clone();
+        if self.state.devices.is_empty() && self.config_error.is_none() {
+            next.recover_xbox(&endpoints);
+        }
         let retry_save = self.state.error.is_some();
-        self.update(endpoints, previous.clone());
+        self.update(endpoints, next);
         if let Some(path) = &self.path
             && (previous != self.book || retry_save)
             && let Err(error) = platform::save_json(path.clone(), &self.book)
