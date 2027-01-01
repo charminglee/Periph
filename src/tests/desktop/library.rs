@@ -5,6 +5,46 @@ use super::*;
 use crate::{RequestKind, Update};
 
 #[gpui::test]
+fn overview_and_device_row_follow_profile_restoration(cx: &mut TestAppContext) {
+    let (view, w, _commands) = setup(cx);
+    w.simulate_accessibility_activation();
+    for restoring in [true, false] {
+        let mut state = online();
+        state.restoring_profile = restoring;
+        if restoring {
+            state.current_profile = None;
+        } else {
+            state.generation += 1;
+        }
+        w.update(|window, cx| {
+            view.update(cx, |ui, cx| {
+                ui.sync(state, false, window, cx);
+                cx.notify();
+            });
+        });
+        w.run_until_parked();
+        w.update(|window, _| {
+            let tree = window.debug_a11y_tree_json().unwrap();
+            assert!(!tree.contains("未启用配置"));
+            let name = if restoring {
+                "正在恢复配置…"
+            } else {
+                "默认桌面"
+            };
+            assert!(tree.contains(&format!(" · {name} · ")));
+            let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+            let button = tree["nodes"]
+                .as_object()
+                .unwrap()
+                .values()
+                .find(|node| node["aria"]["label"] == "默认桌面")
+                .unwrap();
+            assert_eq!(button["aria"]["toggled"], if restoring { "False" } else { "True" });
+        });
+    }
+}
+
+#[gpui::test]
 fn macro_steps_validate_as_typed_and_quick_edits_can_be_undone(cx: &mut TestAppContext) {
     let (view, w, mut commands) = setup(cx);
     w.simulate_resize(size(px(870.), px(610.)));

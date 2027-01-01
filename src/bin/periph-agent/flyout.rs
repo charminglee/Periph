@@ -336,10 +336,7 @@ fn mouse_card(theme: &ThemeTokens, state: &Snapshot) -> Node {
         if let Some(hz) = state.values.polling {
             tags = tags.child(pill(theme, format!("{hz} Hz")));
         }
-        state
-            .current_profile
-            .and_then(|id| state.library.profile(id).ok())
-            .map_or("未启用配置", |profile| profile.name.as_str())
+        state.profile_label()
     } else {
         connection
     };

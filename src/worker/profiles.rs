@@ -5,12 +5,10 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use device_core::{
-    Connection, Setting,
-    buttons::{Action, Bindings, Board, Button},
-    macros::Macro,
-    profiles::{Edit, Library, Preset},
-};
+use device_core::buttons::{Action, Bindings, Board, Button};
+use device_core::macros::Macro;
+use device_core::profiles::{Edit, Library, Preset};
+use device_core::{Connection, Setting, Snapshot};
 use vendor_razer::{HeldButton, LocalKey, Mouse, check_released};
 
 use super::{Device, platform, playback};
@@ -25,6 +23,7 @@ pub(super) enum ProfileUpdate {
 enum Activation {
     Manual,
     Automatic(Foreground),
+    Restore,
     Store(u8),
 }
 
@@ -34,7 +33,8 @@ pub(super) struct Switching {
     last_query: Option<(Foreground, Instant)>,
     pending: bool,
     release_pending: bool,
-    interrupted_profile: Option<u32>,
+    resume_profile: Option<u32>,
+    unavailable_since: Option<Instant>,
     key_down: bool,
     check_profile_binding: bool,
     discard_keys: bool,
@@ -44,6 +44,7 @@ impl Switching {
     fn reset_program(&mut self) {
         self.foreground.clear();
         self.last_query = None;
+        self.unavailable_since = None;
         self.pending = false;
         self.release_pending = false;
     }
@@ -86,7 +87,7 @@ impl Switching {
                 self.pending = result.is_err();
                 result
             },
-            Activation::Automatic(_) | Activation::Store(_) => Ok(()),
+            Activation::Automatic(_) | Activation::Restore | Activation::Store(_) => Ok(()),
         }
     }
 
@@ -119,9 +120,44 @@ impl Switching {
         if let Some(id) = library.for_program(&self.foreground) {
             return Some(id);
         }
-        // 未关联窗口只恢复上次被打断的配置，不能打断新窗口的输入。
+        // 启动或切换中断后恢复配置时，不能打断新窗口的输入。
         self.release_pending = false;
-        self.interrupted_profile.filter(|&id| library.profile(id).is_ok())
+        self.resume_profile.filter(|&id| library.profile(id).is_ok())
+    }
+
+    fn next_activation(
+        &mut self,
+        state: &Snapshot,
+        now: Instant,
+        detect: impl FnOnce() -> Option<Foreground>,
+        read: impl FnOnce(Foreground) -> Option<String>,
+    ) -> Option<(u32, Activation)> {
+        if state.restoring_profile {
+            self.resume_profile = state.library.manual;
+        }
+        if state.library.has_programs() {
+            if let Some(target) = detect()
+                && let Some(path) = self.query_path(target, now, read)
+            {
+                self.unavailable_since = None;
+                let id = self.update(path, &state.library)?;
+                if state.restoring_profile {
+                    self.release_pending = false;
+                }
+                return Some((id, Activation::Automatic(target)));
+            }
+            // 登录时前台窗口可能尚未就绪，不能让不可读的进程一直阻塞恢复。
+            if !state.restoring_profile
+                || now.duration_since(*self.unavailable_since.get_or_insert(now)) < Duration::from_millis(500)
+            {
+                return None;
+            }
+        }
+        if !state.restoring_profile {
+            return None;
+        }
+        self.reset_program();
+        Some((self.resume_profile?, Activation::Restore))
     }
 }
 
@@ -228,8 +264,8 @@ impl Device {
         {
             self.state.generation += 1;
             self.state.current_profile = None;
-            self.switching.interrupted_profile = None;
-            self.switching.reset_program();
+            self.state.restoring_profile = false;
+            self.switching = Switching::default();
             self.lamps = Default::default();
             self.state.lights_hidden = false;
             self.state.preview_zone = None;
@@ -332,20 +368,22 @@ impl Device {
             || self.state.lights_hidden
             || self.state.preview_zone.is_some()
             || self.state.board.active.is_none()
-            || !self.state.library.has_programs()
         {
             return;
         }
 
-        if let Some(target) = Foreground::detect()
-            && let Some(path) = self.switching.query_path(target, Instant::now(), Foreground::path)
-            && let Some(id) = self.switching.update(path, &self.state.library)
+        if let Some((id, activation)) =
+            self.switching
+                .next_activation(&self.state, Instant::now(), Foreground::detect, Foreground::path)
             && Some(id) != self.state.current_profile
-            && let Err(err) = self.activate(id, Activation::Automatic(target))
+            && let Err(err) = self.activate(id, activation)
         {
             if err.is::<HeldButton>() {
                 self.switching.pending = true;
             } else {
+                if self.state.restoring_profile {
+                    self.cancel_restore();
+                }
                 self.state.error = Some(format!("自动切换失败 {err:#}"));
             }
         }
@@ -445,7 +483,7 @@ impl Device {
     fn activate(&mut self, id: u32, activation: Activation) -> Result<()> {
         let store = match activation {
             Activation::Store(slot) => Some(slot),
-            Activation::Manual | Activation::Automatic(_) => None,
+            Activation::Manual | Activation::Automatic(_) | Activation::Restore => None,
         };
         let library = self.state.library.clone();
         let preset = &library.profile(id)?.preset;
@@ -456,7 +494,7 @@ impl Device {
         );
         let mouse = self.mouse.as_ref().context("鼠标未连接")?;
         let active = self.state.board.active.context("无法取得当前板载槽位")?;
-        if matches!(activation, Activation::Automatic(_))
+        if matches!(activation, Activation::Automatic(_) | Activation::Restore)
             && !self.switching.release_pending
             && platform::switch_input_active()
         {
@@ -511,6 +549,9 @@ impl Device {
             }
         }
         let mut still_current = || {
+            if matches!(activation, Activation::Restore) {
+                return !platform::switch_input_active();
+            }
             let Activation::Automatic(target) = activation else {
                 return true;
             };
@@ -632,7 +673,7 @@ impl Device {
                 let previous = self.state.current_profile;
                 self.set_current_profile(None);
                 if matches!(activation, Activation::Automatic(_)) && err.is::<HeldButton>() {
-                    self.switching.interrupted_profile = self.switching.interrupted_profile.or(previous);
+                    self.switching.resume_profile = self.switching.resume_profile.or(previous);
                 }
             }
             return Err(err);
@@ -650,6 +691,11 @@ impl Device {
         Ok(())
     }
 
+    fn cancel_restore(&mut self) {
+        self.state.restoring_profile = false;
+        self.switching.resume_profile = None;
+    }
+
     fn set_current_profile(&mut self, id: Option<u32>) {
         if self.state.current_profile != id {
             self.state.generation += 1;
@@ -662,7 +708,7 @@ impl Device {
             self.switching.pending = false;
         }
         self.set_current_profile((!matches!(activation, Activation::Store(_))).then_some(id));
-        self.switching.interrupted_profile = None;
+        self.cancel_restore();
     }
 
     fn check_macro_bindings(&mut self, id: u32, replacement: Option<&Macro>) -> Result<()> {
@@ -749,7 +795,7 @@ impl Device {
                 })();
                 self.refresh_board();
                 result?;
-                self.switching.interrupted_profile = None;
+                self.cancel_restore();
                 ensure!(
                     self.state.board.active == Some(*slot)
                         && self.state.board.bindings.get(button) == next.get(button),
@@ -853,10 +899,11 @@ impl Device {
         self.state.library = Arc::new(next);
         if self.state.library.profiles.is_empty() {
             self.set_current_profile(None);
+            self.cancel_restore();
         }
         if matches!(edit, Edit::Programs { .. } | Edit::Delete(_)) {
             if !self.state.library.has_programs() {
-                self.switching.interrupted_profile = None;
+                self.switching.resume_profile = None;
             }
             self.switching.reset_program();
         }

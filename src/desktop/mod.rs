@@ -479,13 +479,6 @@ impl Periph {
         cx.notify();
     }
 
-    fn profile_label(&self) -> &str {
-        self.state
-            .current_profile
-            .and_then(|id| self.state.library.profile(id).ok())
-            .map_or("未启用配置", |profile| profile.name.as_str())
-    }
-
     fn device_name(&self) -> String {
         if self.state.model.is_empty() {
             "暂无设备".into()

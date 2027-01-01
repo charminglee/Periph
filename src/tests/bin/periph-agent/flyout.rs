@@ -214,6 +214,20 @@ fn gamepads_share_the_keyboard_header_and_render_their_own_thumbnails() {
 }
 
 #[test]
+fn tray_waits_for_profile_activation_before_showing_the_saved_name() {
+    let mut state = mouse(75);
+    state.current_profile = None;
+    state.restoring_profile = true;
+    let text = labels(&[state], &keyboard::snapshot());
+    assert!(text.iter().any(|t| t.content == "正在恢复配置…"));
+    assert!(
+        !text
+            .iter()
+            .any(|t| matches!(t.content.as_str(), "未启用配置" | "FPS 竞技"))
+    );
+}
+
+#[test]
 fn cards_follow_icon_priority_and_keep_brand_green_until_disconnected() {
     let mut charging = mouse(15);
     charging.values.charging = Some(true);

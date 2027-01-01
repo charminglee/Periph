@@ -274,8 +274,9 @@ pub fn start(background: bool) -> (mpsc::Sender<Job>, watch::Receiver<Snapshot>,
             for profile in &mut library.profiles {
                 profile.preset.power.get_or_insert_with(|| initial.preferences.power());
             }
+            initial.restoring_profile = background && library.manual.is_some();
             initial.library = std::sync::Arc::new(library);
-        }
+        },
         Err(e) => initial.library_error = Some(format!("读取本地配置失败 {e:#}")),
     }
     let (states, watcher) = watch::channel(initial.clone());

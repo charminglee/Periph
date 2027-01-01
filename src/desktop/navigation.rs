@@ -178,7 +178,7 @@ impl Periph {
                     self.device_name()
                 },
                 if mouse_online {
-                    self.profile_label()
+                    self.state.profile_label()
                 } else {
                     self.status()
                 },

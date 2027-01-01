@@ -288,11 +288,25 @@ pub struct Snapshot {
     pub board: buttons::Board,
     pub library: std::sync::Arc<profiles::Library>,
     pub current_profile: Option<u32>,
+    #[serde(default)]
+    pub restoring_profile: bool,
     pub library_error: Option<String>,
     pub error: Option<String>,
 }
 
 impl Snapshot {
+    pub fn profile_label(&self) -> &str {
+        if let Some(id) = self.current_profile
+            && let Ok(profile) = self.library.profile(id)
+        {
+            &profile.name
+        } else if self.restoring_profile {
+            "正在恢复配置…"
+        } else {
+            "未启用配置"
+        }
+    }
+
     pub fn binding(&self, button: buttons::Button) -> Option<buttons::Action> {
         use buttons::Action;
 

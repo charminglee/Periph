@@ -454,6 +454,106 @@ fn offline_device() -> Device {
 }
 
 #[test]
+fn startup_prefers_a_stable_match_and_only_restores_manual_once() {
+    for (path, expected, label) in [("game.exe", 2, "游戏"), ("periph.exe", 1, "默认")] {
+        let mut device = offline_device();
+        device.state.restoring_profile = true;
+        device.disconnect(Connection::Missing, None);
+        let now = Instant::now();
+        let sample = |device: &mut Device, ms, path: &str| {
+            device.switching.next_activation(
+                &device.state,
+                now + Duration::from_millis(ms),
+                || Some(Process(7)),
+                |_| Some(path.to_owned()),
+            )
+        };
+        assert!(sample(&mut device, 0, path).is_none());
+        assert_eq!(device.state.profile_label(), "正在恢复配置…");
+        assert_eq!(device.state.current_profile, None);
+        let (id, activation) = sample(&mut device, 50, path).unwrap();
+        assert_eq!(id, expected);
+        assert!(matches!(activation, Activation::Automatic(Process(7))));
+        device
+            .switching
+            .release_for_switch(&activation, || unreachable!())
+            .unwrap();
+        device.finish_activation(id, activation);
+        assert_eq!(device.state.profile_label(), label);
+        assert_eq!(device.state.library.manual, Some(1));
+        assert!(!device.state.restoring_profile);
+        assert!(sample(&mut device, 550, "editor.exe").is_none());
+        assert!(sample(&mut device, 600, "editor.exe").is_none());
+        assert_eq!(device.state.current_profile, Some(expected));
+        device.finish_activation(1, Activation::Store(2));
+        assert_eq!(device.state.profile_label(), "未启用配置");
+        assert!(sample(&mut device, 1100, "desktop.exe").is_none());
+        assert!(sample(&mut device, 1150, "desktop.exe").is_none());
+    }
+}
+
+#[test]
+fn startup_without_rules_does_not_need_a_foreground_or_release_keys() {
+    let mut device = offline_device();
+    Arc::make_mut(&mut device.state.library).profiles[1].programs.clear();
+    let next = |device: &mut Device| {
+        device
+            .switching
+            .next_activation(&device.state, Instant::now(), || unreachable!(), |_| unreachable!())
+    };
+    assert!(next(&mut device).is_none());
+    device.state.restoring_profile = true;
+    let (id, activation) = next(&mut device).unwrap();
+    assert_eq!(id, 1);
+    assert!(matches!(activation, Activation::Restore));
+    device
+        .switching
+        .release_for_switch(&activation, || unreachable!())
+        .unwrap();
+    device.finish_activation(id, activation);
+    assert!(next(&mut device).is_none());
+    assert_eq!(device.state.profile_label(), "默认");
+}
+
+#[test]
+fn startup_waits_briefly_for_an_unreadable_foreground_and_honors_manual_override() {
+    let mut device = offline_device();
+    device.state.restoring_profile = true;
+    let now = Instant::now();
+    let missing = |device: &mut Device, ms| {
+        device.switching.next_activation(
+            &device.state,
+            now + Duration::from_millis(ms),
+            || Some(Process(7)),
+            |_| None,
+        )
+    };
+    assert!(missing(&mut device, 0).is_none());
+    assert!(missing(&mut device, 450).is_none());
+    assert!(matches!(missing(&mut device, 500), Some((1, Activation::Restore))));
+    device.finish_activation(2, Activation::Manual);
+    assert!(missing(&mut device, 1000).is_none());
+    assert!(missing(&mut device, 1500).is_none());
+    assert_eq!(device.state.profile_label(), "游戏");
+}
+
+#[test]
+fn startup_failure_does_not_claim_the_saved_profile_is_active() {
+    let mut device = offline_device();
+    Arc::make_mut(&mut device.state.library).profiles[1].programs.clear();
+    device.state.restoring_profile = true;
+    device.state.connection = Connection::Online;
+    device.state.board.active = Some(2);
+    device.check_program();
+    assert!(device.state.error.as_ref().unwrap().contains("鼠标未连接"));
+    assert_eq!(device.state.current_profile, None);
+    assert_eq!(device.state.profile_label(), "未启用配置");
+    device.state.error = None;
+    device.check_program();
+    assert!(device.state.error.is_none());
+}
+
+#[test]
 
 fn manual_activation_overrides_pending_switch_until_the_foreground_changes() {
 
@@ -602,7 +702,7 @@ fn interrupted_mapping_prefers_the_new_foreground_and_recovers_only_a_known_prof
     };
 
     let mut switch = Switching {
-        interrupted_profile: Some(1),
+        resume_profile: Some(1),
         ..Default::default()
     };
 

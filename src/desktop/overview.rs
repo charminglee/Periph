@@ -255,7 +255,7 @@ impl Periph {
             ))
             .child(metric(
                 ("go-profiles", 6, "当前配置"),
-                self.profile_label().to_owned(),
+                self.state.profile_label().to_owned(),
                 None,
                 self.state.board.active.map(|s| detail(format!("板载槽 {s}"))),
                 profile
