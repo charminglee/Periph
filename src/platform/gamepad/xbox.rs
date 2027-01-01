@@ -358,7 +358,15 @@ fn select(pad: &Gamepad, devices: &HashMap<DeviceId, Endpoint>) -> Result<Option
 }
 
 pub(super) fn monitor(pad: &Gamepad, stop: &AtomicBool, mut emit: impl FnMut(Input)) -> Result<()> {
-    let input = GameInput::open()?;
+    let input = match GameInput::open() {
+        Ok(input) => input,
+        Err(error) => {
+            if let Some(file) = super::xusb::open(pad) {
+                return super::xusb::monitor(file, stop, emit);
+            }
+            return Err(error);
+        },
+    };
     let mut devices = HashMap::new();
     let (sender, rx) = mpsc::channel();
     let context = CallbackContext {
@@ -378,8 +386,9 @@ pub(super) fn monitor(pad: &Gamepad, stop: &AtomicBool, mut emit: impl FnMut(Inp
         token,
         _context: &context,
     };
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let mut last_change = Instant::now();
+    let start = Instant::now();
+    let mut last_change = start;
+    let mut try_xusb = pad.transport == Transport::Bluetooth;
     // v4 异步枚举，等同一批到达通知收齐再判断容器是否唯一。
     let id = loop {
         if stop.load(Ordering::Relaxed) {
@@ -393,7 +402,19 @@ pub(super) fn monitor(pad: &Gamepad, stop: &AtomicBool, mut emit: impl FnMut(Inp
         {
             break id;
         }
-        ensure!(Instant::now() < deadline, "找不到这只 Xbox 手柄对应的 GameInput 输入源");
+        if try_xusb && start.elapsed() >= Duration::from_millis(400) {
+            try_xusb = false;
+            if let Some(file) = super::xusb::open(pad) {
+                drop(_registration);
+                return super::xusb::monitor(file, stop, emit);
+            }
+        }
+        if start.elapsed() >= Duration::from_secs(3) {
+            if pad.transport == Transport::Usb && pad.hid_pid == 0 {
+                bail!("已识别 Xbox USB 设备，Windows 未提供对应的游戏手柄输入接口");
+            }
+            bail!("找不到这只 Xbox 手柄对应的输入源");
+        }
         thread::sleep(Duration::from_millis(10));
     };
     let mut device = None;

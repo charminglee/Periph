@@ -1,5 +1,6 @@
 mod dualsense;
 mod xbox;
+mod xusb;
 
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -82,12 +83,11 @@ struct Location {
     arrival:   u64,
 }
 
-fn location(path: &str) -> Option<Location> {
+fn instance_id(path: &str) -> Option<[u16; 256]> {
     let path: Vec<_> = path.encode_utf16().chain([0]).collect();
     let mut id = [0u16; 256];
     let mut kind = 0;
     let mut size = size_of_val(&id) as u32;
-    let mut node = 0;
     unsafe {
         if CM_Get_Device_Interface_PropertyW(
             path.as_ptr(),
@@ -97,12 +97,20 @@ fn location(path: &str) -> Option<Location> {
             &mut size,
             0,
         ) != CR_SUCCESS
-            || CM_Locate_DevNodeW(&mut node, id.as_ptr(), 0) != CR_SUCCESS
+            || kind != DEVPROP_TYPE_STRING
+            || id[0] == 0
+            || !id.contains(&0)
         {
             return None;
         }
     }
-    Some(node_location(node))
+    Some(id)
+}
+
+fn location(path: &str) -> Option<Location> {
+    let id = instance_id(path)?;
+    let mut node = 0;
+    (unsafe { CM_Locate_DevNodeW(&mut node, id.as_ptr(), 0) } == CR_SUCCESS).then(|| node_location(node))
 }
 
 fn node_location(mut node: u32) -> Location {
